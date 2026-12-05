@@ -51,6 +51,20 @@ try {
 5. **Use `for` loops and add to one string.** Do not use `page.map(...).join('')`. It makes one more array for each page.
 6. **Write the header one time, before the data.**
 
+## More than one sheet
+
+```ts
+await writer.addSheet('Summary', { position: 0 })
+await writer.writeHeader(summaryHeaderHtml)
+await writer.writeChunk(summaryRowsHtml)
+```
+
+- `addSheet` completes the open sheet. You cannot go back to it. Write each sheet completely, then the next.
+- `position: 0` makes the tab first. Write the summary last and calculate its totals while you write the data rows.
+- Call `writeHeader` again on each new sheet.
+- Sheet names must be different. Upper case and lower case letters count as the same.
+- To go past 1,048,576 rows, check `writer.remainingRows` before each page and call `addSheet` when the page does not fit.
+
 ## Outputs
 
 - File: `createXlsxWriter('/path/report.xlsx')`.
@@ -73,7 +87,7 @@ try {
 
 ## Limits
 
-- Maximum 1,048,576 rows in a sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write.
+- Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`).
 - The library writes files. It does not read them. It does not add images, charts or formulas.
 

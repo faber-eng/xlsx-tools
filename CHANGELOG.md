@@ -9,6 +9,24 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.7.0 (2026-12-05)
+
+This version adds more than one sheet in a file. You do not have to change your code.
+
+### Added
+
+- `addSheet(name, options)`: completes the open sheet and starts a new sheet. Each sheet has its own header, column widths, merged cells and row limit.
+- The `position` option of `addSheet` sets the tab position. A sheet that you write last can be the first tab.
+- The `expectedRows` option of `addSheet` checks the size of the new sheet.
+- `remainingRows`: the number of rows that the open sheet can still hold. Use it to start a new sheet before the limit.
+- `end()` now also returns `sheets`: the name and the number of rows of each sheet, in tab order.
+- An example: `examples/06-multiple-sheets`.
+
+### Changed
+
+- **`rowCount` and `maxRows` apply to the open sheet.** With one sheet, the values are the same as before.
+  What to do: nothing.
+
 ## 0.6.0 (2026-12-05)
 
 This version writes the Excel file as a stream. Memory use stays the same for 1,000 rows or 1,000,000 rows. You do not have to change your code.

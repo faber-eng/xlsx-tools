@@ -31,6 +31,7 @@ The examples import from `../../index`. In your application, import from `@faber
 | [03-grouped-rowspan](03-grouped-rowspan/README.md) | Body cells with `rowspan` that continue into the next page. |
 | [04-large-export](04-large-export/README.md) | 1,000,000 rows with flat memory use. |
 | [05-outputs](05-outputs/README.md) | Output to a file, an HTTP response, a buffer, and Amazon S3. |
+| [06-multiple-sheets](06-multiple-sheets/README.md) | More than one sheet. Tab order. Split large data into sheets. |
 
 ## The sample data
 

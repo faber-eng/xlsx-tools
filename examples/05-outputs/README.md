@@ -71,4 +71,4 @@ const buffer = await processor.finalize()
 
 A buffer holds the full file in memory. A file with 1,000,000 rows is about 18 MB. Use a buffer only for small files. For large files, use a file path or a stream.
 
-Previous: [04-large-export](../04-large-export/README.md). Back to [all examples](../README.md)
+Previous: [04-large-export](../04-large-export/README.md). Next: [06-multiple-sheets](../06-multiple-sheets/README.md). Back to [all examples](../README.md)

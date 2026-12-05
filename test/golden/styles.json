@@ -1,0 +1,343 @@
+{
+  "columnWidths": [
+    50.83203125,
+    11.83203125,
+    17.83203125
+  ],
+  "rows": [
+    {
+      "index": 1,
+      "height": 15,
+      "cells": [
+        {
+          "ref": "A1",
+          "value": "Medium border",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "medium",
+                "color": "000000"
+              },
+              "right": {
+                "style": "medium",
+                "color": "000000"
+              },
+              "top": {
+                "style": "medium",
+                "color": "000000"
+              },
+              "bottom": {
+                "style": "medium",
+                "color": "000000"
+              }
+            }
+          }
+        },
+        {
+          "ref": "B1",
+          "value": "No border",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": null,
+                "color": null
+              },
+              "right": {
+                "style": null,
+                "color": null
+              },
+              "top": {
+                "style": null,
+                "color": null
+              },
+              "bottom": {
+                "style": null,
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "C1",
+          "value": "Class no border",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "right",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": null,
+                "color": null
+              },
+              "right": {
+                "style": null,
+                "color": null
+              },
+              "top": {
+                "style": null,
+                "color": null
+              },
+              "bottom": {
+                "style": null,
+                "color": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "height": 16.8,
+      "cells": [
+        {
+          "ref": "A2",
+          "value": "Green 14",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 14,
+              "color": "1A7F37"
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "B2",
+          "value": "Thick red",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thick",
+                "color": "FF0000"
+              },
+              "right": {
+                "style": "thick",
+                "color": "FF0000"
+              },
+              "top": {
+                "style": "thick",
+                "color": "FF0000"
+              },
+              "bottom": {
+                "style": "thick",
+                "color": "FF0000"
+              }
+            }
+          }
+        },
+        {
+          "ref": "C2",
+          "value": "Yellow bold",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFF00",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "height": 39.599999999999994,
+      "cells": [
+        {
+          "ref": "A3",
+          "value": "A long text value that is longer than thirty characters for wrap height",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "B3",
+          "value": "rgb color",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": "000000"
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "C3",
+          "value": "center",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "merges": []
+}

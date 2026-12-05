@@ -1,0 +1,745 @@
+{
+  "columnWidths": [
+    14.83203125,
+    10.83203125,
+    10.83203125,
+    10.83203125
+  ],
+  "rows": [
+    {
+      "index": 1,
+      "height": 19.2,
+      "cells": [
+        {
+          "ref": "A1",
+          "value": "Sales Report",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 16,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "B1",
+          "value": "",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 16,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "C1",
+          "value": "",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 16,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "D1",
+          "value": "",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 16,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "height": 15,
+      "cells": [
+        {
+          "ref": "A2",
+          "value": "Region",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "B2",
+          "value": "Quarter",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "C2",
+          "value": "",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "D2",
+          "value": "",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "height": 15,
+      "cells": [
+        {
+          "ref": "A3",
+          "value": "",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "B3",
+          "value": "Q1",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "C3",
+          "value": "Q2",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "D3",
+          "value": "Q3",
+          "style": {
+            "font": {
+              "bold": true,
+              "size": 11,
+              "color": "FFFFFF"
+            },
+            "fill": "007BFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "height": 15,
+      "cells": [
+        {
+          "ref": "A4",
+          "value": "North",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "B4",
+          "value": "100",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "C4",
+          "value": "110",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "D4",
+          "value": "120",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "height": 15,
+      "cells": [
+        {
+          "ref": "A5",
+          "value": "South",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "B5",
+          "value": "200",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "C5",
+          "value": "210",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        },
+        {
+          "ref": "D5",
+          "value": "220",
+          "style": {
+            "font": {
+              "bold": false,
+              "size": 11,
+              "color": null
+            },
+            "fill": "FFFFFF",
+            "alignment": {
+              "horizontal": "center",
+              "vertical": "center",
+              "wrapText": true
+            },
+            "border": {
+              "left": {
+                "style": "thin",
+                "color": null
+              },
+              "right": {
+                "style": "thin",
+                "color": null
+              },
+              "top": {
+                "style": "thin",
+                "color": null
+              },
+              "bottom": {
+                "style": "thin",
+                "color": null
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "merges": [
+    "A1:D1",
+    "A2:A3",
+    "B2:D2"
+  ]
+}

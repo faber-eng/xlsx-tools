@@ -30,6 +30,6 @@ Classes: `text-left`, `text-center`, `text-right`, `bold`, `font-bold`, `font-no
 
 ## Limitation
 
-All values are text in this version. Excel formulas such as `SUM` do not use them. A later version adds number and date cells.
+All values in this example are text. Excel formulas such as `SUM` do not use them. To get numbers and dates, see [07-numbers-and-dates](../07-numbers-and-dates/README.md).
 
 Next: [02-multi-level-header](../02-multi-level-header/README.md)

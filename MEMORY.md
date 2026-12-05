@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [The header declares the cell types](memory/2026-12-05-typed-cells-declared-in-header.md) — `data-type` on a `<th>` sets the column type. Values are text by default.
 - [The writer completes one sheet at a time](memory/2026-12-05-sheets-in-write-order.md) — `addSheet` completes the open sheet. `position` sets the tab order.
 - [Own writer on fflate](memory/2026-12-05-own-writer-on-fflate.md) — The library writes the `.xlsx` parts itself and puts them into a zip with `fflate`.
 - [HTML first, no object style API](memory/2026-12-05-html-first.md) — The input is HTML.

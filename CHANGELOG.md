@@ -9,6 +9,26 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.8.0 (2026-12-05)
+
+This version adds number, date and true/false cells. You do not have to change your code. Without the new attributes and options, the output is the same as before.
+
+### Added
+
+- `data-type` on a header cell sets the type of its column: `number`, `date`, `datetime`, `boolean` or `text`. On a body cell, it sets the type of that cell.
+- `data-format` sets the Excel number format, for example `#,##0.00` or `dd mmm yyyy`.
+- `data-value` gives the value for Excel when the cell text has a format, for example `<td data-value="1299.5">$1,299.50</td>`.
+- The `detectNumbers` option converts plain number text in body cells to numbers. It is off by default.
+- The `dateTimeZone` option sets the time zone for `Date` objects. The default is `"local"`.
+- `writeRows` accepts `boolean` and `Date` values, a `type` for each cell, and `numberFormat` in the style.
+- `convert`, `convertToFile` and `convertToBuffer` accept an `options` argument for `detectNumbers` and `dateTimeZone`.
+- An example: `examples/07-numbers-and-dates`.
+
+### Changed
+
+- **A row with only `<th>` cells is a header row.** Its `data-type` and `data-format` apply to the columns below it.
+  What to do: nothing, unless you put `data-type` on a `<th>` in a body row.
+
 ## 0.7.0 (2026-12-05)
 
 This version adds more than one sheet in a file. You do not have to change your code.

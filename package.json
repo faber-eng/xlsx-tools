@@ -14,10 +14,11 @@
         "build": "tsc",
         "dev": "ts-node --watch index.ts",
         "prepublishOnly": "npm run build",
-        "test": "ts-node test.ts"
+        "test": "node -r ts-node/register --test \"test/**/*.test.ts\""
     },
     "dependencies": {
         "cheerio": "^1.1.2",
+        "fflate": "^0.8.3",
         "xlsx-js-style": "^1.2.0"
     },
     "devDependencies": {

@@ -1,0 +1,128 @@
+import { escapeXml } from './xml'
+
+export type BorderStyle = 'thin' | 'medium' | 'thick' | 'none'
+
+export interface CellStyle {
+    backgroundColor?: string
+    textAlign?: 'left' | 'center' | 'right'
+    fontSize?: number
+    fontWeight?: 'normal' | 'bold'
+    color?: string
+    borderColor?: string
+    borderStyle?: BorderStyle
+}
+
+export const DEFAULT_FONT_SIZE = 11
+const DEFAULT_FONT_NAME = 'Calibri'
+const DEFAULT_FILL_COLOR = 'FFFFFF'
+
+const emptyBorder = '<border><left/><right/><top/><bottom/><diagonal/></border>'
+
+export function toArgb(color: string | undefined): string | undefined {
+    if (!color) return undefined
+    const hex = color.trim().replace(/^#/, '')
+    if (/^[0-9a-f]{3}$/i.test(hex)) return 'FF' + hex.split('').map(digit => digit + digit).join('').toUpperCase()
+    if (/^[0-9a-f]{6}$/i.test(hex)) return 'FF' + hex.toUpperCase()
+    if (/^[0-9a-f]{8}$/i.test(hex)) return hex.toUpperCase()
+    return 'FF000000'
+}
+
+class InternedList {
+    private readonly items: string[] = []
+    private readonly indexByItem = new Map<string, number>()
+
+    constructor(initialItems: string[]) {
+        initialItems.forEach(item => this.indexOf(item))
+    }
+
+    indexOf(item: string): number {
+        const existing = this.indexByItem.get(item)
+        if (existing !== undefined) return existing
+        this.items.push(item)
+        this.indexByItem.set(item, this.items.length - 1)
+        return this.items.length - 1
+    }
+
+    get size(): number {
+        return this.items.length
+    }
+
+    join(): string {
+        return this.items.join('')
+    }
+}
+
+function fontXml(style: CellStyle | undefined): string {
+    const bold = style?.fontWeight === 'bold' ? '<b/>' : ''
+    const size = style?.fontSize ?? DEFAULT_FONT_SIZE
+    const color = toArgb(style?.color)
+    const colorXml = color ? `<color rgb="${color}"/>` : ''
+    return `<font>${bold}<sz val="${size}"/>${colorXml}<name val="${DEFAULT_FONT_NAME}"/></font>`
+}
+
+function fillXml(style: CellStyle | undefined): string {
+    const color = toArgb(style?.backgroundColor ?? DEFAULT_FILL_COLOR)
+    return `<fill><patternFill patternType="solid"><fgColor rgb="${color}"/></patternFill></fill>`
+}
+
+function borderXml(style: CellStyle | undefined): string {
+    if (style?.borderStyle === 'none') return emptyBorder
+    const lineStyle = style?.borderStyle ?? 'thin'
+    const color = toArgb(style?.borderColor)
+    const colorXml = color ? `<color rgb="${color}"/>` : ''
+    const side = (name: string) => `<${name} style="${lineStyle}">${colorXml}</${name}>`
+    return `<border>${side('left')}${side('right')}${side('top')}${side('bottom')}<diagonal/></border>`
+}
+
+function styleKey(style: CellStyle | undefined): string {
+    if (!style) return ''
+    return [
+        style.backgroundColor, style.textAlign, style.fontSize, style.fontWeight,
+        style.color, style.borderColor, style.borderStyle
+    ].map(value => value ?? '').join('|')
+}
+
+export class StyleRegistry {
+    private readonly fonts = new InternedList([`<font><sz val="${DEFAULT_FONT_SIZE}"/><name val="${DEFAULT_FONT_NAME}"/></font>`])
+    private readonly fills = new InternedList([
+        '<fill><patternFill patternType="none"/></fill>',
+        '<fill><patternFill patternType="gray125"/></fill>'
+    ])
+    private readonly borders = new InternedList([emptyBorder])
+    private readonly cellFormats = new InternedList(['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'])
+    private readonly indexByStyleKey = new Map<string, number>()
+
+    get size(): number {
+        return this.cellFormats.size
+    }
+
+    indexOf(style: CellStyle | undefined): number {
+        const key = styleKey(style)
+        const cached = this.indexByStyleKey.get(key)
+        if (cached !== undefined) return cached
+
+        const fontId = this.fonts.indexOf(fontXml(style))
+        const fillId = this.fills.indexOf(fillXml(style))
+        const borderId = this.borders.indexOf(borderXml(style))
+        const horizontal = escapeXml(style?.textAlign ?? 'center')
+        const index = this.cellFormats.indexOf(
+            `<xf numFmtId="0" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"`
+            + ' applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
+            + `<alignment horizontal="${horizontal}" vertical="center" wrapText="1"/></xf>`
+        )
+        this.indexByStyleKey.set(key, index)
+        return index
+    }
+
+    toXml(): string {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            + `<fonts count="${this.fonts.size}">${this.fonts.join()}</fonts>`
+            + `<fills count="${this.fills.size}">${this.fills.join()}</fills>`
+            + `<borders count="${this.borders.size}">${this.borders.join()}</borders>`
+            + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            + `<cellXfs count="${this.cellFormats.size}">${this.cellFormats.join()}</cellXfs>`
+            + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+            + '</styleSheet>'
+    }
+}

@@ -10,6 +10,8 @@ export interface CellStyle {
     color?: string
     borderColor?: string
     borderStyle?: BorderStyle
+    /** An Excel number format, for example `#,##0.00` or `yyyy-mm-dd`. */
+    numberFormat?: string
 }
 
 export const DEFAULT_FONT_SIZE = 11
@@ -17,6 +19,7 @@ const DEFAULT_FONT_NAME = 'Calibri'
 const DEFAULT_FILL_COLOR = 'FFFFFF'
 
 const emptyBorder = '<border><left/><right/><top/><bottom/><diagonal/></border>'
+const FIRST_CUSTOM_NUMBER_FORMAT_ID = 164
 
 export function toArgb(color: string | undefined): string | undefined {
     if (!color) return undefined
@@ -78,7 +81,7 @@ function styleKey(style: CellStyle | undefined): string {
     if (!style) return ''
     return [
         style.backgroundColor, style.textAlign, style.fontSize, style.fontWeight,
-        style.color, style.borderColor, style.borderStyle
+        style.color, style.borderColor, style.borderStyle, style.numberFormat
     ].map(value => value ?? '').join('|')
 }
 
@@ -91,6 +94,7 @@ export class StyleRegistry {
     private readonly borders = new InternedList([emptyBorder])
     private readonly cellFormats = new InternedList(['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'])
     private readonly indexByStyleKey = new Map<string, number>()
+    private readonly numberFormatIds = new Map<string, number>()
 
     get size(): number {
         return this.cellFormats.size
@@ -105,18 +109,39 @@ export class StyleRegistry {
         const fillId = this.fills.indexOf(fillXml(style))
         const borderId = this.borders.indexOf(borderXml(style))
         const horizontal = escapeXml(style?.textAlign ?? 'center')
+        const numberFormatId = this.numberFormatId(style?.numberFormat)
+        const applyNumberFormat = numberFormatId === 0 ? '' : ' applyNumberFormat="1"'
         const index = this.cellFormats.indexOf(
-            `<xf numFmtId="0" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"`
-            + ' applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
+            `<xf numFmtId="${numberFormatId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"`
+            + ` applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${applyNumberFormat}>`
             + `<alignment horizontal="${horizontal}" vertical="center" wrapText="1"/></xf>`
         )
         this.indexByStyleKey.set(key, index)
         return index
     }
 
+    private numberFormatId(numberFormat: string | undefined): number {
+        if (!numberFormat || numberFormat.toLowerCase() === 'general') return 0
+        const existing = this.numberFormatIds.get(numberFormat)
+        if (existing !== undefined) return existing
+        const id = FIRST_CUSTOM_NUMBER_FORMAT_ID + this.numberFormatIds.size
+        this.numberFormatIds.set(numberFormat, id)
+        return id
+    }
+
+    private numberFormatsXml(): string {
+        if (this.numberFormatIds.size === 0) return ''
+        let xml = `<numFmts count="${this.numberFormatIds.size}">`
+        for (const [formatCode, id] of this.numberFormatIds) {
+            xml += `<numFmt numFmtId="${id}" formatCode="${escapeXml(formatCode)}"/>`
+        }
+        return xml + '</numFmts>'
+    }
+
     toXml(): string {
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            + this.numberFormatsXml()
             + `<fonts count="${this.fonts.size}">${this.fonts.join()}</fonts>`
             + `<fills count="${this.fills.size}">${this.fills.join()}</fills>`
             + `<borders count="${this.borders.size}">${this.borders.join()}</borders>`

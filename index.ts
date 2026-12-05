@@ -2,7 +2,8 @@ import { BufferSink, FileStreamSink, SyncFileSink } from './src/byte-sink'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'
 import { HtmlInput } from './src/html-template'
 import { CellStyle } from './src/style-registry'
-import { LayoutTarget, RowInput, TableLayout } from './src/table-layout'
+import { LayoutTarget, RowInput, TableLayout, asHeaderRows } from './src/table-layout'
+import { CellTypingOptions } from './src/cell-values'
 import { WorkbookStreamWriter } from './src/workbook-writer'
 
 export { createXlsxWriter } from './src/xlsx-writer'
@@ -13,6 +14,7 @@ export type { SheetSummary } from './src/workbook-writer'
 export { EXCEL_MAX_ROWS, SheetRowLimitError } from './src/workbook-writer'
 export type { CellInput, RowInput } from './src/table-layout'
 export type { BorderStyle, CellStyle } from './src/style-registry'
+export type { CellType, CellTypingOptions, CellValue, DateTimeZone } from './src/cell-values'
 
 export interface TableCell {
     content: string
@@ -31,7 +33,7 @@ export interface TableData {
     maxCols: number
 }
 
-export interface StreamOptions {
+export interface StreamOptions extends CellTypingOptions {
     /** The number of rows between two `onChunk` calls. The default is 1000. */
     chunkSize?: number
     onChunk?: (chunkNumber: number, processedRows: number) => void
@@ -57,10 +59,15 @@ function tableWidth(rows: RowInput[]): number {
     return layout.columnCount
 }
 
-async function writeTable(rows: RowInput[], outputPath: string | undefined, onRow?: (rowCount: number) => void): Promise<string | Buffer> {
+async function writeTable(
+    rows: RowInput[],
+    outputPath: string | undefined,
+    typingOptions: CellTypingOptions,
+    onRow?: (rowCount: number) => void
+): Promise<string | Buffer> {
     const bufferSink = outputPath ? undefined : new BufferSink()
     const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string))
-    const layout = new TableLayout(writer, tableWidth(rows))
+    const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount: tableWidth(rows) })
     try {
         for (const row of rows) {
             layout.addRow(row)
@@ -94,9 +101,9 @@ export default class TableToXlsx {
      * Converts the tables in an HTML string to an .xlsx file.
      * Without `outputPath`, the function returns a buffer that contains the file.
      */
-    static async convert(html: HtmlInput, outputPath?: string): Promise<string | Buffer> {
+    static async convert(html: HtmlInput, outputPath?: string, options: CellTypingOptions = {}): Promise<string | Buffer> {
         try {
-            return await writeTable(readTableRows(html), outputPath)
+            return await writeTable(readTableRows(html), outputPath, options)
         } catch (error) {
             throw new Error(`Failed to convert HTML to Excel: ${error}`, { cause: error })
         }
@@ -105,15 +112,15 @@ export default class TableToXlsx {
     /**
      * Converts the tables in an HTML string to an .xlsx file on disk.
      */
-    static async convertToFile(html: HtmlInput, outputPath: string): Promise<string> {
-        return this.convert(html, outputPath) as Promise<string>
+    static async convertToFile(html: HtmlInput, outputPath: string, options: CellTypingOptions = {}): Promise<string> {
+        return this.convert(html, outputPath, options) as Promise<string>
     }
 
     /**
      * Converts the tables in an HTML string to an .xlsx file in memory.
      */
-    static async convertToBuffer(html: HtmlInput): Promise<Buffer> {
-        return this.convert(html) as Promise<Buffer>
+    static async convertToBuffer(html: HtmlInput, options: CellTypingOptions = {}): Promise<Buffer> {
+        return this.convert(html, undefined, options) as Promise<Buffer>
     }
 
     /**
@@ -125,7 +132,7 @@ export default class TableToXlsx {
         let chunkNumber = 0
         let totalRows = 0
         try {
-            const result = await writeTable(readTableRows(html), outputPath, rowCount => {
+            const result = await writeTable(readTableRows(html), outputPath, options, rowCount => {
                 totalRows = rowCount
                 if (rowCount % chunkSize === 0) options.onChunk?.(++chunkNumber, rowCount)
             })
@@ -175,8 +182,8 @@ export default class TableToXlsx {
                 try {
                     const bufferSink = outputPath ? undefined : new BufferSink()
                     const writer = new WorkbookStreamWriter(bufferSink ?? new SyncFileSink(outputPath as string))
-                    session = { writer, layout: new TableLayout(writer), bufferSink }
-                    const rows = parseHtmlRows(headerHtml)
+                    session = { writer, layout: new TableLayout(writer, options), bufferSink }
+                    const rows = asHeaderRows(parseHtmlRows(headerHtml))
                     for (const row of rows) session.layout.addRow(row)
                     log(`Header rows: ${rows.length}`)
                 } catch (error) {

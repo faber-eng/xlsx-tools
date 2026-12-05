@@ -2,10 +2,11 @@ import { Writable } from 'stream'
 import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
 import { parseHtmlRows } from './html-rows'
 import { HtmlFragment, HtmlInput } from './html-template'
-import { RowInput, TableLayout } from './table-layout'
+import { CellTypingOptions } from './cell-values'
+import { RowInput, TableLayout, asHeaderRows } from './table-layout'
 import { EXCEL_MAX_ROWS, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetName } from './workbook-writer'
 
-export interface XlsxWriterOptions {
+export interface XlsxWriterOptions extends CellTypingOptions {
     /** The name of the sheet. The default is "Sheet1". */
     sheetName?: string
     /** The number of rows that the writer uses to calculate the column widths. The default is 1000. */
@@ -76,7 +77,7 @@ class StreamingXlsxWriter implements XlsxWriter {
 
     constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number) {
         this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows })
-        this.layout = new TableLayout(this.writer)
+        this.layout = new TableLayout(this.writer, options)
         this.log = options.logger ?? (() => {})
         this.expectedRows = options.expectedRows
     }
@@ -94,7 +95,7 @@ class StreamingXlsxWriter implements XlsxWriter {
         if (this.dataWritten) throw new Error('Write the header before the data rows')
         this.headerWritten = true
         await this.guard(async () => {
-            const rows = typeof header === 'string' || header instanceof HtmlFragment ? parseHtmlRows(header) : header
+            const rows = asHeaderRows(typeof header === 'string' || header instanceof HtmlFragment ? parseHtmlRows(header) : header)
             assertExpectedRows(this.expectedRows === undefined ? undefined : this.expectedRows + rows.length, this.maxRows)
             await this.addRows(rows)
         })
@@ -117,7 +118,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
             this.writer.startSheet(name, { position: options.position })
-            this.layout = new TableLayout(this.writer)
+            this.layout = new TableLayout(this.writer, this.options)
             this.headerWritten = false
             this.dataWritten = false
             this.expectedRows = namesFirstSheet ? options.expectedRows ?? this.expectedRows : options.expectedRows

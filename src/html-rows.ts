@@ -1,4 +1,5 @@
 import { Parser } from 'htmlparser2'
+import { isCellType } from './cell-values'
 import { parseCellStyle } from './css-style'
 import { HtmlInput } from './html-template'
 import { CellStyle } from './style-registry'
@@ -12,6 +13,7 @@ interface CellDraft {
 interface RowDraft {
     cells: CellInput[]
     style?: CellStyle
+    onlyHeaderCells: boolean
 }
 
 export interface ParsedHtmlTables {
@@ -25,13 +27,23 @@ function inheritStyle(rowStyle: CellStyle | undefined, cellStyle: CellStyle | un
     return { ...rowStyle, ...cellStyle }
 }
 
+function withNumberFormat(style: CellStyle | undefined, numberFormat: string | undefined): CellStyle | undefined {
+    if (numberFormat === undefined || numberFormat.trim() === '') return style
+    return { ...style, numberFormat }
+}
+
 function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined): CellInput {
-    return {
-        value: draft.text.trim(),
-        colspan: parseInt(draft.attributes.colspan ?? '1'),
-        rowspan: parseInt(draft.attributes.rowspan ?? '1'),
-        style: inheritStyle(rowStyle, parseCellStyle(draft.attributes.style, draft.attributes.class))
+    const attributes = draft.attributes
+    const type = attributes['data-type']?.trim().toLowerCase()
+    const cellStyle = inheritStyle(rowStyle, parseCellStyle(attributes.style, attributes.class))
+    const input: CellInput = {
+        value: attributes['data-value'] ?? draft.text.trim(),
+        colspan: parseInt(attributes.colspan ?? '1'),
+        rowspan: parseInt(attributes.rowspan ?? '1'),
+        style: withNumberFormat(cellStyle, attributes['data-format'])
     }
+    if (isCellType(type)) input.type = type
+    return input
 }
 
 export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => void): ParsedHtmlTables {
@@ -55,9 +67,10 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
             }
             if (tableDepth !== 1 || cell) return
             if (name === 'tr') {
-                row = { cells: [], style: parseCellStyle(attributes.style, attributes.class) }
+                row = { cells: [], style: parseCellStyle(attributes.style, attributes.class), onlyHeaderCells: true }
             } else if ((name === 'td' || name === 'th') && row) {
                 cell = { text: '', attributes }
+                if (name === 'td') row.onlyHeaderCells = false
                 cellTableDepth = tableDepth
             }
         },
@@ -73,7 +86,7 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
                 row?.cells.push(toCellInput(cell, row.style))
                 cell = undefined
             } else if (name === 'tr' && row && !cell && tableDepth === 1) {
-                emit({ cells: row.cells })
+                emit({ cells: row.cells, header: row.onlyHeaderCells && row.cells.length > 0 })
                 row = undefined
             }
         }

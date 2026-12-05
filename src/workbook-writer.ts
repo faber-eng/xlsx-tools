@@ -17,7 +17,7 @@ const MAX_COLUMN_CHARACTERS = 50
 const MAX_DIGIT_WIDTH = 6
 
 export interface GridCell {
-    value: string | number | null
+    value: string | number | boolean | null
     style?: CellStyle
 }
 
@@ -106,8 +106,13 @@ function workbookParts(tabs: SheetRecord[]): [string, string][] {
     ]
 }
 
-function displayLength(value: GridCell['value']): number {
-    return value === null || value === '' ? 0 : String(value).length
+function displayLength(cell: GridCell): number {
+    const value = cell.value
+    if (value === null || value === '') return 0
+    const length = String(value).length
+    const numberFormat = cell.style?.numberFormat
+    if (typeof value === 'number' && numberFormat) return Math.max(length, numberFormat.length)
+    return length
 }
 
 function cellText(value: string | number): string {
@@ -138,7 +143,7 @@ function assertSheetPosition(position: number): void {
 export function rowHeight(cells: GridCell[]): number {
     let height = MIN_ROW_HEIGHT
     for (const cell of cells) {
-        const length = displayLength(cell.value)
+        const length = displayLength(cell)
         if (length === 0) continue
         const lineHeight = (cell.style?.fontSize ?? DEFAULT_FONT_SIZE) * LINE_HEIGHT_FACTOR
         height = Math.max(height, lineHeight, Math.ceil(length / CHARACTERS_PER_LINE) * lineHeight)
@@ -150,7 +155,7 @@ export function columnWidths(rows: GridCell[][]): number[] {
     const longest: number[] = []
     for (const row of rows) {
         for (let columnIndex = 0; columnIndex < row.length; columnIndex++) {
-            longest[columnIndex] = Math.max(longest[columnIndex] ?? 0, displayLength(row[columnIndex].value))
+            longest[columnIndex] = Math.max(longest[columnIndex] ?? 0, displayLength(row[columnIndex]))
         }
     }
     const widths: number[] = new Array(longest.length)
@@ -345,6 +350,8 @@ export class WorkbookStreamWriter {
                 xml += `<c r="${reference}" s="${styleIndex}"/>`
             } else if (typeof value === 'number' && Number.isFinite(value)) {
                 xml += `<c r="${reference}" s="${styleIndex}"><v>${value}</v></c>`
+            } else if (typeof value === 'boolean') {
+                xml += `<c r="${reference}" s="${styleIndex}" t="b"><v>${value ? 1 : 0}</v></c>`
             } else {
                 xml += `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cellText(value))}</t></is></c>`
             }

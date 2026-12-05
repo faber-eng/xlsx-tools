@@ -1,0 +1,11 @@
+{
+  "version": "0.5.0",
+  "api": "createStreamProcessor + writeChunk",
+  "node": "v26.13.1",
+  "platform": "win32",
+  "results": [
+    { "rows": 10000, "milliseconds": 829, "peakRssMB": 264, "peakHeapMB": 120, "sizeMB": 1.47 },
+    { "rows": 100000, "milliseconds": 5861, "peakRssMB": 944, "peakHeapMB": 485, "sizeMB": 15.11 },
+    { "rows": 1000000, "milliseconds": 51772, "peakRssMB": 3785, "peakHeapMB": 2075, "sizeMB": 156.63 }
+  ]
+}

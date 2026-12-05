@@ -1,0 +1,105 @@
+# Changelog
+
+All changes to this package are in this file. The newest version is first.
+
+Each version has these sections when they apply:
+
+- **Added**: new features.
+- **Fixed**: errors in earlier versions that this version fixes.
+- **Changed**: changes that can make your output different. Each item tells you what to do.
+- **Removed**: features or dependencies that the version removes.
+
+## 0.6.0 (2026-12-05)
+
+This version writes the Excel file as a stream. Memory use stays the same for 1,000 rows or 1,000,000 rows. You do not have to change your code.
+
+### Added
+
+- `createXlsxWriter(output, options)`: a new writer for large exports. The output is a file path or a Node.js stream, for example an HTTP response. Each write waits until the output accepts the data. If an error occurs, `abort()` removes the partial file.
+- `html`: a template function that escapes values from your data. A name such as `Tom & Jerry` stays as text and does not break the table.
+- `escapeHtml(value)`: escapes one value.
+- A `style` or `class` on `<tr>` now applies to all cells in the row.
+- A `rowspan` can now continue from one batch of rows to the next batch.
+- The `expectedRows` option: the writer stops before it writes data if the rows do not fit in one sheet.
+- The `logger` option: a function that receives progress messages.
+- Examples that read data in pages, as from a database. See `examples/`.
+- Instructions for AI coding agents: `AGENTS.md` and `skills/xlsx-tools/SKILL.md`.
+
+### Fixed
+
+- Colors in the form `rgb()` and `rgba()` were black. Now they have the right color.
+- The color in a `border` value, for example `2px solid #333333`, was black. Now it has the right color.
+- An unknown color or `transparent` made a black cell. Now the cell keeps the default color.
+- In tables with more than 10,000 rows, merged cells lost their style, and some merged cells were lost. Now all merged cells are right.
+- `rowspan="0"` made a file that Excel reported as damaged. Now it counts as 1.
+- A body row with more cells than the header lost its last cells. Now the table becomes wider.
+- `convertStream` read only the first table. Now it reads all tables, the same as `convert`.
+- Very long text made a row taller than Excel allows. Now a row is a maximum of 409.5 points high.
+- Text longer than 32,767 characters made a file that Excel reported as damaged. Now the text stops at 32,767 characters. This is the Excel limit for one cell.
+- A font size above 409 made a file that Excel reported as damaged. Now the font size is a maximum of 409.
+- The files are smaller. 1,000,000 rows make an 18 MB file. Before, they made a 157 MB file.
+
+### Changed
+
+- **The library does not write to the console.** Before, it wrote progress messages.
+  What to do: to see progress, give a function in the `logger` option.
+- **Empty `<tr>` rows are not in the file.** An empty row inside a `rowspan` stays.
+  What to do: if you need an empty row, put one empty `<td>` in it.
+- **A sheet holds a maximum of 1,048,576 rows.** More rows cause a `SheetRowLimitError`. Before, the library did not check this limit.
+  What to do: split large data into more than one file.
+- **`createXlsxWriter` checks the sheet name.** A name that Excel cannot open causes an error before the writer opens the file.
+  What to do: use 1 to 31 characters, without `[ ] : * ? / \`.
+- **Errors from `convert` and `convertStream` keep the first error.** The first error is in `error.cause`.
+  What to do: nothing. The error message is the same as before.
+
+### Removed
+
+- The dependencies `xlsx-js-style` and `cheerio`. The package now uses only `fflate` and `htmlparser2`.
+
+## 0.5.0 (2026-07-15)
+
+### Changed
+
+- The package has a new name: `@faber-eng/xlsx-tools`. The old name was `@nodewave/table-to-xlsx`.
+  What to do: install `@faber-eng/xlsx-tools` and change your imports.
+
+## 0.4.1 (2025-09-02)
+
+### Fixed
+
+- In the stream processor, styles and merged cells in large tables were wrong.
+
+## 0.4.0 (2025-09-02)
+
+### Added
+
+- `createStreamProcessor`: send the rows of a large table in batches.
+
+## 0.3.0 (2025-09-01)
+
+### Added
+
+- Column widths and row heights fit the text.
+
+### Fixed
+
+- Borders of merged cells were wrong.
+- Font sizes were wrong.
+
+## 0.2.0 (2025-08-30)
+
+### Added
+
+- Styles from CSS: background color, text color, text alignment, font size, font weight and borders.
+- The classes `text-left`, `text-center`, `text-right`, `font-bold` and `font-normal`.
+- Color names, for example `red`.
+
+### Removed
+
+- `TitleConfig`. Put titles in the table header.
+
+## 0.1.1 (2025-08-30)
+
+### Added
+
+- The first version: HTML tables to Excel files, with styles and merged cells.

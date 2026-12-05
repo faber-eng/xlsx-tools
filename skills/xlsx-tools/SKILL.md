@@ -1,0 +1,83 @@
+---
+name: xlsx-tools
+description: Export data or HTML tables to styled Excel (.xlsx) files with @faber-eng/xlsx-tools. Use when code makes an .xlsx file from database rows, API data or an HTML table. Use it also for large exports with low memory.
+---
+
+# Export Excel files with @faber-eng/xlsx-tools
+
+The library converts HTML table rows to a styled `.xlsx` file. It streams the file, so memory stays flat for any number of rows.
+
+## Choose the API
+
+| Case | Use |
+|---|---|
+| A small table that is already one HTML string | `convert(html, path)` or `convertToBuffer(html)` |
+| Rows from a database or an API, any size | `createXlsxWriter(pathOrWritable)` with `html` |
+| Old code that uses `createStreamProcessor` | Keep it. It works. Use `createXlsxWriter` for new code. |
+
+## The pattern for database rows
+
+```ts
+import { createXlsxWriter, html } from '@faber-eng/xlsx-tools'
+
+const writer = createXlsxWriter(output)
+try {
+    await writer.writeHeader(html`
+        <tr style="background-color:#007bff; color:#ffffff; font-weight:bold">
+            <th>ID</th><th>Customer</th><th>Amount</th>
+        </tr>`)
+
+    for await (const page of readPages()) {
+        let rowsHtml = ''
+        for (const row of page) {
+            rowsHtml += html`<tr><td>${row.id}</td><td>${row.customer}</td><td>${row.amount}</td></tr>`
+        }
+        await writer.writeChunk(rowsHtml)
+    }
+
+    await writer.end()
+} catch (error) {
+    await writer.abort(error as Error)
+    throw error
+}
+```
+
+## Rules
+
+1. **Always use `html` for values from data.** It escapes `&`, `<`, `>`, `"` and `'`. Do not put data in a plain template string.
+2. **Always `await` each write.** The promise waits for a slow output. Without `await`, pages collect in memory.
+3. **Read one page at a time.** Do not load all rows into one array. Use keyset pagination: `WHERE id > $cursor ORDER BY id LIMIT $n`.
+4. **Call `abort(error)` on an error.** It removes the partial file or closes the stream.
+5. **Use `for` loops and add to one string.** Do not use `page.map(...).join('')`. It makes one more array for each page.
+6. **Write the header one time, before the data.**
+
+## Outputs
+
+- File: `createXlsxWriter('/path/report.xlsx')`.
+- HTTP: set `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` and `Content-Disposition`, then `createXlsxWriter(response)`. Do not set `Content-Length`. Do all checks before the first write.
+- Amazon S3: give a `PassThrough` to `createXlsxWriter`, and the same `PassThrough` as `Body` to `Upload` from `@aws-sdk/lib-storage`. On an error, call `upload.abort()` too.
+- A `Buffer` holds the full file. Use it only for small files.
+
+## Styles
+
+- `style` on `<tr>`, `<th>` and `<td>`. A cell style has priority over the row style.
+- CSS: `background-color`, `color`, `font-size` (px), `font-weight`, `text-align`, `border`, `border-color`, `border-style`.
+- Classes: `text-left`, `text-center`, `text-right`, `bold`, `font-bold`, `font-normal`, `border-none`.
+- Defaults: Calibri 11, centered, wrapped text, thin borders.
+
+## Merged cells
+
+- `colspan` and `rowspan` become merged cells.
+- A `rowspan` can continue into the next `writeChunk`. Keep the group state (for example the current order ID) outside the page loop.
+- You must know the size of a group before its first row. Get it in SQL, for example `COUNT(*) OVER (PARTITION BY order_id)`.
+
+## Limits
+
+- Maximum 1,048,576 rows in a sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write.
+- Column widths come from the first 1,000 rows (`widthSampleRows`).
+- The library writes files. It does not read them. It does not add images, charts or formulas.
+
+## More
+
+- README: https://github.com/faber-eng/xlsx-tools#readme
+- Examples: https://github.com/faber-eng/xlsx-tools/tree/main/examples

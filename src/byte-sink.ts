@@ -1,0 +1,148 @@
+import * as fs from 'fs'
+import { Writable, finished } from 'stream'
+
+function removeFileIfPresent(path: string): void {
+    try {
+        fs.unlinkSync(path)
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+}
+
+export interface ByteSink {
+    write(chunk: Uint8Array): void
+    flushed(): Promise<void>
+    close(): Promise<void>
+    abort(): Promise<void>
+}
+
+export class WritableSink implements ByteSink {
+    private needsDrain = false
+    private failure: Error | undefined
+    private closed = false
+
+    constructor(private readonly writable: Writable) {
+        writable.on('error', error => { this.failure = error })
+        writable.on('close', () => { this.closed = true })
+    }
+
+    private get unusableReason(): Error | undefined {
+        if (this.failure) return this.failure
+        if (this.closed) return new Error('The output closed before the export was complete')
+        return undefined
+    }
+
+    write(chunk: Uint8Array): void {
+        const reason = this.unusableReason
+        if (reason) throw reason
+        if (!this.writable.write(chunk)) this.needsDrain = true
+    }
+
+    flushed(): Promise<void> {
+        const reason = this.unusableReason
+        if (reason) return Promise.reject(reason)
+        if (!this.needsDrain) return Promise.resolve()
+        return new Promise((resolve, reject) => {
+            const cleanUp = () => {
+                this.writable.off('drain', onDrain)
+                this.writable.off('error', onError)
+                this.writable.off('close', onClose)
+            }
+            const onDrain = () => { cleanUp(); this.needsDrain = false; resolve() }
+            const onError = (error: Error) => { cleanUp(); reject(error) }
+            const onClose = () => { cleanUp(); reject(this.failure ?? new Error('The output closed before the export was complete')) }
+            this.writable.on('drain', onDrain)
+            this.writable.on('error', onError)
+            this.writable.on('close', onClose)
+        })
+    }
+
+    close(): Promise<void> {
+        if (this.failure) return Promise.reject(this.failure)
+        return new Promise((resolve, reject) => {
+            finished(this.writable, error => error ? reject(error) : resolve())
+            this.writable.end()
+        })
+    }
+
+    abort(): Promise<void> {
+        if (this.closed) return Promise.resolve()
+        return new Promise(resolve => {
+            this.writable.once('close', () => resolve())
+            this.writable.destroy()
+        })
+    }
+}
+
+export class FileStreamSink extends WritableSink {
+    constructor(private readonly path: string) {
+        super(fs.createWriteStream(path))
+    }
+
+    async abort(): Promise<void> {
+        await super.abort()
+        removeFileIfPresent(this.path)
+    }
+}
+
+export class SyncFileSink implements ByteSink {
+    private descriptor: number | undefined
+
+    constructor(private readonly path: string) {
+        this.descriptor = fs.openSync(path, 'w')
+    }
+
+    write(chunk: Uint8Array): void {
+        if (this.descriptor === undefined) throw new Error('The output file is closed')
+        let offset = 0
+        while (offset < chunk.length) {
+            offset += fs.writeSync(this.descriptor, chunk, offset, chunk.length - offset)
+        }
+    }
+
+    flushed(): Promise<void> {
+        return Promise.resolve()
+    }
+
+    close(): Promise<void> {
+        this.closeDescriptor()
+        return Promise.resolve()
+    }
+
+    abort(): Promise<void> {
+        this.closeDescriptor()
+        removeFileIfPresent(this.path)
+        return Promise.resolve()
+    }
+
+    private closeDescriptor(): void {
+        if (this.descriptor === undefined) return
+        fs.closeSync(this.descriptor)
+        this.descriptor = undefined
+    }
+}
+
+export class BufferSink implements ByteSink {
+    private chunks: Uint8Array[] = []
+
+    write(chunk: Uint8Array): void {
+        this.chunks.push(chunk)
+    }
+
+    flushed(): Promise<void> {
+        return Promise.resolve()
+    }
+
+    close(): Promise<void> {
+        return Promise.resolve()
+    }
+
+    abort(): Promise<void> {
+        this.chunks = []
+        return Promise.resolve()
+    }
+
+    toBuffer(): Buffer {
+        return Buffer.concat(this.chunks)
+    }
+}

@@ -51,6 +51,27 @@ try {
 5. **Use `for` loops and add to one string.** Do not use `page.map(...).join('')`. It makes one more array for each page.
 6. **Write the header one time, before the data.**
 
+## Numbers and dates
+
+Values are text by default. Declare the type in the header, so `SUM`, sorting and date filters work:
+
+```ts
+await writer.writeHeader(html`<tr>
+    <th>Item</th>
+    <th data-type="number" data-format="#,##0.00">Amount</th>
+    <th data-type="date" data-format="dd mmm yyyy">Date</th>
+    <th data-type="boolean">Paid</th>
+</tr>`)
+```
+
+- Types: `number`, `date`, `datetime`, `boolean`, `text`. The `<th>` type applies to the column. A `<td>` type applies to that cell only.
+- Put the raw value in the cell, or in `data-value` when the text has a format: `<td data-value="1299.5">$1,299.50</td>`.
+- Dates as ISO 8601 text: `2026-12-05` or `2026-12-05T14:30:00Z`.
+- Booleans: `html` gives an empty string for `false`. Write `${paid ? 'yes' : 'no'}`.
+- Text that does not match the type stays text. Use `data-type="text"` for IDs with leading zeros.
+- In an attribute, write `"` as `&quot;`: `data-format="&quot;Rp&quot; #,##0"`.
+- `detectNumbers: true` converts plain number text in body cells without a declared type. Off by default.
+
 ## More than one sheet
 
 ```ts
@@ -89,7 +110,7 @@ await writer.writeChunk(summaryRowsHtml)
 
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`).
-- The library writes files. It does not read them. It does not add images, charts or formulas.
+- The library writes files. It does not read them. It does not add images, charts or formulas. Calculate totals in the loop or in SQL.
 
 ## More
 

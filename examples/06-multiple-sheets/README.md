@@ -43,4 +43,4 @@ This example sets `maxRows: 16` to show this with a small number of rows. In you
 - Each sheet name must be different. Upper case and lower case letters count as the same.
 - A `rowspan` that is open at `addSheet` stops at the last row of its sheet.
 
-Previous: [05-outputs](../05-outputs/README.md). Back to [all examples](../README.md)
+Previous: [05-outputs](../05-outputs/README.md). Next: [07-numbers-and-dates](../07-numbers-and-dates/README.md). Back to [all examples](../README.md)

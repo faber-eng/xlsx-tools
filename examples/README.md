@@ -32,6 +32,7 @@ The examples import from `../../index`. In your application, import from `@faber
 | [04-large-export](04-large-export/README.md) | 1,000,000 rows with flat memory use. |
 | [05-outputs](05-outputs/README.md) | Output to a file, an HTTP response, a buffer, and Amazon S3. |
 | [06-multiple-sheets](06-multiple-sheets/README.md) | More than one sheet. Tab order. Split large data into sheets. |
+| [07-numbers-and-dates](07-numbers-and-dates/README.md) | Number, date and true/false columns with Excel formats. |
 
 ## The sample data
 

@@ -4,6 +4,7 @@ Make Excel (`.xlsx`) files from HTML tables in Node.js.
 
 - **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
 - **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 15 seconds. Memory use stays the same for 1,000 rows or 1,000,000 rows.
+- **Numbers and dates.** Declare the type in the header. Excel can then calculate with the values.
 - **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
 - **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
@@ -80,6 +81,7 @@ The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) fo
 | [04-large-export](https://github.com/faber-eng/xlsx-tools/tree/main/examples/04-large-export) | 1,000,000 rows. |
 | [05-outputs](https://github.com/faber-eng/xlsx-tools/tree/main/examples/05-outputs) | A file, an HTTP response, a buffer, and Amazon S3. |
 | [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets) | More than one sheet. Tab order. Split large data into sheets. |
+| [07-numbers-and-dates](https://github.com/faber-eng/xlsx-tools/tree/main/examples/07-numbers-and-dates) | Number, date and true/false columns with Excel formats. |
 
 ## Speed and memory
 
@@ -116,12 +118,13 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
+| `detectNumbers`, `dateTimeZone` | `false`, `"local"` | See [Numbers and dates](#numbers-and-dates). |
 
 | Method | What it does |
 |---|---|
 | `writeHeader(html)` | Writes the header rows of the open sheet. Call it one time for each sheet, before the data rows. |
 | `writeChunk(html)` | Writes data rows. The HTML contains `<tr>` elements. |
-| `writeRows(rows)` | Writes data rows as objects: `{ cells: [{ value, colspan, rowspan, style }] }`. Use it only if you do not have HTML. |
+| `writeRows(rows)` | Writes data rows as objects: `{ cells: [{ value, type, colspan, rowspan, style }] }`. Use it only if you do not have HTML. |
 | `addSheet(name, options?)` | Completes the open sheet and starts a new sheet. See [More than one sheet](#more-than-one-sheet). |
 | `end()` | Completes the file. Returns `{ rows, sheets }`. `rows` is the number of rows in all sheets. `sheets` gives the name and the number of rows of each sheet, in tab order. |
 | `abort(error?)` | Stops the export. Removes the partial file, or closes the stream. |
@@ -180,9 +183,9 @@ These functions read the full HTML string into memory. Use them for small tables
 
 | Function | Returns |
 |---|---|
-| `convert(html, outputPath?)` | The path. If you do not give a path, it returns a `Buffer`. |
-| `convertToFile(html, outputPath)` | The path. |
-| `convertToBuffer(html)` | A `Buffer`. |
+| `convert(html, outputPath?, options?)` | The path. If you do not give a path, it returns a `Buffer`. |
+| `convertToFile(html, outputPath, options?)` | The path. |
+| `convertToBuffer(html, options?)` | A `Buffer`. |
 | `convertStream(html, outputPath?, options?)` | The same as `convert`. It also calls your progress functions. |
 
 All `<table>` elements in the HTML go into one sheet.
@@ -203,7 +206,9 @@ await processor.finalize()
 - Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
 - For new code, use `createXlsxWriter`.
 
-Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`.
+Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`.
+
+The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers` and `dateTimeZone`.
 
 ### Other ways to import
 
@@ -211,6 +216,60 @@ Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outpu
 import TableToXlsx from '@faber-eng/xlsx-tools'
 await TableToXlsx.convert(html, 'report.xlsx')
 ```
+
+## Numbers and dates
+
+By default, each value is text. To make numbers, dates and true/false values that Excel can calculate with, give the type in the header.
+
+```ts
+await writer.writeHeader(html`
+    <tr>
+        <th>Item</th>
+        <th data-type="number" data-format="#,##0.00">Amount</th>
+        <th data-type="date" data-format="dd mmm yyyy">Date</th>
+        <th data-type="boolean">Paid</th>
+    </tr>`)
+await writer.writeChunk(html`<tr><td>Laptop</td><td>1299.5</td><td>2026-12-05</td><td>yes</td></tr>`)
+```
+
+Excel shows `1,299.50` and `05 Dec 2026`. `SUM`, sorting and date filters work on these cells.
+
+| Attribute | On a header cell (`<th>`) | On a body cell (`<td>`) |
+|---|---|---|
+| `data-type` | Sets the type of all cells in the column. | Sets the type of this cell. It has priority over the column type. |
+| `data-format` | Sets the Excel number format of the column. | Sets the number format of this cell. |
+| `data-value` | Not used. | The value for Excel. The text in the cell is only for the web page. |
+
+Types:
+
+| Type | Accepted text | Example |
+|---|---|---|
+| `number` | `1234.5`, `-3`, `1,299.50` | `<td>1,299.50</td>` |
+| `date` | `2026-12-05`, or ISO 8601 with a time | `<td>2026-12-05</td>` |
+| `datetime` | `2026-12-05 14:30`, `2026-12-05T14:30:00Z` | `<td>2026-12-05T14:30:00Z</td>` |
+| `boolean` | `true`, `false`, `yes`, `no`, `1`, `0` | `<td>yes</td>` |
+| `text` | All text. Use it for IDs such as `007`. | `<td data-type="text">007</td>` |
+
+Rules:
+
+- **Text that does not match the type stays text.** The export does not fail. For example, `n/a` in a number column stays `n/a`.
+- **Use `data-value` for formatted text.** For `$1,299.50`, write `<td data-value="1299.5">$1,299.50</td>`.
+- **`1.234,5` stays text.** The library reads only `.` as the decimal mark. Put the plain number in `data-value`.
+- **A header row** is a row from `writeHeader`, or a row with only `<th>` cells. Header cells keep their own text. A header row after body rows starts new column types, for example in the second table of one `convert` call.
+- **`1,234` is the number 1234.** A `,` is a group separator of three digits.
+- **Dates before 1 March 1900 stay text.** Excel shows these dates incorrectly.
+- **Formats** are Excel number formats, for example `0.00%`, `#,##0`, `"Rp" #,##0`, `yyyy-mm-dd hh:mm`. In an attribute, write `"` as `&quot;`. A date without a format gets `yyyy-mm-dd`. A date and time without a format gets `yyyy-mm-dd hh:mm:ss`.
+
+Options for `createXlsxWriter`, `convert`, `convertStream` and `createStreamProcessor`:
+
+| Option | Default | What it does |
+|---|---|---|
+| `detectNumbers` | `false` | Converts plain number text such as `1234.5` in body cells to numbers. Text with a leading zero (`007`) or more than 11 digits, for example a phone number, stays text. |
+| `dateTimeZone` | `"local"` | The time zone for a `Date` object, and for date text with an offset such as `Z`. Use `"utc"` to keep UTC times. |
+
+**Note about `html`:** `html` gives an empty string for `false`, `null` and `undefined`. For a boolean column, write `${paid ? 'yes' : 'no'}`.
+
+With `writeRows`, a `number`, `boolean` or `Date` value gives a number, true/false or date cell. Set the format with `style: { numberFormat: '#,##0.00' }`.
 
 ## Styles
 
@@ -252,7 +311,7 @@ The library stores each different style one time. Many cells with the same style
 - **1,048,576 rows in each sheet.** This is the Excel limit for one sheet, with the header. More rows cause a `SheetRowLimitError`. Start a new sheet with `addSheet` before the limit.
 - **One sheet at a time.** You cannot go back to a sheet after `addSheet`.
 - **`convert` and `createStreamProcessor` write one sheet.** Use `createXlsxWriter` for more sheets.
-- **Values are text.** Excel formulas such as `SUM` do not use them. Version 0.8 adds number and date cells.
+- **Values are text by default.** Declare the type in the header to get numbers and dates. See [Numbers and dates](#numbers-and-dates).
 - **Column widths** come from the first 1,000 rows. Change this number with `widthSampleRows`.
 - **Cell text** stops at 32,767 characters. This is the Excel limit for one cell.
 - **Merged cells use memory** until the sheet is complete. A table with a merged cell in each row uses more memory.
@@ -273,6 +332,10 @@ cp node_modules/@faber-eng/xlsx-tools/skills/xlsx-tools/SKILL.md .claude/skills/
 ```
 
 Other agents can read the same file. It is a Markdown file.
+
+## Upgrade from 0.7
+
+No changes are necessary. Without `data-type`, `data-format` and `detectNumbers`, the output is the same as before.
 
 ## Upgrade from 0.6
 

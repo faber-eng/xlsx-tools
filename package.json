@@ -10,20 +10,18 @@
         "LICENSE"
     ],
     "scripts": {
-        "start": "ts-node index.ts",
         "build": "tsc",
-        "dev": "ts-node --watch index.ts",
         "prepublishOnly": "npm run build",
-        "test": "node -r ts-node/register --test \"test/**/*.test.ts\""
+        "test": "node -r ts-node/register --test \"test/**/*.test.ts\"",
+        "bench": "node -r ts-node/register/transpile-only bench/memory.ts"
     },
     "dependencies": {
-        "cheerio": "^1.1.2",
         "fflate": "^0.8.3",
-        "htmlparser2": "^10.1.0",
-        "xlsx-js-style": "^1.2.0"
+        "htmlparser2": "^10.1.0"
     },
     "devDependencies": {
         "@types/node": "^20.0.0",
+        "cheerio": "^1.2.0",
         "ts-node": "^10.9.0",
         "typescript": "^5.9.2"
     },

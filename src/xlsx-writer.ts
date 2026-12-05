@@ -3,7 +3,7 @@ import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
 import { parseHtmlRows } from './html-rows'
 import { HtmlFragment, HtmlInput } from './html-template'
 import { RowInput, TableLayout } from './table-layout'
-import { EXCEL_MAX_ROWS, SheetRowLimitError, WorkbookStreamWriter, assertSheetName } from './workbook-writer'
+import { EXCEL_MAX_ROWS, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetName } from './workbook-writer'
 
 export interface XlsxWriterOptions {
     /** The name of the sheet. The default is "Sheet1". */
@@ -12,15 +12,24 @@ export interface XlsxWriterOptions {
     widthSampleRows?: number
     /** The number of data rows that you expect. If this number is more than the sheet limit, the writer fails before it writes data. */
     expectedRows?: number
-    /** The maximum number of rows in the sheet. The default and the maximum is 1,048,576. Use a smaller value to test the limit. */
+    /** The maximum number of rows in each sheet. The default and the maximum is 1,048,576. Use a smaller value to test the limit. */
     maxRows?: number
     /** A function that receives progress messages. The writer does not write to the console. */
     logger?: (message: string) => void
 }
 
 export interface XlsxWriteResult {
-    /** The number of rows in the sheet, with the header rows. */
+    /** The number of rows in all sheets, with the header rows. */
     rows: number
+    /** Each sheet in tab order, with its number of rows. */
+    sheets: SheetSummary[]
+}
+
+export interface AddSheetOptions {
+    /** The tab position, from 0. The default is after the last tab. */
+    position?: number
+    /** The number of data rows that you expect in this sheet. If this number is more than the sheet limit, the export stops. */
+    expectedRows?: number
 }
 
 /**
@@ -28,18 +37,25 @@ export interface XlsxWriteResult {
  * Memory use does not increase with the number of rows.
  */
 export interface XlsxWriter {
-    /** Writes the header rows. Call this one time, before the data rows. */
+    /** Writes the header rows of the open sheet. Call this one time for each sheet, before the data rows. */
     writeHeader(header: HtmlInput | RowInput[]): Promise<void>
     /** Writes data rows. The promise resolves when the output accepts the data. */
     writeRows(rows: RowInput[]): Promise<void>
     /** Writes data rows from an HTML fragment that contains `<tr>` elements. */
     writeChunk(html: HtmlInput): Promise<void>
+    /**
+     * Completes the open sheet and starts a new sheet. The new sheet has its own header, column widths and row limit.
+     * Before the first row, this names the first sheet.
+     */
+    addSheet(name: string, options?: AddSheetOptions): Promise<void>
     /** Completes the file. Call this one time, after the last row. */
     end(): Promise<XlsxWriteResult>
     /** Stops the export. Removes the partial file, or closes the output stream. */
     abort(error?: Error): Promise<void>
-    /** The number of rows in the sheet now, with the header rows. */
+    /** The number of rows in the open sheet, with the header rows. */
     readonly rowCount: number
+    /** The number of rows that the open sheet can still hold. */
+    readonly remainingRows: number
 }
 
 export function assertExpectedRows(expectedRows: number | undefined, maxRows: number): void {
@@ -50,21 +66,27 @@ export function assertExpectedRows(expectedRows: number | undefined, maxRows: nu
 
 class StreamingXlsxWriter implements XlsxWriter {
     private readonly writer: WorkbookStreamWriter
-    private readonly layout: TableLayout
+    private layout: TableLayout
     private readonly log: (message: string) => void
     private headerWritten = false
     private dataWritten = false
     private closed = false
+    private expectedRows: number | undefined
     private nextProgressRow = 100000
 
     constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number) {
         this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows })
         this.layout = new TableLayout(this.writer)
         this.log = options.logger ?? (() => {})
+        this.expectedRows = options.expectedRows
     }
 
     get rowCount(): number {
         return this.writer.rowCount
+    }
+
+    get remainingRows(): number {
+        return this.writer.remainingRows
     }
 
     async writeHeader(header: HtmlInput | RowInput[]): Promise<void> {
@@ -73,7 +95,7 @@ class StreamingXlsxWriter implements XlsxWriter {
         this.headerWritten = true
         await this.guard(async () => {
             const rows = typeof header === 'string' || header instanceof HtmlFragment ? parseHtmlRows(header) : header
-            assertExpectedRows(this.options.expectedRows === undefined ? undefined : this.options.expectedRows + rows.length, this.maxRows)
+            assertExpectedRows(this.expectedRows === undefined ? undefined : this.expectedRows + rows.length, this.maxRows)
             await this.addRows(rows)
         })
     }
@@ -88,12 +110,29 @@ class StreamingXlsxWriter implements XlsxWriter {
         await this.guard(() => this.addRows(parseHtmlRows(html)))
     }
 
+    async addSheet(name: string, options: AddSheetOptions = {}): Promise<void> {
+        await this.guard(async () => {
+            if (this.closed) throw new Error('The writer is closed')
+            assertExpectedRows(options.expectedRows, this.maxRows)
+            const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
+            this.layout.finish()
+            this.writer.startSheet(name, { position: options.position })
+            this.layout = new TableLayout(this.writer)
+            this.headerWritten = false
+            this.dataWritten = false
+            this.expectedRows = namesFirstSheet ? options.expectedRows ?? this.expectedRows : options.expectedRows
+            this.log(`Sheet started: ${name}`)
+            await this.writer.flushed()
+        })
+    }
+
     async end(): Promise<XlsxWriteResult> {
         return this.guard(async () => {
             this.layout.finish()
             this.closed = true
             const result = await this.writer.finish()
-            this.log(`Export complete: ${result.rows} rows`)
+            const sheetWord = result.sheets.length === 1 ? 'sheet' : 'sheets'
+            this.log(`Export complete: ${result.rows} rows in ${result.sheets.length} ${sheetWord}`)
             return result
         })
     }
@@ -107,8 +146,8 @@ class StreamingXlsxWriter implements XlsxWriter {
     private async addRows(rows: RowInput[]): Promise<void> {
         if (this.closed) throw new Error('The writer is closed')
         for (const row of rows) this.layout.addRow(row)
-        if (this.writer.rowCount >= this.nextProgressRow) {
-            this.log(`Rows written: ${this.writer.rowCount}`)
+        if (this.writer.totalRowCount >= this.nextProgressRow) {
+            this.log(`Rows written: ${this.writer.totalRowCount}`)
             this.nextProgressRow += 100000
         }
         await this.writer.flushed()
@@ -125,7 +164,7 @@ class StreamingXlsxWriter implements XlsxWriter {
 }
 
 /**
- * Makes a writer that streams an .xlsx file to a file path or to a Node.js `Writable`.
+ * Makes a writer that streams an .xlsx file with one or more sheets to a file path or to a Node.js `Writable`.
  *
  * `output` is a file path or a `Writable`, for example an HTTP response or an S3 upload stream.
  * The writer opens the output at once. Always call `end()` or `abort()`.

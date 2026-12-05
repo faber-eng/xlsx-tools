@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
+import { randomBytes } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -100,7 +101,7 @@ test('createXlsxWriter writes header and structured rows to a file', async () =>
     await writer.writeHeader([{ cells: [{ value: 'ID', style: { fontWeight: 'bold' } }, { value: 'Amount' }] }])
     await writer.writeRows([{ cells: [{ value: 1 }, { value: 10.5 }] }, { cells: [{ value: 2 }, { value: null }] }])
     await writer.writeChunk('<tr><td>3</td><td style="color:#ff0000">30</td></tr>')
-    assert.deepEqual(await writer.end(), { rows: 4 })
+    assert.deepEqual(await writer.end(), { rows: 4, sheets: [{ name: 'Sheet1', rows: 4 }] })
 
     const sheet = readXlsx(fs.readFileSync(target))
     assert.deepEqual(sheet.rows.map(row => row.cells.map(cell => cell.value)), [['ID', 'Amount'], ['1', '10.5'], ['2', ''], ['3', '30']])
@@ -140,7 +141,7 @@ test('the row limit stops the export and deletes the partial file', async () => 
 test('abort deletes the partial file', async () => {
     const target = temporaryPath('aborted.xlsx')
     const writer = createXlsxWriter(target, { widthSampleRows: 1 })
-    await writer.writeRows([{ cells: [{ value: 'x'.repeat(200000) }] }])
+    await writer.writeRows([{ cells: [{ value: randomBytes(100000).toString('hex') }] }])
     await writer.abort(new Error('database failed'))
     assert.equal(fs.existsSync(target), false)
 })
@@ -149,7 +150,7 @@ test('a failed output stream rejects the write and destroys the stream', async (
     const output = new Writable({ highWaterMark: 16, write(_chunk, _encoding, callback) { callback(new Error('client disconnected')) } })
     output.on('error', () => {})
     const writer = createXlsxWriter(output, { widthSampleRows: 1 })
-    await assert.rejects(writer.writeRows([{ cells: [{ value: 'x'.repeat(200000) }] }]), /client disconnected/)
+    await assert.rejects(writer.writeRows([{ cells: [{ value: randomBytes(16000).toString('hex') }, { value: randomBytes(16000).toString('hex') }, { value: randomBytes(16000).toString('hex') }] }]), /client disconnected/)
     assert.equal(output.destroyed, true)
 })
 

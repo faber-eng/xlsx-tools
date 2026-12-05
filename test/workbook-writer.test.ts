@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
+import { randomBytes } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -121,7 +122,7 @@ test('flushed waits for a slow output to drain', async () => {
         write(_chunk, _encoding, callback) { releaseWrite = callback }
     })
     const writer = new WorkbookStreamWriter(new WritableSink(slowOutput), { widthSampleRows: 1 })
-    for (let index = 0; index < 50; index++) writer.writeRow([{ value: `${index} ${'x'.repeat(2000)}` }])
+    for (let index = 0; index < 50; index++) writer.writeRow([{ value: randomBytes(1000).toString('hex') }])
 
     let drained = false
     const waiting = writer.flushed().then(() => { drained = true })
@@ -139,7 +140,7 @@ test('flushed waits for a slow output to drain', async () => {
 test('flushed rejects when the output fails', async () => {
     const output = new PassThrough({ highWaterMark: 16 })
     const writer = new WorkbookStreamWriter(new WritableSink(output), { widthSampleRows: 1 })
-    writer.writeRow([{ value: 'x'.repeat(10000) }])
+    for (let index = 0; index < 3; index++) writer.writeRow([{ value: randomBytes(16000).toString('hex') }])
     const waiting = writer.flushed()
     output.destroy(new Error('disk full'))
     await assert.rejects(waiting, /disk full/)

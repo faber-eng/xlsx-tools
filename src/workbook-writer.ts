@@ -27,6 +27,20 @@ export interface WorkbookWriterOptions {
     maxRows?: number
 }
 
+export interface SheetOptions {
+    position?: number
+}
+
+export interface SheetSummary {
+    name: string
+    rows: number
+}
+
+export interface WorkbookResult {
+    rows: number
+    sheets: SheetSummary[]
+}
+
 export class SheetRowLimitError extends Error {
     constructor(readonly limit: number, readonly attemptedRows: number) {
         super(`A sheet holds ${limit} rows at most. The export has ${attemptedRows} rows or more.`)
@@ -34,34 +48,61 @@ export class SheetRowLimitError extends Error {
     }
 }
 
+interface SheetRecord {
+    name: string
+    sheetId: number
+    rows: number
+}
+
+interface OpenSheet {
+    record: SheetRecord
+    entry: ZipDeflate
+    merges: string[]
+    sampleRows: GridCell[][] | undefined
+    pending: string
+}
+
 const xmlDeclaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const spreadsheetNamespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/2006/relationships'
+const worksheetContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'
 
-function staticParts(sheetName: string): [string, string][] {
+function sheetTarget(sheetId: number): string {
+    return `worksheets/sheet${sheetId}.xml`
+}
+
+function workbookParts(tabs: SheetRecord[]): [string, string][] {
+    let sheetOverrides = ''
+    let sheetElements = ''
+    let sheetRelationships = ''
+    for (const tab of tabs) {
+        sheetOverrides += `<Override PartName="/xl/${sheetTarget(tab.sheetId)}" ContentType="${worksheetContentType}"/>`
+        sheetElements += `<sheet name="${escapeXml(tab.name)}" sheetId="${tab.sheetId}" r:id="rId${tab.sheetId}"/>`
+        sheetRelationships += `<Relationship Id="rId${tab.sheetId}" Type="${relationshipNamespace}/worksheet" Target="${sheetTarget(tab.sheetId)}"/>`
+    }
     return [
+        ['xl/workbook.xml', xmlDeclaration
+            + `<workbook xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`
+            + `<sheets>${sheetElements}</sheets>`
+            + '</workbook>'],
+        ['xl/_rels/workbook.xml.rels', xmlDeclaration
+            + `<Relationships xmlns="${packageRelationshipNamespace}">`
+            + sheetRelationships
+            + `<Relationship Id="rIdStyles" Type="${relationshipNamespace}/styles" Target="styles.xml"/>`
+            + '</Relationships>'],
+        ['_rels/.rels', xmlDeclaration
+            + `<Relationships xmlns="${packageRelationshipNamespace}">`
+            + `<Relationship Id="rId1" Type="${relationshipNamespace}/officeDocument" Target="xl/workbook.xml"/>`
+            + '</Relationships>'],
         ['[Content_Types].xml', xmlDeclaration
             + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             + '<Default Extension="xml" ContentType="application/xml"/>'
             + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-            + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            + sheetOverrides
             + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
-            + '</Types>'],
-        ['_rels/.rels', xmlDeclaration
-            + `<Relationships xmlns="${packageRelationshipNamespace}">`
-            + `<Relationship Id="rId1" Type="${relationshipNamespace}/officeDocument" Target="xl/workbook.xml"/>`
-            + '</Relationships>'],
-        ['xl/workbook.xml', xmlDeclaration
-            + `<workbook xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`
-            + `<sheets><sheet name="${escapeXml(sheetName)}" sheetId="1" r:id="rId1"/></sheets>`
-            + '</workbook>'],
-        ['xl/_rels/workbook.xml.rels', xmlDeclaration
-            + `<Relationships xmlns="${packageRelationshipNamespace}">`
-            + `<Relationship Id="rId1" Type="${relationshipNamespace}/worksheet" Target="worksheets/sheet1.xml"/>`
-            + `<Relationship Id="rId2" Type="${relationshipNamespace}/styles" Target="styles.xml"/>`
-            + '</Relationships>']
+            + '</Types>']
     ]
 }
 
@@ -85,6 +126,12 @@ export function assertSheetName(name: string): void {
         || name.toLowerCase() === 'history'
     if (invalid) {
         throw new Error(`Sheet name "${name}" is not valid. Use 1 to 31 characters, without [ ] : * ? / \\, without ' at the start or the end, and not "History".`)
+    }
+}
+
+function assertSheetPosition(position: number): void {
+    if (!Number.isInteger(position) || position < 0) {
+        throw new Error(`The sheet position must be a whole number of 0 or more. The position is ${position}.`)
     }
 }
 
@@ -116,18 +163,19 @@ export function columnWidths(rows: GridCell[][]): number[] {
 
 export class WorkbookStreamWriter {
     private readonly zip: Zip
-    private readonly sheet: ZipDeflate
     private readonly styles = new StyleRegistry()
-    private readonly merges: string[] = []
+    private readonly tabs: SheetRecord[] = []
+    private readonly defaultSheetName: string
     private readonly widthSampleRows: number
     private readonly maxRows: number
-    private sampleRows: GridCell[][] | undefined = []
-    private pending = ''
-    private writtenRows = 0
+    private sheet: OpenSheet | undefined
+    private createdSheets = 0
+    private totalRows = 0
     private zipFailure: Error | undefined
     private state: 'open' | 'finished' | 'aborted' = 'open'
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
+        this.defaultSheetName = options.sheetName ?? 'Sheet1'
         this.widthSampleRows = Math.max(1, options.widthSampleRows ?? DEFAULT_WIDTH_SAMPLE_ROWS)
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
 
@@ -138,70 +186,82 @@ export class WorkbookStreamWriter {
             }
             sink.write(chunk)
         })
-
-        for (const [path, content] of staticParts(options.sheetName ?? 'Sheet1')) {
-            const entry = new ZipDeflate(path, { level: 6 })
-            this.zip.add(entry)
-            entry.push(strToU8(content), true)
-        }
-
-        this.sheet = new ZipDeflate('xl/worksheets/sheet1.xml', { level: 6 })
-        this.zip.add(this.sheet)
-        this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
     }
 
+    /** The number of rows in the open sheet. */
     get rowCount(): number {
-        return this.writtenRows
+        return this.sheet?.record.rows ?? 0
+    }
+
+    get totalRowCount(): number {
+        return this.totalRows
+    }
+
+    get remainingRows(): number {
+        return this.maxRows - this.rowCount
+    }
+
+    get sheetCount(): number {
+        return this.tabs.length
     }
 
     get styleCount(): number {
         return this.styles.size
     }
 
-    assertCanWrite(additionalRows: number): void {
-        if (this.writtenRows + additionalRows > this.maxRows) {
-            throw new SheetRowLimitError(this.maxRows, this.writtenRows + additionalRows)
+    startSheet(name: string, options: SheetOptions = {}): void {
+        this.assertOpen()
+        assertSheetName(name)
+        const lowerCaseName = name.toLowerCase()
+        for (const tab of this.tabs) {
+            if (tab.name.toLowerCase() === lowerCaseName) throw new Error(`A sheet with the name "${tab.name}" already exists`)
         }
+        const position = options.position ?? this.tabs.length
+        assertSheetPosition(position)
+
+        this.closeSheet()
+        this.createdSheets++
+        const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0 }
+        this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
+        const entry = new ZipDeflate(`xl/${sheetTarget(record.sheetId)}`, { level: 6 })
+        this.zip.add(entry)
+        this.sheet = { record, entry, merges: [], sampleRows: [], pending: '' }
+        this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
+    }
+
+    assertCanWrite(additionalRows: number): void {
+        const rows = this.rowCount + additionalRows
+        if (rows > this.maxRows) throw new SheetRowLimitError(this.maxRows, rows)
     }
 
     writeRow(cells: GridCell[]): void {
-        this.assertOpen()
+        const sheet = this.openSheet()
         this.assertCanWrite(1)
-        this.writtenRows++
+        sheet.record.rows++
+        this.totalRows++
 
-        if (this.sampleRows) {
-            this.sampleRows.push(cells)
-            if (this.sampleRows.length >= this.widthSampleRows) this.startSheetData()
+        if (sheet.sampleRows) {
+            sheet.sampleRows.push(cells)
+            if (sheet.sampleRows.length >= this.widthSampleRows) this.startSheetData(sheet)
             return
         }
-        this.appendRow(cells, this.writtenRows - 1)
+        this.appendRow(cells, sheet.record.rows - 1)
     }
 
     addMerge(firstRow: number, firstColumn: number, lastRow: number, lastColumn: number): void {
-        this.assertOpen()
-        this.merges.push(`${cellReference(firstRow, firstColumn)}:${cellReference(lastRow, lastColumn)}`)
+        this.openSheet().merges.push(`${cellReference(firstRow, firstColumn)}:${cellReference(lastRow, lastColumn)}`)
     }
 
     flushed(): Promise<void> {
         return this.sink.flushed()
     }
 
-    async finish(): Promise<{ rows: number }> {
-        this.assertOpen()
-        if (this.sampleRows) this.startSheetData()
+    async finish(): Promise<WorkbookResult> {
+        this.openSheet()
+        this.closeSheet()
 
-        this.append('</sheetData>')
-        if (this.merges.length > 0) {
-            this.append(`<mergeCells count="${this.merges.length}">`)
-            for (const merge of this.merges) this.append(`<mergeCell ref="${merge}"/>`)
-            this.append('</mergeCells>')
-        }
-        this.append('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>')
-        this.flushPending(true)
-
-        const stylesEntry = new ZipDeflate('xl/styles.xml', { level: 6 })
-        this.zip.add(stylesEntry)
-        stylesEntry.push(strToU8(this.styles.toXml()), true)
+        this.addPart('xl/styles.xml', this.styles.toXml())
+        for (const [path, content] of workbookParts(this.tabs)) this.addPart(path, content)
         this.zip.end()
         this.throwZipFailure()
 
@@ -212,28 +272,62 @@ export class WorkbookStreamWriter {
             await this.sink.abort().catch(() => {})
             throw error
         }
-        return { rows: this.writtenRows }
+        const sheets: SheetSummary[] = []
+        for (const tab of this.tabs) sheets.push({ name: tab.name, rows: tab.rows })
+        return { rows: this.totalRows, sheets }
     }
 
     async abort(): Promise<void> {
         if (this.state !== 'open') return
         this.state = 'aborted'
-        this.sampleRows = undefined
-        this.pending = ''
+        this.sheet = undefined
         this.zip.terminate()
         await this.sink.abort()
     }
 
-    private startSheetData(): void {
-        const rows = this.sampleRows ?? []
-        this.sampleRows = undefined
+    private openSheet(): OpenSheet {
+        this.assertOpen()
+        if (!this.sheet) this.startSheet(this.defaultSheetName)
+        return this.currentSheet()
+    }
+
+    private currentSheet(): OpenSheet {
+        if (!this.sheet) throw new Error('The writer has no open sheet')
+        return this.sheet
+    }
+
+    private addPart(path: string, content: string): void {
+        const entry = new ZipDeflate(path, { level: 6 })
+        this.zip.add(entry)
+        entry.push(strToU8(content), true)
+    }
+
+    private closeSheet(): void {
+        const sheet = this.sheet
+        if (!sheet) return
+        if (sheet.sampleRows) this.startSheetData(sheet)
+
+        this.append('</sheetData>')
+        if (sheet.merges.length > 0) {
+            this.append(`<mergeCells count="${sheet.merges.length}">`)
+            for (const merge of sheet.merges) this.append(`<mergeCell ref="${merge}"/>`)
+            this.append('</mergeCells>')
+        }
+        this.append('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>')
+        this.flushPending(true)
+        this.sheet = undefined
+    }
+
+    private startSheetData(sheet: OpenSheet): void {
+        const rows = sheet.sampleRows ?? []
+        sheet.sampleRows = undefined
 
         const widths = columnWidths(rows)
         if (widths.length > 0) {
             this.append('<cols>')
-            widths.forEach((width, index) => {
-                this.append(`<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`)
-            })
+            for (let index = 0; index < widths.length; index++) {
+                this.append(`<col min="${index + 1}" max="${index + 1}" width="${widths[index]}" customWidth="1"/>`)
+            }
             this.append('</cols>')
         }
         this.append('<sheetData>')
@@ -259,13 +353,15 @@ export class WorkbookStreamWriter {
     }
 
     private append(xml: string): void {
-        this.pending += xml
-        if (this.pending.length >= PENDING_FLUSH_LENGTH) this.flushPending(false)
+        const sheet = this.currentSheet()
+        sheet.pending += xml
+        if (sheet.pending.length >= PENDING_FLUSH_LENGTH) this.flushPending(false)
     }
 
     private flushPending(final: boolean): void {
-        this.sheet.push(strToU8(this.pending), final)
-        this.pending = ''
+        const sheet = this.currentSheet()
+        sheet.entry.push(strToU8(sheet.pending), final)
+        sheet.pending = ''
         this.throwZipFailure()
     }
 

@@ -4,6 +4,7 @@ Make Excel (`.xlsx`) files from HTML tables in Node.js.
 
 - **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
 - **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 15 seconds. Memory use stays the same for 1,000 rows or 1,000,000 rows.
+- **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
 - **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
 
@@ -78,6 +79,7 @@ The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) fo
 | [03-grouped-rowspan](https://github.com/faber-eng/xlsx-tools/tree/main/examples/03-grouped-rowspan) | Orders with their lines. One merged cell for each order. |
 | [04-large-export](https://github.com/faber-eng/xlsx-tools/tree/main/examples/04-large-export) | 1,000,000 rows. |
 | [05-outputs](https://github.com/faber-eng/xlsx-tools/tree/main/examples/05-outputs) | A file, an HTTP response, a buffer, and Amazon S3. |
+| [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets) | More than one sheet. Tab order. Split large data into sheets. |
 
 ## Speed and memory
 
@@ -98,7 +100,7 @@ Version 0.6.0 can write 1,000,000 rows when Node.js has only 48 MB of memory for
 
 ### `createXlsxWriter(output, options?)`
 
-Makes a writer for one `.xlsx` file. Use it for large tables.
+Makes a writer for one `.xlsx` file. Use it for large tables. The file can have more than one sheet.
 
 `output` is one of these:
 
@@ -109,22 +111,58 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 
 | Option | Default | What it does |
 |---|---|---|
-| `sheetName` | `"Sheet1"` | The name of the sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
+| `sheetName` | `"Sheet1"` | The name of the first sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
 | `widthSampleRows` | `1000` | The number of rows that set the column widths. |
-| `expectedRows` | none | The number of data rows that you expect. If the rows do not fit in one sheet, the writer stops before it writes data. |
-| `maxRows` | `1048576` | The maximum number of rows. Use a small number to test the limit. |
+| `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
+| `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
 
 | Method | What it does |
 |---|---|
-| `writeHeader(html)` | Writes the header rows. Call it one time, before the data rows. |
+| `writeHeader(html)` | Writes the header rows of the open sheet. Call it one time for each sheet, before the data rows. |
 | `writeChunk(html)` | Writes data rows. The HTML contains `<tr>` elements. |
 | `writeRows(rows)` | Writes data rows as objects: `{ cells: [{ value, colspan, rowspan, style }] }`. Use it only if you do not have HTML. |
-| `end()` | Completes the file. Returns `{ rows }`, the number of rows with the header. |
+| `addSheet(name, options?)` | Completes the open sheet and starts a new sheet. See [More than one sheet](#more-than-one-sheet). |
+| `end()` | Completes the file. Returns `{ rows, sheets }`. `rows` is the number of rows in all sheets. `sheets` gives the name and the number of rows of each sheet, in tab order. |
 | `abort(error?)` | Stops the export. Removes the partial file, or closes the stream. |
-| `rowCount` | The number of rows that the writer wrote, with the header. |
+| `rowCount` | The number of rows in the open sheet, with the header. |
+| `remainingRows` | The number of rows that the open sheet can still hold. |
 
 Each write method returns a promise. Always use `await`.
+
+### More than one sheet
+
+`addSheet(name, options?)` completes the open sheet and starts a new sheet.
+
+```ts
+const writer = createXlsxWriter('report.xlsx', { sheetName: 'Orders' })
+await writer.writeHeader(ordersHeader)
+for await (const page of db.orderPages()) {
+    await writer.writeChunk(ordersHtml(page))
+}
+
+await writer.addSheet('Summary', { position: 0 })
+await writer.writeHeader(summaryHeader)
+await writer.writeChunk(summaryHtml)
+
+await writer.end()
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `position` | after the last tab | The tab position, from 0. `0` puts the tab first. |
+| `expectedRows` | none | The number of data rows that you expect in this sheet. If the rows do not fit, the export stops. |
+
+Rules:
+
+- Each sheet has its own header, column widths, merged cells and row limit. All sheets use the same styles.
+- Write each sheet completely before you start the next sheet. You cannot go back to an earlier sheet.
+- Each sheet name must be different. Upper case and lower case letters count as the same.
+- If you call `addSheet` before the first row, it names the first sheet.
+- A `rowspan` that is open at `addSheet` stops at the last row of its sheet.
+- An error in `addSheet`, for example a name that is already used, stops the export and removes the partial file.
+
+To export more than 1,048,576 rows into one file, start a new sheet before the limit. Use `remainingRows`. See [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets).
 
 ### `html` and `escapeHtml(value)`
 
@@ -211,8 +249,9 @@ The library stores each different style one time. Many cells with the same style
 
 ## Limits
 
-- **One sheet.** A file has one sheet. Version 0.7 adds more sheets.
-- **1,048,576 rows.** This is the Excel limit for one sheet, with the header. More rows cause a `SheetRowLimitError`. Split large data into more than one file.
+- **1,048,576 rows in each sheet.** This is the Excel limit for one sheet, with the header. More rows cause a `SheetRowLimitError`. Start a new sheet with `addSheet` before the limit.
+- **One sheet at a time.** You cannot go back to a sheet after `addSheet`.
+- **`convert` and `createStreamProcessor` write one sheet.** Use `createXlsxWriter` for more sheets.
 - **Values are text.** Excel formulas such as `SUM` do not use them. Version 0.8 adds number and date cells.
 - **Column widths** come from the first 1,000 rows. Change this number with `widthSampleRows`.
 - **Cell text** stops at 32,767 characters. This is the Excel limit for one cell.
@@ -234,6 +273,10 @@ cp node_modules/@faber-eng/xlsx-tools/skills/xlsx-tools/SKILL.md .claude/skills/
 ```
 
 Other agents can read the same file. It is a Markdown file.
+
+## Upgrade from 0.6
+
+No changes are necessary. `end()` now also returns `sheets`.
 
 ## Upgrade from 0.5
 

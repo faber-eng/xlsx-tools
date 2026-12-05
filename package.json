@@ -1,6 +1,6 @@
 {
     "name": "@faber-eng/xlsx-tools",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "description": "Convert HTML tables to styled Excel files, with streaming for large exports",
     "main": "dist/index.js",
     "types": "dist/index.d.ts",

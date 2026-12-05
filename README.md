@@ -1,316 +1,263 @@
 # @faber-eng/xlsx-tools
 
-A lightweight Node.js package to convert HTML tables to Excel files with styling, handles merged cells, and enhanced styling from HTML.
+Make Excel (`.xlsx`) files from HTML tables in Node.js.
 
-## This Package Depends on : 
-- cheerio (https://www.npmjs.com/package/cheerio) (for html parsing)
-- xlsx-js-style (https://www.npmjs.com/package/xlsx-js-style) (for xlsx styling)
+- **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
+- **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 15 seconds. Memory use stays the same for 1,000 rows or 1,000,000 rows.
+- **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
+- **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
 
-## Features
+## Install
 
-- 🚀 **Fast & Lightweight**: Uses Cheerio instead of Puppeteer for fast HTML parsing
-- 📊 **Advanced Table Support**: Handles complex tables with `colspan` and `rowspan`
-- 🎨 **Professional Styling**: Automatic styling with borders, colors, and formatting
-- 🎨 **Enhanced Styling**: Parse and apply CSS styles from HTML (colors, fonts, alignment, borders)
-- 🔧 **Flexible Configuration**: Customize appearance and behavior
-- 📦 **Multiple Import Styles**: Support for class-based, functional, and namespace imports
-
-## Installation
-
-```bash
+```sh
 npm install @faber-eng/xlsx-tools
 ```
 
-## Quick Start
+You need Node.js 14 or later.
 
-### **Style 1: Default Import (Class-based)**
-```typescript
-import TableToXlsx from '@faber-eng/xlsx-tools';
+## Start
 
-const html = `
-<table>
-    <tr>
-        <th>Name</th>
-        <th>Age</th>
-    </tr>
-    <tr>
-        <td>John</td>
-        <td>30</td>
-    </tr>
-</table>
-`;
+### A small table
 
-// Convert to file
-await TableToXlsx.convert(html, 'output.xlsx');
+Use `convert` when the full table is in one HTML string.
 
-// Or convert to buffer
-const buffer = await TableToXlsx.convert(html);
+```ts
+import { convert } from '@faber-eng/xlsx-tools'
+
+await convert(`
+    <table>
+        <tr><th>Name</th><th>Score</th></tr>
+        <tr><td>Alice</td><td>95</td></tr>
+    </table>`, 'scores.xlsx')
 ```
 
-### **Style 2: Namespace Import**
-```typescript
-import * as TableToXlsx from '@faber-eng/xlsx-tools';
+### A large table from a database
 
-// Same usage as above
-await TableToXlsx.convert(html, 'output.xlsx');
-```
+Use `createXlsxWriter` when the rows come from a database or an API. Send the rows one page at a time.
 
-### **Style 3: Functional Import**
-```typescript
-import { convert, convertToFile, convertToBuffer } from '@faber-eng/xlsx-tools';
+```ts
+import { createXlsxWriter, html } from '@faber-eng/xlsx-tools'
 
-// Direct function calls
-await convert(html, 'output.xlsx');
-await convertToFile(html, 'output.xlsx');
-const buffer = await convertToBuffer(html);
-```
+const writer = createXlsxWriter('orders.xlsx')
+try {
+    await writer.writeHeader(html`
+        <tr style="background-color:#007bff; color:#ffffff; font-weight:bold">
+            <th>Order</th><th>Customer</th><th>Amount</th>
+        </tr>`)
 
-## API Reference
+    for await (const page of db.orderPages()) {
+        let rowsHtml = ''
+        for (const order of page) {
+            rowsHtml += html`<tr><td>${order.id}</td><td>${order.customer}</td><td>${order.amount}</td></tr>`
+        }
+        await writer.writeChunk(rowsHtml)
+    }
 
-### **Main Methods**
-
-#### `convert(html: string, outputPath?: string): Promise<string | Buffer>`
-
-Main conversion method. If `outputPath` is provided, saves to file and returns the path. If not provided, returns a Buffer.
-
-**Parameters:**
-- `html`: HTML string containing a table
-- `outputPath`: Optional path where the Excel file will be saved
-
-**Returns:** Promise that resolves to output file path (string) or buffer (Buffer)
-
-#### `convertToFile(html: string, outputPath: string): Promise<string>`
-
-Converts HTML to Excel and saves to file.
-
-#### `convertToBuffer(html: string): Promise<Buffer>`
-
-Converts HTML to Excel and returns as buffer.
-
-
-
-### `TableCell`
-```typescript
-interface TableCell {
-    content: string;      // Cell content
-    colspan: number;      // Column span
-    rowspan: number;      // Row span
-    isHeader: boolean;    // Whether it's a header cell
+    await writer.end()
+} catch (error) {
+    await writer.abort(error as Error)
+    throw error
 }
 ```
 
-### `TableData`
-```typescript
-interface TableData {
-    rows: TableRow[];     // Array of table rows
-    maxCols: number;      // Maximum number of columns
-}
-```
+How this code works:
 
-## Styling Features
-
-The generated Excel files include:
-
-- **Automatic Borders**: Thin borders around all cells
-- **Center Alignment**: Text centered both horizontally and vertically
-- **Title Styling**: Blue background with white text for title rows
-- **Header Styling**: Gray background for table headers
-- **Font Sizing**: Larger fonts for titles, medium for headers, normal for data
-- **Cell Merging**: Proper handling of colspan and rowspan attributes
-
-### **Enhanced Custom Styling**
-
-You can now apply custom styles directly in your HTML:
-
-```html
-<table>
-    <tr>
-        <th style="background-color: #FF6B6B; color: white; font-size: 18px; font-weight: bold; text-align: center;">
-            Custom Header
-        </th>
-        <td style="background-color: #F7F7F7; text-align: left; font-size: 14px;">
-            Left-aligned content
-        </td>
-    </tr>
-    <tr>
-        <td class="text-right font-bold" style="background-color: #E8F5E8;">
-            Bold right-aligned text
-        </td>
-    </tr>
-</table>
-```
-
-#### **Supported CSS Properties:**
-
-- **`background-color`** - Custom cell backgrounds (hex, named colors)
-- **`text-align`** - Text alignment (`left`, `center`, `right`)
-- **`font-size`** - Custom font sizes (in pixels)
-- **`font-weight`** - Font weight (`normal`, `bold`)
-- **`color`** - Text color (hex, named colors)
-- **`border-color`** - Custom border colors
-- **`border-style`** - Border styles (`thin`, `medium`, `thick`)
-
-#### **CSS Class Support:**
-
-- **`.text-left`** - Left-aligned text
-- **`.text-center`** - Center-aligned text  
-- **`.text-right`** - Right-aligned text
-- **`.font-bold`** - Bold text
-- **`.font-normal`** - Normal weight text
+1. `html` escapes each value. A customer name such as `Tom & Jerry` or `<b>` stays as text. It does not break the table.
+2. `await writer.writeChunk(...)` waits until the file accepts the rows. Then the loop reads the next page. Pages do not collect in memory.
+3. `end()` completes the file.
+4. If an error occurs, `abort()` removes the partial file.
 
 ## Examples
 
-### Basic Table
-```typescript
-import { convert } from '@faber-eng/xlsx-tools';
+The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) folder has examples that you can run. Each example reads rows in pages, as from a database.
 
-const simpleHtml = `
-<table>
-    <tr><th>Name</th><th>Score</th></tr>
-    <tr><td>Alice</td><td>95</td></tr>
-    <tr><td>Bob</td><td>87</td></tr>
-</table>
-`;
+| Example | What it shows |
+|---|---|
+| [01-flat-table](https://github.com/faber-eng/xlsx-tools/tree/main/examples/01-flat-table) | A simple table. Colors from the data. Escaping. |
+| [02-multi-level-header](https://github.com/faber-eng/xlsx-tools/tree/main/examples/02-multi-level-header) | A header with two levels, made with `colspan` and `rowspan`. |
+| [03-grouped-rowspan](https://github.com/faber-eng/xlsx-tools/tree/main/examples/03-grouped-rowspan) | Orders with their lines. One merged cell for each order. |
+| [04-large-export](https://github.com/faber-eng/xlsx-tools/tree/main/examples/04-large-export) | 1,000,000 rows. |
+| [05-outputs](https://github.com/faber-eng/xlsx-tools/tree/main/examples/05-outputs) | A file, an HTTP response, a buffer, and Amazon S3. |
 
-await convert(simpleHtml, 'scores.xlsx');
-```
+## Speed and memory
 
-### Get as Buffer (for web apps)
-```typescript
-import { convertToBuffer } from '@faber-eng/xlsx-tools';
+These results come from a Windows 10 laptop with Node.js 26. Each row has 5 columns with styles.
 
-const buffer = await convertToBuffer(html);
+| Rows | Version | Time | Memory (peak) | File size |
+|---|---|---|---|---|
+| 100,000 | 0.5.0 | 6 s | 944 MB | 15 MB |
+| 100,000 | **0.6.0** | **1.9 s** | **238 MB** | **1.9 MB** |
+| 1,000,000 | 0.5.0 | 52 s | 3,785 MB | 157 MB |
+| 1,000,000 | **0.6.0** | **15 s** | **352 MB** | **18 MB** |
 
-// Use buffer in web response or save to cloud storage
-```
+"Memory (peak)" is the largest memory use of the Node.js process during the export.
 
-### Enhanced Styling Example
-```typescript
-import Html2Xlsx from '@faber-eng/xlsx-tools';
+Version 0.6.0 can write 1,000,000 rows when Node.js has only 48 MB of memory for JavaScript objects (`--max-old-space-size=48`). With the same limit, version 0.5.0 stops at 100,000 rows with an "out of memory" error.
 
-const styledHtml = `
-<table>
-    <tr>
-        <th style="background-color: #2E86AB; color: white; font-size: 18px; text-align: center;">
-            Product Report
-        </th>
-    </tr>
-    <tr>
-        <td class="text-left font-bold" style="background-color: #F8F9FA;">
-            Product Name
-        </td>
-        <td class="text-center" style="background-color: #F8F9FA;">
-            Sales
-        </td>
-    </tr>
-    <tr>
-        <td style="text-align: left;">Laptop</td>
-        <td style="text-align: right; font-weight: bold; color: #28A745;">$1,200</td>
-    </tr>
-</table>
-`;
+## API
 
-await Html2Xlsx.convert(styledHtml, {
-    numOfRows: 1,
-    titles: ['Company Sales Report']
-}, 'styled-report.xlsx');
-```
+### `createXlsxWriter(output, options?)`
 
+Makes a writer for one `.xlsx` file. Use it for large tables.
 
-### Streaming API
-To handle big amount of data, says like more than 10K Rows, we recommend you to use the `createStreamProcessor` 
+`output` is one of these:
 
-You can take a look at the example below : 
+- A file path, for example `'report.xlsx'`.
+- A Node.js `Writable` stream, for example an HTTP response or an S3 upload stream.
+
+The writer opens the output at once. Always call `end()` or `abort()`.
+
+| Option | Default | What it does |
+|---|---|---|
+| `sheetName` | `"Sheet1"` | The name of the sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
+| `widthSampleRows` | `1000` | The number of rows that set the column widths. |
+| `expectedRows` | none | The number of data rows that you expect. If the rows do not fit in one sheet, the writer stops before it writes data. |
+| `maxRows` | `1048576` | The maximum number of rows. Use a small number to test the limit. |
+| `logger` | none | A function that receives progress messages. The library does not write to the console. |
+
+| Method | What it does |
+|---|---|
+| `writeHeader(html)` | Writes the header rows. Call it one time, before the data rows. |
+| `writeChunk(html)` | Writes data rows. The HTML contains `<tr>` elements. |
+| `writeRows(rows)` | Writes data rows as objects: `{ cells: [{ value, colspan, rowspan, style }] }`. Use it only if you do not have HTML. |
+| `end()` | Completes the file. Returns `{ rows }`, the number of rows with the header. |
+| `abort(error?)` | Stops the export. Removes the partial file, or closes the stream. |
+| `rowCount` | The number of rows that the writer wrote, with the header. |
+
+Each write method returns a promise. Always use `await`.
+
+### `html` and `escapeHtml(value)`
+
+`html` is a template function. Put it before a template string: `` html`<td>${value}</td>` ``.
+
+- It escapes each `${value}`.
+- An `html` result in a `${value}` goes in without escaping. An array of `html` results also goes in without escaping.
+- Each method that accepts HTML also accepts an `html` result.
+
+`escapeHtml(value)` escapes one value. `null`, `undefined` and `false` give an empty string.
+
+### Functions for small tables
+
+These functions read the full HTML string into memory. Use them for small tables.
+
+| Function | Returns |
+|---|---|
+| `convert(html, outputPath?)` | The path. If you do not give a path, it returns a `Buffer`. |
+| `convertToFile(html, outputPath)` | The path. |
+| `convertToBuffer(html)` | A `Buffer`. |
+| `convertStream(html, outputPath?, options?)` | The same as `convert`. It also calls your progress functions. |
+
+All `<table>` elements in the HTML go into one sheet.
+
+### `createStreamProcessor(outputPath?, options?)`
+
+This is the API for batches from version 0.4. It continues to work.
+
 ```ts
-async function testChunkStreaming() {
-    console.log('\n🔧 Testing chunk-based streaming...')
-
-    const processor = TableToXlsx.createStreamProcessor('./chunk-streaming.xlsx', {
-        chunkSize: 2000,
-        onChunk: (chunk, rows) => console.log(`  📦 Chunk ${chunk}: ${rows} total rows`)
-    })
-
-    // Send header
-    processor.writeHeader(`
-    <thead>
-        <tr>
-            <th style="background-color: #007bff; color: white;">ID</th>
-            <th style="background-color: #007bff; color: white;">Name</th>
-            <th style="background-color: #007bff; color: white;">Value</th>
-        </tr>
-        <tr>
-    </thead>`)
-
-    // Send data in chunks (simulating receiving chunks from external source)
-    const chunkSize = 10000
-    const totalRows = 1000000
-
-    for (let chunkStart = 1; chunkStart <= totalRows; chunkStart += chunkSize) {
-        const chunkEnd = Math.min(chunkStart + chunkSize - 1, totalRows)
-
-        // Build chunk HTML
-        let chunkHtml = ''
-        for (let i = chunkStart; i <= chunkEnd; i++) {
-            const bgColor = i % 2 === 0 ? '#ffffff' : '#FF9E54'
-            chunkHtml += `<tr><td style="background-color: ${bgColor};">${i}</td><td style="background-color: ${bgColor};">Item ${i}</td><td style="background-color: ${bgColor};">$${(Math.random() * 100).toFixed(2)}</td></tr>`
-        }
-
-        // Send chunk to processor
-        processor.writeChunk(chunkHtml)
-        console.log(`  📤 Sent chunk ${Math.ceil(chunkStart / chunkSize)} (rows ${chunkStart}-${chunkEnd})`)
-    }
-
-    await processor.finalize()
-    console.log('✅ Chunk streaming completed!')
-}
+const processor = createStreamProcessor('report.xlsx', { onChunk: (chunk, rows) => {} })
+processor.writeHeader(headerHtml)
+processor.writeChunk(rowsHtml)
+await processor.finalize()
 ```
 
-## Contributing
+- The write methods do not return promises.
+- With a file path, the processor writes each batch to the file at once. Memory use stays low.
+- Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
+- For new code, use `createXlsxWriter`.
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
+Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`.
+
+### Other ways to import
+
+```ts
+import TableToXlsx from '@faber-eng/xlsx-tools'
+await TableToXlsx.convert(html, 'report.xlsx')
+```
+
+## Styles
+
+Put CSS in the `style` attribute of `<td>`, `<th>` or `<tr>`. A style on `<tr>` applies to all cells in the row. A style on a cell has priority over the style on its row.
+
+| CSS property | Values |
+|---|---|
+| `background-color`, `background` | `#rgb`, `#rrggbb`, `rgb()`, `rgba()`, color names such as `red` |
+| `color` | The same values as `background-color` |
+| `font-size` | A size in pixels, for example `14px` |
+| `font-weight` | `bold`, `normal`, or a number. 600 or more is bold. |
+| `text-align` | `left`, `center`, `right` |
+| `border` | For example `1px solid #333333` |
+| `border-color` | A color |
+| `border-style` | `thin`, `medium`, `thick`, `none`, `solid`, `hidden` |
+
+Classes: `text-left`, `text-center`, `text-right`, `bold`, `font-bold`, `font-normal`, `border-none`.
+
+A cell without a style gets the default style. The default style has these values:
+
+- Font: Calibri, size 11.
+- Text: centered, on more than one line when necessary.
+- Borders: thin.
+- Background: white.
+
+The library stores each different style one time. Many cells with the same style do not make the file larger.
+
+## Merged cells
+
+- `colspan` and `rowspan` become merged cells in Excel.
+- All cells in a merged area get the style of the first cell.
+- A `rowspan` can continue from one `writeChunk` call to the next. You can split the pages at any row.
+- A `rowspan` that goes past the last row stops at the last row.
+- `rowspan="0"`, or a value that is not a number, counts as 1.
+- A row with more cells than the header makes the table wider.
+
+## Limits
+
+- **One sheet.** A file has one sheet. Version 0.7 adds more sheets.
+- **1,048,576 rows.** This is the Excel limit for one sheet, with the header. More rows cause a `SheetRowLimitError`. Split large data into more than one file.
+- **Values are text.** Excel formulas such as `SUM` do not use them. Version 0.8 adds number and date cells.
+- **Column widths** come from the first 1,000 rows. Change this number with `widthSampleRows`.
+- **Cell text** stops at 32,767 characters. This is the Excel limit for one cell.
+- **Merged cells use memory** until the sheet is complete. A table with a merged cell in each row uses more memory.
+- **No images, charts or formulas.** The library writes files. It does not read them.
+
+## For AI agents
+
+The package contains instructions for AI coding agents:
+
+- [`skills/xlsx-tools/SKILL.md`](https://github.com/faber-eng/xlsx-tools/blob/main/skills/xlsx-tools/SKILL.md): how to use the library in your application. The npm package contains this file.
+- [`AGENTS.md`](https://github.com/faber-eng/xlsx-tools/blob/main/AGENTS.md): how to work on this repository.
+
+To use the skill with Claude Code, copy it into your project:
+
+```sh
+mkdir -p .claude/skills/xlsx-tools
+cp node_modules/@faber-eng/xlsx-tools/skills/xlsx-tools/SKILL.md .claude/skills/xlsx-tools/
+```
+
+Other agents can read the same file. It is a Markdown file.
+
+## Upgrade from 0.5
+
+The functions and their arguments are the same. Some output is different, because version 0.6 fixes errors. Read the [changelog](https://github.com/faber-eng/xlsx-tools/blob/main/CHANGELOG.md) for each change and what to do.
+
+## Work on this repository
+
+```sh
+npm install
+npm test                         # all tests, with the memory test
+npm run examples:check           # checks the types in the examples
+npm run bench -- 100000 writer   # measures time and memory
+npm run build
+```
+
+## Words in this document
+
+| Word | Meaning |
+|---|---|
+| Stream | Data that moves in parts. The library writes each part and then forgets it. |
+| `Writable` | A Node.js object that receives a stream, for example a file or an HTTP response. |
+| Escape | Change `<`, `>`, `&` and quotes to codes, so that text cannot change the HTML. |
+| Page | A group of rows that your code reads from the database in one query. |
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) file for details.
-
-## Changelog
-
-
-### v0.4.1
-- Handle styling and colspans issue on large dataset via stream processor
-
-### v0.4.0
-- Added `createStreamProcessor` , which support streaming capability via `chunking` method , - Added `createStreamProcessor`, which supports streaming capability via `chunking` method, see [Streaming API](#streaming-api)
-
-
-### v0.3.0
-
-- Address issue on bordering for col spanned column and rows 
-- Address issue on font sizing 
-- Implement auto fit for column to match content width and height
-
-### v0.2.0
-- 🗑️ **Removed TitleConfig**: Simplified API by removing separate title configuration
-- 📝 **Direct HTML Titles**: Titles can now be set directly in HTML table headers
-- 🎯 **Cleaner API**: Simplified method signatures without titleConfig parameter
-- Enhanced styling system with custom CSS support
-- Background colors, text alignment, font sizes, font weights
-- Border customization (color and style)
-- CSS class support (text-left, text-center, text-right, font-bold, font-normal)
-- Named color support (red, blue, green, etc.)
-
-### v0.1.2
-
-- Backward compatible with existing functionality
-
-### v0.1.1
-- Initial release
-- HTML table parsing with Cheerio
-- Excel generation with styling
-- Support for merged cells
-- Multiple import styles (class-based, functional, namespace)
-
+MIT. See [LICENSE](https://github.com/faber-eng/xlsx-tools/blob/main/LICENSE).

@@ -1,0 +1,10 @@
+# Memory
+
+Decisions for this library, newest first. Read the entry before you change that area.
+
+- [Own writer on fflate](memory/2026-12-05-own-writer-on-fflate.md) — The library writes the `.xlsx` parts itself and puts them into a zip with `fflate`.
+- [HTML first, no object style API](memory/2026-12-05-html-first.md) — The input is HTML.
+- [Streaming order rules](memory/2026-12-05-streaming-order-rules.md) — The writer holds back the first 1,000 rows to calculate column widths.
+- [Sheet row limit is an error](memory/2026-12-05-sheet-row-limit-error.md) — Past 1,048,576 rows, the writer throws `SheetRowLimitError`.
+- [Fix wrong behavior, do not keep it](memory/2026-12-05-fix-bugs-not-parity.md) — When the old output is clearly wrong (for example black borders from `rgb()` colors), the new version fixes it.
+- [Performance and usability first](memory/2026-12-05-performance-usability-first.md) — Performance and usability come before all other features.

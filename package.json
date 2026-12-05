@@ -1,19 +1,26 @@
 {
     "name": "@faber-eng/xlsx-tools",
-    "version": "0.5.0",
-    "description": "Convert HTML tables to Excel files with styling and merged cells",
+    "version": "0.6.0",
+    "description": "Convert HTML tables to styled Excel files, with streaming for large exports",
     "main": "dist/index.js",
     "types": "dist/index.d.ts",
     "files": [
-        "dist",
+        "dist/index.js",
+        "dist/index.d.ts",
+        "dist/index.d.ts.map",
+        "dist/index.js.map",
+        "dist/src",
+        "skills",
         "README.md",
+        "CHANGELOG.md",
         "LICENSE"
     ],
     "scripts": {
         "build": "tsc",
         "prepublishOnly": "npm run build",
         "test": "node -r ts-node/register --test \"test/**/*.test.ts\"",
-        "bench": "node -r ts-node/register/transpile-only bench/memory.ts"
+        "bench": "node -r ts-node/register/transpile-only bench/memory.ts",
+        "examples:check": "tsc -p examples/tsconfig.json"
     },
     "dependencies": {
         "fflate": "^0.8.3",
@@ -28,10 +35,11 @@
     "keywords": [
         "html",
         "excel",
+        "xlsx",
         "table",
         "converter",
-        "xlsx",
-        "cheerio",
+        "streaming",
+        "export",
         "nodejs"
     ],
     "author": "",

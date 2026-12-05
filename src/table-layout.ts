@@ -1,8 +1,11 @@
+import { CellType, CellTypingOptions, CellValue, ColumnFormat, toGridCell } from './cell-values'
 import { CellStyle } from './style-registry'
 import { GridCell } from './workbook-writer'
 
 export interface CellInput {
-    value: string | number | null
+    value: CellValue
+    /** The type of the value. In a header row, the type applies to the column. */
+    type?: CellType
     colspan?: number
     rowspan?: number
     style?: CellStyle
@@ -10,6 +13,12 @@ export interface CellInput {
 
 export interface RowInput {
     cells: CellInput[]
+    /** A header row sets the type and the number format of its columns. Its own values stay as they are. */
+    header?: boolean
+}
+
+export interface TableLayoutOptions extends CellTypingOptions {
+    minimumColumnCount?: number
 }
 
 export interface LayoutTarget {
@@ -29,13 +38,21 @@ function spanSize(value: number | undefined): number {
     return value !== undefined && Number.isFinite(value) && value >= 1 ? Math.floor(value) : 1
 }
 
+export function asHeaderRows(rows: RowInput[]): RowInput[] {
+    const headerRows: RowInput[] = new Array(rows.length)
+    for (let index = 0; index < rows.length; index++) headerRows[index] = { ...rows[index], header: true }
+    return headerRows
+}
+
 export class TableLayout {
     private readonly openRowspans: OpenRowspan[] = []
+    private columnFormats: (ColumnFormat | undefined)[] = []
+    private bodyRowWritten = false
     private nextRow = 0
     private width: number
 
-    constructor(private readonly target: LayoutTarget, minimumColumnCount = 0) {
-        this.width = minimumColumnCount
+    constructor(private readonly target: LayoutTarget, private readonly options: TableLayoutOptions = {}) {
+        this.width = options.minimumColumnCount ?? 0
     }
 
     get rowCount(): number {
@@ -52,6 +69,8 @@ export class TableLayout {
 
     addRow(row: RowInput): void {
         if (row.cells.length === 0 && !this.hasOpenRowspans) return
+        if (row.header && this.bodyRowWritten) this.columnFormats = []
+        this.bodyRowWritten = row.header !== true
         const rowIndex = this.nextRow
         const cells: (GridCell | undefined)[] = []
 
@@ -69,9 +88,10 @@ export class TableLayout {
             const requestedColumns = spanSize(input.colspan)
             while (columnSpan < requestedColumns && cells[column + columnSpan] === undefined) columnSpan++
 
-            cells[column] = { value: input.value, style: input.style }
+            const cell = row.header ? this.headerCell(input, column, columnSpan) : this.bodyCell(input, column)
+            cells[column] = cell
             for (let offset = 1; offset < columnSpan; offset++) {
-                cells[column + offset] = { value: '', style: input.style }
+                cells[column + offset] = { value: '', style: cell.style }
             }
 
             const rowSpan = spanSize(input.rowspan)
@@ -81,7 +101,7 @@ export class TableLayout {
                     firstColumn: column,
                     columnCount: columnSpan,
                     rowsLeft: rowSpan,
-                    style: input.style
+                    style: cell.style
                 })
             } else if (columnSpan > 1) {
                 this.target.addMerge(rowIndex, column, rowIndex, column + columnSpan - 1)
@@ -103,6 +123,22 @@ export class TableLayout {
         for (const span of this.openRowspans.splice(0)) {
             this.mergeRowspan(span, lastRow)
         }
+    }
+
+    private headerCell(input: CellInput, column: number, columnSpan: number): GridCell {
+        const numberFormat = input.style?.numberFormat
+        if (input.type || numberFormat) {
+            for (let offset = 0; offset < columnSpan; offset++) {
+                this.columnFormats[column + offset] = { type: input.type, numberFormat }
+            }
+        }
+        const style = numberFormat ? { ...input.style, numberFormat: undefined } : input.style
+        const type = typeof input.value === 'string' ? 'text' : undefined
+        return toGridCell(input.value, style, type, undefined, this.options)
+    }
+
+    private bodyCell(input: CellInput, column: number): GridCell {
+        return toGridCell(input.value, input.style, input.type, this.columnFormats[column], this.options)
     }
 
     private closeFinishedRowspans(): void {

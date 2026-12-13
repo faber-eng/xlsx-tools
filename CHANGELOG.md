@@ -9,6 +9,19 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.9.0 (2026-12-13)
+
+This version adds fixed column widths. You do not have to change your code.
+
+### Added
+
+- The `columnWidths` option sets the width of each column, in characters, from column A. Use it in `createXlsxWriter` for the first sheet, and in `addSheet` for a new sheet. With this option, the writer does not hold back the first rows to calculate the widths.
+
+### Changed
+
+- **`abort(error)` destroys a `Writable` output with `error`.** Before, it destroyed the stream without an error, and a reader got a general "aborted" error. Now the reader gets your error. `abort()` without an error gives the error "The export stopped before it was complete".
+  What to do: nothing. If you listen for `error` on the output stream, you now get the error that you gave to `abort`.
+
 ## 0.8.0 (2026-12-05)
 
 This version adds number, date and true/false cells. You do not have to change your code. Without the new attributes and options, the output is the same as before.

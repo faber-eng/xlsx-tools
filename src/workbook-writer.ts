@@ -23,12 +23,26 @@ export interface GridCell {
 
 export interface WorkbookWriterOptions {
     sheetName?: string
+    columnWidths?: readonly number[]
     widthSampleRows?: number
     maxRows?: number
 }
 
 export interface SheetOptions {
     position?: number
+    columnWidths?: readonly number[]
+}
+
+export const MAX_COLUMN_WIDTH = 255
+
+export function assertColumnWidths(widths: readonly number[] | undefined): void {
+    if (widths === undefined) return
+    for (let index = 0; index < widths.length; index++) {
+        const width = widths[index]
+        if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0 || width > MAX_COLUMN_WIDTH) {
+            throw new Error(`Column width ${index + 1} must be a number more than 0 and not more than ${MAX_COLUMN_WIDTH}`)
+        }
+    }
 }
 
 export interface SheetSummary {
@@ -171,6 +185,7 @@ export class WorkbookStreamWriter {
     private readonly styles = new StyleRegistry()
     private readonly tabs: SheetRecord[] = []
     private readonly defaultSheetName: string
+    private readonly defaultColumnWidths: readonly number[] | undefined
     private readonly widthSampleRows: number
     private readonly maxRows: number
     private sheet: OpenSheet | undefined
@@ -181,6 +196,8 @@ export class WorkbookStreamWriter {
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
+        assertColumnWidths(options.columnWidths)
+        this.defaultColumnWidths = options.columnWidths
         this.widthSampleRows = Math.max(1, options.widthSampleRows ?? DEFAULT_WIDTH_SAMPLE_ROWS)
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
 
@@ -223,6 +240,7 @@ export class WorkbookStreamWriter {
         }
         const position = options.position ?? this.tabs.length
         assertSheetPosition(position)
+        assertColumnWidths(options.columnWidths)
 
         this.closeSheet()
         this.createdSheets++
@@ -230,8 +248,10 @@ export class WorkbookStreamWriter {
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
         const entry = new ZipDeflate(`xl/${sheetTarget(record.sheetId)}`, { level: 6 })
         this.zip.add(entry)
-        this.sheet = { record, entry, merges: [], sampleRows: [], pending: '' }
+        const sheet: OpenSheet = { record, entry, merges: [], sampleRows: [], pending: '' }
+        this.sheet = sheet
         this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
+        if (options.columnWidths) this.startSheetData(sheet, options.columnWidths)
     }
 
     assertCanWrite(additionalRows: number): void {
@@ -274,7 +294,7 @@ export class WorkbookStreamWriter {
         try {
             await this.sink.close()
         } catch (error) {
-            await this.sink.abort().catch(() => {})
+            await this.sink.abort(error as Error).catch(() => {})
             throw error
         }
         const sheets: SheetSummary[] = []
@@ -282,17 +302,17 @@ export class WorkbookStreamWriter {
         return { rows: this.totalRows, sheets }
     }
 
-    async abort(): Promise<void> {
+    async abort(error?: Error): Promise<void> {
         if (this.state !== 'open') return
         this.state = 'aborted'
         this.sheet = undefined
         this.zip.terminate()
-        await this.sink.abort()
+        await this.sink.abort(error)
     }
 
     private openSheet(): OpenSheet {
         this.assertOpen()
-        if (!this.sheet) this.startSheet(this.defaultSheetName)
+        if (!this.sheet) this.startSheet(this.defaultSheetName, { columnWidths: this.defaultColumnWidths })
         return this.currentSheet()
     }
 
@@ -323,11 +343,11 @@ export class WorkbookStreamWriter {
         this.sheet = undefined
     }
 
-    private startSheetData(sheet: OpenSheet): void {
+    private startSheetData(sheet: OpenSheet, fixedWidths?: readonly number[]): void {
         const rows = sheet.sampleRows ?? []
         sheet.sampleRows = undefined
 
-        const widths = columnWidths(rows)
+        const widths = fixedWidths ?? columnWidths(rows)
         if (widths.length > 0) {
             this.append('<cols>')
             for (let index = 0; index < widths.length; index++) {

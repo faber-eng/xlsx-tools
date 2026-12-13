@@ -114,7 +114,8 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | Option | Default | What it does |
 |---|---|---|
 | `sheetName` | `"Sheet1"` | The name of the first sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
-| `widthSampleRows` | `1000` | The number of rows that set the column widths. |
+| `columnWidths` | none | The width of each column of the first sheet, in characters, from column A. For example `[8, 40]`. Each width is more than 0 and not more than 255. With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width. |
+| `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. |
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
@@ -127,7 +128,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `writeRows(rows)` | Writes data rows as objects: `{ cells: [{ value, type, colspan, rowspan, style }] }`. Use it only if you do not have HTML. |
 | `addSheet(name, options?)` | Completes the open sheet and starts a new sheet. See [More than one sheet](#more-than-one-sheet). |
 | `end()` | Completes the file. Returns `{ rows, sheets }`. `rows` is the number of rows in all sheets. `sheets` gives the name and the number of rows of each sheet, in tab order. |
-| `abort(error?)` | Stops the export. Removes the partial file, or closes the stream. |
+| `abort(error?)` | Stops the export. Removes the partial file, or destroys the stream with `error`. The reader of the stream gets the error, not a complete file. |
 | `rowCount` | The number of rows in the open sheet, with the header. |
 | `remainingRows` | The number of rows that the open sheet can still hold. |
 
@@ -154,6 +155,7 @@ await writer.end()
 | Option | Default | What it does |
 |---|---|---|
 | `position` | after the last tab | The tab position, from 0. `0` puts the tab first. |
+| `columnWidths` | calculated | The width of each column of this sheet, in characters, from column A. |
 | `expectedRows` | none | The number of data rows that you expect in this sheet. If the rows do not fit, the export stops. |
 
 Rules:
@@ -305,6 +307,7 @@ The library stores each different style one time. Many cells with the same style
 - A `rowspan` that goes past the last row stops at the last row.
 - `rowspan="0"`, or a value that is not a number, counts as 1.
 - A row with more cells than the header makes the table wider.
+- A row with no cells is not written. For an empty row, write one empty cell: `{ cells: [{ value: '' }] }`.
 
 ## Limits
 
@@ -312,7 +315,7 @@ The library stores each different style one time. Many cells with the same style
 - **One sheet at a time.** You cannot go back to a sheet after `addSheet`.
 - **`convert` and `createStreamProcessor` write one sheet.** Use `createXlsxWriter` for more sheets.
 - **Values are text by default.** Declare the type in the header to get numbers and dates. See [Numbers and dates](#numbers-and-dates).
-- **Column widths** come from the first 1,000 rows. Change this number with `widthSampleRows`.
+- **Column widths** come from the first 1,000 rows. Change this number with `widthSampleRows`, or set each width with `columnWidths`.
 - **Cell text** stops at 32,767 characters. This is the Excel limit for one cell.
 - **Merged cells use memory** until the sheet is complete. A table with a merged cell in each row uses more memory.
 - **No images, charts or formulas.** The library writes files. It does not read them.

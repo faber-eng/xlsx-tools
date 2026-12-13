@@ -13,7 +13,7 @@ export interface ByteSink {
     write(chunk: Uint8Array): void
     flushed(): Promise<void>
     close(): Promise<void>
-    abort(): Promise<void>
+    abort(error?: Error): Promise<void>
 }
 
 export class WritableSink implements ByteSink {
@@ -65,11 +65,11 @@ export class WritableSink implements ByteSink {
         })
     }
 
-    abort(): Promise<void> {
+    abort(error?: Error): Promise<void> {
         if (this.closed) return Promise.resolve()
         return new Promise(resolve => {
             this.writable.once('close', () => resolve())
-            this.writable.destroy()
+            this.writable.destroy(error ?? new Error('The export stopped before it was complete'))
         })
     }
 }
@@ -79,8 +79,8 @@ export class FileStreamSink extends WritableSink {
         super(fs.createWriteStream(path))
     }
 
-    async abort(): Promise<void> {
-        await super.abort()
+    async abort(error?: Error): Promise<void> {
+        await super.abort(error)
         removeFileIfPresent(this.path)
     }
 }

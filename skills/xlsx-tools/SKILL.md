@@ -47,7 +47,7 @@ try {
 1. **Always use `html` for values from data.** It escapes `&`, `<`, `>`, `"` and `'`. Do not put data in a plain template string.
 2. **Always `await` each write.** The promise waits for a slow output. Without `await`, pages collect in memory.
 3. **Read one page at a time.** Do not load all rows into one array. Use keyset pagination: `WHERE id > $cursor ORDER BY id LIMIT $n`.
-4. **Call `abort(error)` on an error.** It removes the partial file or closes the stream.
+4. **Call `abort(error)` on an error.** It removes the partial file, or destroys the stream with the error. The reader of the stream gets the error, so an upload does not keep a partial file.
 5. **Use `for` loops and add to one string.** Do not use `page.map(...).join('')`. It makes one more array for each page.
 6. **Write the header one time, before the data.**
 
@@ -109,7 +109,8 @@ await writer.writeChunk(summaryRowsHtml)
 ## Limits
 
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
-- Column widths come from the first 1,000 rows (`widthSampleRows`).
+- Column widths come from the first 1,000 rows (`widthSampleRows`). To set each width, use `columnWidths: [8, 40]` in `createXlsxWriter` or `addSheet`. The unit is characters, as in Excel.
+- A row with no cells is not written. For an empty row, write one empty cell.
 - The library writes files. It does not read them. It does not add images, charts or formulas. Calculate totals in the loop or in SQL.
 
 ## More

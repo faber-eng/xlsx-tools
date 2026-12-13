@@ -4,11 +4,16 @@ import { parseHtmlRows } from './html-rows'
 import { HtmlFragment, HtmlInput } from './html-template'
 import { CellTypingOptions } from './cell-values'
 import { RowInput, TableLayout, asHeaderRows } from './table-layout'
-import { EXCEL_MAX_ROWS, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetName } from './workbook-writer'
+import { EXCEL_MAX_ROWS, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertColumnWidths, assertSheetName } from './workbook-writer'
 
 export interface XlsxWriterOptions extends CellTypingOptions {
     /** The name of the sheet. The default is "Sheet1". */
     sheetName?: string
+    /**
+     * The width of each column of the first sheet, in characters, from column A. Each width is more than 0 and not more than 255.
+     * With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width.
+     */
+    columnWidths?: readonly number[]
     /** The number of rows that the writer uses to calculate the column widths. The default is 1000. */
     widthSampleRows?: number
     /** The number of data rows that you expect. If this number is more than the sheet limit, the writer fails before it writes data. */
@@ -31,6 +36,8 @@ export interface AddSheetOptions {
     position?: number
     /** The number of data rows that you expect in this sheet. If this number is more than the sheet limit, the export stops. */
     expectedRows?: number
+    /** The width of each column of this sheet, in characters, from column A. Without this option, the writer calculates the widths from the first rows. */
+    columnWidths?: readonly number[]
 }
 
 /**
@@ -51,7 +58,7 @@ export interface XlsxWriter {
     addSheet(name: string, options?: AddSheetOptions): Promise<void>
     /** Completes the file. Call this one time, after the last row. */
     end(): Promise<XlsxWriteResult>
-    /** Stops the export. Removes the partial file, or closes the output stream. */
+    /** Stops the export. Removes the partial file, or destroys the output stream with `error`, so that the reader gets an error and not a complete file. */
     abort(error?: Error): Promise<void>
     /** The number of rows in the open sheet, with the header rows. */
     readonly rowCount: number
@@ -117,7 +124,8 @@ class StreamingXlsxWriter implements XlsxWriter {
             assertExpectedRows(options.expectedRows, this.maxRows)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
-            this.writer.startSheet(name, { position: options.position })
+            const columnWidths = namesFirstSheet ? options.columnWidths ?? this.options.columnWidths : options.columnWidths
+            this.writer.startSheet(name, { position: options.position, columnWidths })
             this.layout = new TableLayout(this.writer, this.options)
             this.headerWritten = false
             this.dataWritten = false
@@ -141,7 +149,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     async abort(error?: Error): Promise<void> {
         this.closed = true
         if (error) this.log(`Export stopped: ${error.message}`)
-        await this.writer.abort()
+        await this.writer.abort(error)
     }
 
     private async addRows(rows: RowInput[]): Promise<void> {
@@ -181,6 +189,7 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     const maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
     assertExpectedRows(options.expectedRows, maxRows)
     if (options.sheetName !== undefined) assertSheetName(options.sheetName)
+    assertColumnWidths(options.columnWidths)
     const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)
     return new StreamingXlsxWriter(sink, options, maxRows)
 }

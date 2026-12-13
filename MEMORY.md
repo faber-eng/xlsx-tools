@@ -2,7 +2,8 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
-- [The reader holds one block of rows and a few limited tables](memory/2026-12-14-reader-memory-limits.md) — Packed shared strings (50 MB for 1,000,000 strings, against 71 MB for an array), limits and errors for each table in memory.
+- [Conversion uses own CSV and JSON scanners and safe defaults](memory/2026-12-14-conversion-own-scanners.md) — Limits for each input buffer, end-to-end backpressure, `escapeFormulas` off, `sheetOverflow` `'error'`, the date text format.
+- [The reader holds one block of rows and a few limited tables](memory/2026-12-14-reader-memory-limits.md) — Packed shared strings use 50 MB for 1,000,000 strings. An array uses 71 MB. Each table in memory has a limit and an error.
 - [Links are HYPERLINK formulas](memory/2026-12-14-formulas-links-lists-objects.md) — A link is a formula in its own cell, so memory stays flat. Lists keep one small entry for each column.
 - [Sheet layout options](memory/2026-12-13-sheet-layout-options.md) — `freezeRows`, `autoFilter`, `columns`, `maxRowHeight`. Width-aware row height only with column options.
 - [Fixed column widths and abort errors](memory/2026-12-13-fixed-widths-and-abort-errors.md) — `columnWidths` turns off the width sample. `abort` destroys the output with the error.

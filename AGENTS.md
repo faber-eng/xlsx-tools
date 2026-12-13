@@ -11,6 +11,7 @@ npm run examples:check   # type check of examples/
 npm run build            # compile to dist/
 npm run bench -- 100000 writer
 node bench/compare/read.js all   # reader benchmark, needs bench/compare/node_modules
+node bench/compare/convert.js all 1000000   # conversion benchmark, needs dist/ and bench/compare/node_modules
 ```
 
 Run `npm test` and `npm run examples:check` before each commit.
@@ -36,6 +37,17 @@ Run `npm test` and `npm run examples:check` before each commit.
 | `src/read-styles.ts` | One byte for each cell style: is it a date. |
 | `src/read-values.ts` | Date formats, serial numbers, `_xHHHH_` escapes. |
 | `src/xlsx-read-error.ts` | `XlsxReadError` and its codes. |
+| `cli.ts` | The `xlsx-tools` command: `convert` and `sheets`. Built to `dist/cli.js`. |
+| `src/xlsx-to-text.ts` | `xlsxToCsv` and `xlsxToJson`. Row by row, with `TextOutput`. |
+| `src/csv-to-xlsx.ts` | `csvToXlsx`. Delimiter detection, typing and the sheet overflow. |
+| `src/json-to-xlsx.ts` | `jsonToXlsx`. Uses `writeObjects` and `JsonRecordScanner`. |
+| `src/csv-parser.ts` | The pull CSV parser with the field, record and column limits. |
+| `src/json-scanner.ts` | The byte scanner that finds each JSON object, with the size and depth limits. |
+| `src/text-output.ts` | Text output with a 64 KiB buffer and `drain` waits. Opens the output at the first write. |
+| `src/text-source.ts` | Reads a path, a buffer or a stream in pieces of 64 KiB at most. |
+| `src/xlsx-target.ts` | The writer for the conversions. Makes it at the first row. Starts a new sheet when `sheetOverflow` is `'newSheet'`. |
+| `src/value-text.ts` | Date text, CSV quoting and JSON values. |
+| `src/convert-error.ts` | `ConvertError` and its codes. |
 
 ## Rules
 
@@ -53,6 +65,7 @@ Run `npm test` and `npm run examples:check` before each commit.
 - `test/support/read-xlsx.ts` reads an `.xlsx` file back for the tests of the writer.
 - `test/support/build-xlsx.ts` builds small `.xlsx` files for the tests of the reader. `test/fixtures/read/` has files from openpyxl, exceljs and SheetJS, and files that a script made by hand (prefixes, stored entries, Zip64, data descriptors).
 - `test/xlsx-reader-safety.test.ts` has the bad input tests and the 48 MB memory tests of the reader.
+- `test/convert-*.test.ts` test the conversions. `convert-memory.test.ts` runs 200,000 rows each way with a 48 MB heap. It also stops the destination for 400 ms. `convert-cli.test.ts` compiles `cli.ts` and runs it, also with a closed reader (EPIPE).
 - The layout test splits the same rows into batches of different sizes. The output must be the same for all sizes.
 
 ## Decisions

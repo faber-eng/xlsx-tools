@@ -1,0 +1,208 @@
+import { before, test } from 'node:test'
+import * as assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'child_process'
+import * as fs from 'fs'
+import * as path from 'path'
+import { createXlsxWriter } from '../index'
+import { rowValues, temporaryPath, xlsxFromRows } from './support/convert-helpers'
+
+const repositoryRoot = path.join(__dirname, '..')
+const compiledDirectory = path.join(repositoryRoot, 'node_modules', '.cache', 'xlsx-tools-cli-test')
+const cli = path.join(compiledDirectory, 'cli.js')
+let sample = ''
+let large = ''
+
+function run(args: string[], input?: Buffer | string) {
+    return spawnSync(process.execPath, [cli, ...args], { input: typeof input === 'string' ? Buffer.from(input) : input, timeout: 120000 })
+}
+
+before(async () => {
+    fs.rmSync(compiledDirectory, { recursive: true, force: true })
+    const compile = spawnSync(process.execPath, [
+        require.resolve('typescript/bin/tsc'),
+        '--outDir', compiledDirectory, '--rootDir', repositoryRoot,
+        '--module', 'commonjs', '--target', 'ES2020', '--lib', 'ES2020,ES2022.Error', '--esModuleInterop', '--skipLibCheck', '--types', 'node',
+        path.join(repositoryRoot, 'cli.ts')
+    ], { cwd: repositoryRoot, encoding: 'utf8' })
+    assert.equal(compile.status, 0, compile.stdout + compile.stderr)
+
+    sample = temporaryPath('sample.xlsx')
+    const writer = createXlsxWriter(sample, { sheetName: 'People' })
+    await writer.writeRows([{ cells: [{ value: 'id' }, { value: 'name' }] }, { cells: [{ value: 1 }, { value: 'Ann, "A"' }] }, { cells: [{ value: 2 }, { value: 'Bo' }] }])
+    await writer.addSheet('2023')
+    await writer.writeRows([{ cells: [{ value: 'x' }] }])
+    await writer.end()
+
+    large = temporaryPath('large.xlsx')
+    const bigWriter = createXlsxWriter(large)
+    for (let start = 0; start < 100000; start += 1000) {
+        const batch = []
+        for (let index = start; index < start + 1000; index++) batch.push({ cells: [{ value: index }, { value: `Customer ${index} with some more text to fill the line` }] })
+        await bigWriter.writeRows(batch)
+    }
+    await bigWriter.end()
+})
+
+test('--help and --version', () => {
+    const help = run(['--help'])
+    assert.equal(help.status, 0)
+    assert.match(help.stdout.toString(), /xlsx-tools convert <input> <output>/)
+    const version = run(['--version'])
+    assert.equal(version.status, 0)
+    assert.equal(version.stdout.toString().trim(), require('../package.json').version)
+})
+
+test('no command and unknown command are usage errors', () => {
+    assert.equal(run([]).status, 2)
+    const unknown = run(['bogus'])
+    assert.equal(unknown.status, 2)
+    assert.match(unknown.stderr.toString(), /Unknown command "bogus"/)
+    assert.equal(unknown.stdout.length, 0)
+    assert.equal(run(['convert', sample]).status, 2)
+    assert.equal(run(['convert', sample, 'out.csv', '--nope']).status, 2)
+    assert.equal(run(['convert', sample, 'out.unknown']).status, 2)
+})
+
+test('sheets lists index, name and state', () => {
+    const result = run(['sheets', sample])
+    assert.equal(result.status, 0)
+    assert.equal(result.stdout.toString(), '0\tPeople\tvisible\n1\t2023\tvisible\n')
+    assert.equal(run(['sheets']).status, 2)
+    assert.equal(run(['sheets', temporaryPath('missing.xlsx')]).status, 1)
+})
+
+test('convert xlsx to csv, tsv, json and ndjson by extension', () => {
+    const csv = temporaryPath('out.csv')
+    assert.equal(run(['convert', sample, csv]).status, 0)
+    assert.equal(fs.readFileSync(csv, 'utf8'), 'id,name\r\n1,"Ann, ""A"""\r\n2,Bo\r\n')
+    const tsv = temporaryPath('out.tsv')
+    assert.equal(run(['convert', sample, tsv, '--eol', 'lf']).status, 0)
+    assert.equal(fs.readFileSync(tsv, 'utf8'), 'id\tname\n1\t"Ann, ""A"""\n2\tBo\n')
+    const json = temporaryPath('out.json')
+    assert.equal(run(['convert', sample, json]).status, 0)
+    assert.deepEqual(JSON.parse(fs.readFileSync(json, 'utf8')), [{ id: 1, name: 'Ann, "A"' }, { id: 2, name: 'Bo' }])
+    const ndjson = temporaryPath('out.jsonl')
+    assert.equal(run(['convert', sample, ndjson]).status, 0)
+    assert.equal(fs.readFileSync(ndjson, 'utf8'), '{"id":1,"name":"Ann, \\"A\\""}\n{"id":2,"name":"Bo"}\n')
+    const arrays = temporaryPath('arrays.json')
+    assert.equal(run(['convert', sample, arrays, '--arrays']).status, 0)
+    assert.deepEqual(JSON.parse(fs.readFileSync(arrays, 'utf8')), [['id', 'name'], [1, 'Ann, "A"'], [2, 'Bo']])
+})
+
+test('--sheet takes a name, an index, or a digit name that exists', () => {
+    assert.equal(run(['convert', sample, '-', '--to', 'csv', '--sheet', 'People']).stdout.toString(), 'id,name\r\n1,"Ann, ""A"""\r\n2,Bo\r\n')
+    assert.equal(run(['convert', sample, '-', '--to', 'csv', '--sheet', '1']).stdout.toString(), 'x\r\n')
+    assert.equal(run(['convert', sample, '-', '--to', 'csv', '--sheet', '2023']).stdout.toString(), 'x\r\n')
+    const missing = run(['convert', sample, '-', '--to', 'csv', '--sheet', 'None'])
+    assert.equal(missing.status, 1)
+    assert.match(missing.stderr.toString(), /sheet "None" does not exist.*\[UNKNOWN_SHEET\]/)
+})
+
+test('convert csv and json to xlsx', async () => {
+    const csv = temporaryPath('in.csv')
+    fs.writeFileSync(csv, 'a;b\n1;2024-01-05\n')
+    const out = temporaryPath('csv.xlsx')
+    assert.equal(run(['convert', csv, out, '--sheet', 'Data']).status, 0)
+    assert.deepEqual(await rowValues(out), [['a', 'b'], [1, new Date(2024, 0, 5)]])
+    assert.equal(run(['convert', csv, out, '--no-types', '--delimiter', 'semicolon']).status, 0)
+    assert.deepEqual(await rowValues(out), [['a', 'b'], ['1', '2024-01-05']])
+
+    const json = temporaryPath('in.ndjson')
+    fs.writeFileSync(json, '{"a":1,"b":"2024-01-05"}\n{"a":2,"b":"x"}\n')
+    assert.equal(run(['convert', json, out]).status, 0)
+    assert.deepEqual(await rowValues(out), [['a', 'b'], [1, '2024-01-05'], [2, 'x']])
+    assert.equal(run(['convert', json, out, '--types']).status, 0)
+    assert.deepEqual((await rowValues(out))[1], [1, new Date(2024, 0, 5)])
+
+    const tsv = temporaryPath('in.tsv')
+    fs.writeFileSync(tsv, 'a\tb\n1\t2\n')
+    assert.equal(run(['convert', tsv, out]).status, 0)
+    assert.deepEqual(await rowValues(out), [['a', 'b'], [1, 2]])
+
+    const latin1 = temporaryPath('latin1.csv')
+    fs.writeFileSync(latin1, Buffer.from('n\nJos\xe9\n', 'latin1'))
+    assert.equal(run(['convert', latin1, out, '--encoding', 'latin1']).status, 0)
+    assert.deepEqual(await rowValues(out), [['n'], ['José']])
+})
+
+test('standard input and standard output with -', async () => {
+    const fromStdin = run(['convert', '-', '-', '--from', 'csv', '--to', 'xlsx'], 'a,b\n1,2\n')
+    assert.equal(fromStdin.status, 0)
+    assert.deepEqual(await rowValues(fromStdin.stdout), [['a', 'b'], [1, 2]])
+
+    const xlsxBytes = await xlsxFromRows([['k', 'v'], ['x', 1]])
+    const toCsv = run(['convert', '-', '-', '--from', 'xlsx', '--to', 'csv'], xlsxBytes)
+    assert.equal(toCsv.status, 0)
+    assert.equal(toCsv.stdout.toString(), 'k,v\r\nx,1\r\n')
+
+    const json = run(['convert', '-', '-', '--from', 'json', '--to', 'xlsx'], '[{"a":1}]')
+    assert.equal(json.status, 0)
+    assert.deepEqual(await rowValues(json.stdout), [['a'], [1]])
+
+    const needsFormat = run(['convert', '-', 'out.csv'], xlsxBytes)
+    assert.equal(needsFormat.status, 2)
+    assert.match(needsFormat.stderr.toString(), /--from is required/)
+})
+
+test('unsupported pairs and the same input and output are usage errors', () => {
+    const csvToJson = run(['convert', 'in.csv', 'out.json'])
+    assert.equal(csvToJson.status, 2)
+    assert.match(csvToJson.stderr.toString(), /csv to json is not supported/)
+    assert.equal(run(['convert', sample, temporaryPath('copy.xlsx')]).status, 2)
+    assert.equal(run(['convert', sample, sample]).status, 2)
+    assert.equal(run(['convert', sample, 'out.csv', '--sheet-overflow', 'maybe']).status, 2)
+    assert.equal(run(['convert', sample, 'out.csv', '--delimiter', 'ab']).status, 2)
+    assert.equal(run(['convert', sample, 'out.json', '--header-row', '0']).status, 2)
+    assert.equal(run(['convert', sample, 'out.csv', '--max-uncompressed-bytes', 'lots']).status, 2)
+})
+
+test('a conversion error exits with 1, prints the message and the code, and no stack', () => {
+    const csv = temporaryPath('bad.csv')
+    fs.writeFileSync(csv, 'a,b\n1,"never closed\n')
+    const output = temporaryPath('bad.xlsx')
+    const result = run(['convert', csv, output])
+    assert.equal(result.status, 1)
+    const message = result.stderr.toString()
+    assert.match(message, /xlsx-tools: error: Record 2 has a quote that does not close.* \[BAD_CSV\]/)
+    assert.ok(!/\n\s+at /.test(message))
+    assert.equal(fs.existsSync(output), false)
+
+    const notZip = temporaryPath('plain.xlsx')
+    fs.writeFileSync(notZip, 'this is text, not a zip file at all')
+    const readError = run(['convert', notZip, temporaryPath('x.csv')])
+    assert.equal(readError.status, 1)
+    assert.match(readError.stderr.toString(), /\[NOT_ZIP\]/)
+})
+
+test('--max-uncompressed-bytes stops a large sheet', () => {
+    const result = run(['convert', large, temporaryPath('limit.csv'), '--max-uncompressed-bytes', '100000'])
+    assert.equal(result.status, 1)
+    assert.match(result.stderr.toString(), /\[LIMIT\]/)
+    assert.equal(run(['convert', large, temporaryPath('ok.csv'), '--max-uncompressed-bytes', '100000000']).status, 0)
+})
+
+test('--sheet-overflow new-sheet is accepted for xlsx output', () => {
+    const csv = temporaryPath('rows.csv')
+    fs.writeFileSync(csv, 'a\n1\n2\n')
+    assert.equal(run(['convert', csv, temporaryPath('o.xlsx'), '--sheet-overflow', 'new-sheet']).status, 0)
+})
+
+function closedReader(args: string[]): Promise<{ code: number | null, stderr: string }> {
+    return new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [cli, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+        let stderr = ''
+        child.stderr.on('data', chunk => { stderr += chunk })
+        child.stdout.once('data', () => child.stdout.destroy())
+        child.once('error', reject)
+        child.once('close', code => resolve({ code, stderr }))
+        setTimeout(() => { child.kill(); reject(new Error('The command did not stop after the reader closed')) }, 60000).unref()
+    })
+}
+
+test('a closed reader (EPIPE) ends the command with exit code 0 and no error text', async () => {
+    for (const to of ['csv', 'ndjson']) {
+        const { code, stderr } = await closedReader(['convert', large, '-', '--to', to])
+        assert.equal(code, 0, stderr)
+        assert.equal(stderr, '')
+    }
+})

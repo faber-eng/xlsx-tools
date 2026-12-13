@@ -7,6 +7,7 @@ Make Excel (`.xlsx`) files from HTML tables in Node.js, and read large `.xlsx` f
 - **Numbers and dates.** Declare the type in the header. Excel can then calculate with the values.
 - **Formulas, links and dropdown lists.** Write `SUM` formulas, clickable links and Excel lists, from HTML or from objects.
 - **Read large files.** `for await (const row of readRows(file))` reads 1,000,000 rows with flat memory. See [Read files](#read-files).
+- **Convert files.** `.xlsx` to and from CSV and JSON with streams, and the `xlsx-tools` command. See [Convert files](#convert-files).
 - **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
 - **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
@@ -84,6 +85,7 @@ The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) fo
 | [05-outputs](https://github.com/faber-eng/xlsx-tools/tree/main/examples/05-outputs) | A file, an HTTP response, a buffer, and Amazon S3. |
 | [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets) | More than one sheet. Tab order. Split large data into sheets. |
 | [07-numbers-and-dates](https://github.com/faber-eng/xlsx-tools/tree/main/examples/07-numbers-and-dates) | Number, date and true/false columns with Excel formats. |
+| [10-convert-csv](https://github.com/faber-eng/xlsx-tools/tree/main/examples/10-convert-csv) | Convert between `.xlsx`, CSV and JSON. |
 
 ## Speed and memory
 
@@ -415,6 +417,158 @@ Input from `exceljs` with shared strings. Each row has 2 different strings, so t
 
 Without shared strings, the peak RSS of `readRows` goes from 70 MB to 84 MB for 10 times more rows. The small change is memory that Node.js frees late. The heap after a garbage collection does not grow: the memory test checks this. With shared strings, the table of different strings grows the peak RSS, as the table above shows. That growth stops at the limit `maxSharedStringBytes`.
 
+## Convert files
+
+Four functions convert between `.xlsx` and CSV or JSON. They stream. Memory does not grow with the number of rows, each input buffer has a hard limit, and a slow destination slows the source.
+
+```ts
+import { xlsxToCsv, xlsxToJson, csvToXlsx, jsonToXlsx } from '@faber-eng/xlsx-tools'
+
+await xlsxToCsv('orders.xlsx', 'orders.csv', { sheet: 'Orders', bom: true })
+await xlsxToJson('orders.xlsx', response, { format: 'ndjson' })
+await csvToXlsx(request, 'orders.xlsx', { sheetOverflow: 'newSheet' })
+await jsonToXlsx('orders.json', 'orders.xlsx')
+```
+
+The signatures:
+
+```ts
+xlsxToCsv(source: XlsxSource, destination: string | Writable, options?: XlsxToCsvOptions): Promise<{ rows: number, sheet: string }>
+xlsxToJson(source: XlsxSource, destination: string | Writable, options?: XlsxToJsonOptions): Promise<{ rows: number, sheet: string }>
+csvToXlsx(source: XlsxSource, destination: string | Writable, options?: CsvToXlsxOptions): Promise<XlsxWriteResult>
+jsonToXlsx(source: XlsxSource, destination: string | Writable, options?: JsonToXlsxOptions): Promise<XlsxWriteResult>
+```
+
+`source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. With a `Writable`, the functions wait for `drain` and then end the stream. On an error, they remove the partial file or destroy the stream with the error. The output opens at the first row. A missing or bad input does not replace an existing output file.
+
+### From .xlsx to CSV
+
+Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `maxSharedStringBytes`, `maxUncompressedBytes`) and these:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `delimiter` | `,` | One character. It cannot be `"`, CR or LF. |
+| `eol` | `'\r\n'` | `'\r\n'` (RFC 4180) or `'\n'`. |
+| `bom` | `false` | `true` writes the UTF-8 byte order mark, so that Excel opens the file as UTF-8. |
+| `escapeFormulas` | `false` | `true` puts a `'` before a text that starts with `=`, `+`, `-`, `@`, a tab or a CR. |
+
+- A field has quotes when it contains the delimiter, `"`, CR or LF, or has a space at the start or at the end. A `"` becomes `""`.
+- A number is the text of `String(number)`. A boolean is `TRUE` or `FALSE`. An empty cell is empty. A date is `YYYY-MM-DD` when the time is 00:00:00.000, and `YYYY-MM-DD HH:MM:SS` when it is not. Milliseconds follow (`.mmm`) only when they are not zero. The time zone is `dateTimeZone` (`'local'` by default). With `dates: false`, a date cell gives its serial number.
+- Each row has its own number of fields. The reader gives no trailing empty cells, so a row can have fewer fields than the header. A CSV file allows this. To pad the rows, a function must look ahead, and memory would grow.
+- A row that is missing in the file is not written. With `blankRows: true` it is an empty line.
+- **Use `escapeFormulas` when people open the CSV in a spreadsheet program and the text comes from users.** A program runs a text such as `=HYPERLINK(...)` as a formula (CSV injection). It changes the text, so it is off by default. Numbers are not changed, so `-5` stays `-5`.
+
+### From .xlsx to JSON
+
+Options: all `readRows` options, and:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `format` | `'json'` | `'json'` is one array of objects, written as `[\n{...},\n{...}\n]`. `'ndjson'` is one object on each line. |
+| `rows` | `'objects'` | `'objects'` uses the header row for the keys. `'arrays'` writes the values of each row as an array. |
+| `headerRow` | the first row with a value | The row number of the header row. |
+
+The keys keep the order of the header. A key such as `"2024"` does not move to the front. A date is the same text as in the CSV output. `rows` in the result counts the objects, without the header row.
+
+### From CSV to .xlsx
+
+Options: all writer options (`sheetName`, `columnWidths`, `freezeRows`, `maxRows`, and so on, but not `detectNumbers`) and these:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `delimiter` | `'auto'` | One character, or `'auto'`. `'auto'` counts `,`, `;`, tab and `\|` outside quotes in the first line (64 KiB at most) and takes the most frequent. With no match, it uses a comma. |
+| `encoding` | `'utf8'` | Also `'latin1'` and `'utf16le'`. The parser drops a byte order mark at the start. |
+| `header` | `true` | The first record is the header row. It is bold and frozen (`freezeRows: 1`, unless you set `freezeRows`). |
+| `types` | `true` | Numbers, dates and `TRUE` and `FALSE` get types. With `false`, all cells are text. |
+| `sheetOverflow` | `'error'` | `'error'` throws `SheetRowLimitError` when a sheet is full. `'newSheet'` continues on `Sheet1 (2)`, `Sheet1 (3)` and so on, and repeats the header row. |
+| `skipEmptyLines` | `true` | Lines without any character are not rows. `""` is not an empty line. |
+
+- The parser follows RFC 4180: quoted fields, `""`, CR, LF and CRLF line ends, and line ends inside quotes. A character after a closing quote becomes text (`"ab"cd` is `abcd`).
+- **Types.** With `types: true`, the writer rules for `detectNumbers` apply: a plain number such as `12`, `-0.5` or `9.99` becomes a number. These stay text, because Excel would change them: `007` (leading zeros), a number with more than 11 digits, `+5`, a number with spaces, `1e5` and `1,234`. A text of the form `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS[.mmm]]` becomes a date, in `dateTimeZone`, when it is a real date from 1900-03-01. Only `TRUE` and `FALSE` become booleans.
+- A text that starts with `=` is always text, never a formula.
+
+### From JSON to .xlsx
+
+Options: all writer options (but not `detectNumbers`) and these:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `format` | `'auto'` | `'array'` (`[{...},{...}]`), `'ndjson'`, or `'auto'`: a first byte `[` means an array. |
+| `objectColumns` | the keys of the first object | `writeObjects` columns: `key`, `header`, `type`, `format`, `style`, `list`. |
+| `types` | `false` | JSON has its own types, so a string stays text. With `true`, a number in a string becomes a number (`007` stays text), and a column whose first value looks like a date gets the date type. |
+| `maxRecordBytes` | 16,777,216 | The most bytes of one object. |
+| `sheetOverflow` | `'error'` | The same as for CSV. |
+
+- The input is UTF-8. A scanner finds each top-level object. `JSON.parse` reads only that object.
+- The columns come from the first object, in the order of its text. A later object with a key that the first object does not have causes `ConvertError` with the code `UNKNOWN_KEY` and the object number. Thus no value is lost without a message. When the objects differ, set `objectColumns`, or set `extraKeys: 'ignore'` (CLI: `--extra-keys ignore`).
+- A nested object or array becomes JSON text in its cell. A text that starts with `=` is always text.
+- The header row is bold and frozen, as for CSV.
+
+### Errors
+
+The functions throw `ConvertError` for bad CSV or JSON, a bad option or an input limit. `error.code` is one of `BAD_OPTION`, `BAD_CSV`, `BAD_JSON`, `BAD_VALUE`, `FIELD_TOO_LONG`, `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` and `TOO_DEEP`. `error.record` is the number of the CSV record or JSON object. Reading an `.xlsx` file can throw `XlsxReadError`. A full sheet throws `SheetRowLimitError`.
+
+### Memory of the conversions
+
+Each buffer that holds input has a limit:
+
+| What stays in memory | Limit | Error |
+|---|---|---|
+| A piece of the input | 64 KiB | |
+| One CSV field | 32,767 characters | `FIELD_TOO_LONG` (also for an unclosed quote) |
+| One CSV record | 16,384 fields, 33,554,432 characters | `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` |
+| The start of a CSV file, for `delimiter: 'auto'` | 64 KiB | The detection uses the 64 KiB that it has |
+| One JSON object | 16 MiB (`maxRecordBytes`), 64 levels | `RECORD_TOO_LARGE`, `TOO_DEEP` |
+| The text that waits for the destination | about 64 KiB, and one row | |
+| A batch of rows for the writer | 256 rows | |
+
+The reader and the writer keep their own tables. See [Memory of the reader](#memory-of-the-reader) and [Memory](#memory).
+
+### Speed and memory of the conversions
+
+1,000,000 rows of 5 columns (a number, three texts and a decimal), Node.js 26, Windows 10, one run each, peak RSS of the process. Run `node bench/compare/convert.js all 1000000` to repeat it ([`bench/compare/convert.js`](https://github.com/faber-eng/xlsx-tools/blob/main/bench/compare/convert.js)).
+
+| Conversion | Library | Seconds | Peak RSS (MB) |
+|---|---|---|---|
+| `.xlsx` to CSV | xlsx-tools | 7.2 | 113 |
+| `.xlsx` to CSV | SheetJS (`readFile` and `sheet_to_csv`) | 35.1 | 1,585 |
+| CSV to `.xlsx` | xlsx-tools | 7.4 | 127 |
+| CSV to `.xlsx` | SheetJS (`readFile` and `writeFile`) | 27.7 | 1,921 |
+| `.xlsx` to NDJSON | xlsx-tools | 8.4 | 113 |
+| NDJSON to `.xlsx` | xlsx-tools | 8.4 | 117 |
+
+SheetJS finished both runs, with 14 to 15 times more memory. The memory test ([`test/convert-memory.test.ts`](https://github.com/faber-eng/xlsx-tools/blob/main/test/convert-memory.test.ts)) converts 200,000 rows in each of the 4 directions with `--max-old-space-size=48`, with a fast and with a slow destination. The heap after a full garbage collection stays between 6 and 8 MB from the first sample to the last. In the test with a slow destination, the destination stops for 400 ms, and the source produces at most 500 more rows in this time.
+
+## Command line
+
+The package has a command, `xlsx-tools`. It needs Node.js 18.3 or later. It has no other dependency.
+
+```sh
+npx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
+xlsx-tools convert orders.csv orders.xlsx
+xlsx-tools convert big.xlsx - --to ndjson | head
+xlsx-tools sheets orders.xlsx
+```
+
+- `convert <input> <output>` takes the formats from the extensions: `.xlsx`, `.csv`, `.tsv` (the delimiter is a tab), `.json`, `.ndjson` and `.jsonl`. `-` is standard input or output. Then you must set `--from` or `--to`. You can convert `.xlsx` to CSV or JSON, and CSV or JSON to `.xlsx`. CSV to JSON is not supported: convert to `.xlsx` first.
+- `sheets <input>` prints one line for each sheet: the index, the name and the state, separated by tabs.
+- `--help` and `--version`.
+
+| Option | Meaning |
+|---|---|
+| `--from <format>`, `--to <format>` | `xlsx`, `csv`, `tsv`, `json` or `ndjson`. They replace the extension. |
+| `--sheet <name or index>` | The sheet to read. A value of only digits is the name of a sheet that has this name, and an index when there is none. For `.xlsx` output, it is the name of the sheet. |
+| `--delimiter <character>` | Also `tab`, `comma`, `semicolon`, `pipe`, and `auto` for CSV input. |
+| `--bom`, `--eol <lf\|crlf>`, `--escape-formulas` | CSV output. |
+| `--format <json\|ndjson>`, `--arrays`, `--header-row <number>` | JSON output. |
+| `--no-header`, `--no-types`, `--encoding <name>` | CSV input. |
+| `--types` | JSON input: type the text. |
+| `--utc`, `--serial-dates` | Dates in UTC. The serial number of a date cell. |
+| `--sheet-overflow <error\|new-sheet>` | `.xlsx` output with a full sheet. |
+| `--max-uncompressed-bytes <number>` | The limit for the bytes that the reader inflates. Use it for files from users. |
+
+Exit codes: 0 done, 1 conversion error, 2 usage error. The command prints the message and the code to standard error, for example `xlsx-tools: error: ... [BAD_CSV]`. It prints no stack trace. When the reader of standard output closes early (`| head`), the command stops and exits with 0.
+
 ## Numbers and dates
 
 By default, each value is text. To make numbers, dates and true/false values that Excel can calculate with, give the type in the header.
@@ -646,7 +800,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Today the library writes and reads `.xlsx` files. The next steps add conversion and an `.xls` reader, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
+Today the library writes and reads `.xlsx` files, and converts them to and from CSV and JSON. The next steps add an `.xls` reader, images and charts, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
 
 ```mermaid
 flowchart TB
@@ -656,7 +810,7 @@ flowchart TB
     end
     subgraph p2["Phase 2: read, write and convert"]
         direction LR
-        s2["2. Done: streaming<br/>.xlsx reader"] --> s3["3. CSV and JSON<br/>conversion, CLI"]
+        s2["2. Done: streaming<br/>.xlsx reader"] --> s3["3. Done: CSV and JSON<br/>conversion, CLI"]
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
@@ -666,14 +820,18 @@ flowchart TB
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2 finished
-    class s3,s4,s5,s6,s7 planned
+    class done,s1,s2,s3 finished
+    class s4,s5,s6,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
 ```
 
 Not planned: `.xlsb` and other old formats, writing `.xls`, chart types other than bar, line and pie, pivot tables, a formula calculation engine, and the browser.
+
+## Upgrade from 0.16
+
+No changes are necessary. The conversion functions and the `xlsx-tools` command are new.
 
 ## Upgrade from 0.13
 

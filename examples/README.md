@@ -35,6 +35,7 @@ The examples import from `../../index`. In your application, import from `@faber
 | [07-numbers-and-dates](07-numbers-and-dates/README.md) | Number, date and true/false columns with Excel formats. |
 | [08-formulas-links-lists](08-formulas-links-lists/README.md) | `writeObjects`, formulas, links and dropdown lists. |
 | [09-read-rows](09-read-rows/README.md) | Read an `.xlsx` file row by row with flat memory. |
+| [10-convert-csv](10-convert-csv/README.md) | Convert between `.xlsx`, CSV and JSON with flat memory. |
 
 ## The sample data
 

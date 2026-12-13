@@ -357,27 +357,11 @@ class WorkbookReader implements XlsxWorkbook {
     }
 
     async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } = {}): AsyncGenerator<ReadObject, void, undefined> {
-        const headerRow = options.headerRow
-        if (headerRow !== undefined && (!Number.isInteger(headerRow) || headerRow < 1)) {
-            throw new TypeError('headerRow must be a row number of 1 or more')
-        }
-        const source = this.rows(sheet, options)
-        let keys: string[] | undefined
+        const keyed = keyedRows(this.rows(sheet, options), options.headerRow)
         try {
-            for await (const row of source) {
-                if (keys === undefined) {
-                    if (headerRow === undefined ? !hasValue(row.values) : row.number < headerRow) continue
-                    if (headerRow !== undefined && (row.number > headerRow || !hasValue(row.values))) {
-                        throw new XlsxReadError('BAD_VALUE', `The header row ${headerRow} is empty`)
-                    }
-                    keys = headerKeys(row.values)
-                    continue
-                }
-                if (!hasValue(row.values)) continue
-                yield objectOf(keys, row.values)
-            }
+            for await (const row of keyed) yield objectOf(row.keys, row.values)
         } finally {
-            await source.return(undefined)
+            await keyed.return(undefined)
         }
     }
 
@@ -396,6 +380,38 @@ class WorkbookReader implements XlsxWorkbook {
         this.sharedStrings = undefined
         this.styles = undefined
         if (this.temporaryDirectory !== undefined) await removeTemporaryDirectory(this.temporaryDirectory)
+    }
+}
+
+export interface KeyedRow {
+    keys: string[]
+    values: CellValue[]
+}
+
+/**
+ * Takes the header row from `rows` and yields each next row that has a value with the keys of the header.
+ * `keys` is the same array for all rows. The conversion to JSON uses it to keep the order of the keys.
+ */
+export async function* keyedRows(rows: AsyncGenerator<ReadRow, void, undefined>, headerRow?: number): AsyncGenerator<KeyedRow, void, undefined> {
+    if (headerRow !== undefined && (!Number.isInteger(headerRow) || headerRow < 1)) {
+        throw new TypeError('headerRow must be a row number of 1 or more')
+    }
+    let keys: string[] | undefined
+    try {
+        for await (const row of rows) {
+            if (keys === undefined) {
+                if (headerRow === undefined ? !hasValue(row.values) : row.number < headerRow) continue
+                if (headerRow !== undefined && (row.number > headerRow || !hasValue(row.values))) {
+                    throw new XlsxReadError('BAD_VALUE', `The header row ${headerRow} is empty`)
+                }
+                keys = headerKeys(row.values)
+                continue
+            }
+            if (!hasValue(row.values)) continue
+            yield { keys, values: row.values }
+        }
+    } finally {
+        await rows.return(undefined)
     }
 }
 

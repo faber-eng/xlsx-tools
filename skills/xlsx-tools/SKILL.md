@@ -152,6 +152,25 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
 - Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open `.xls` files or files with a password.
 
+## Convert files
+
+```ts
+import { xlsxToCsv, xlsxToJson, csvToXlsx, jsonToXlsx, ConvertError } from '@faber-eng/xlsx-tools'
+
+await xlsxToCsv('in.xlsx', 'out.csv', { sheet: 'Orders', bom: true })   // returns { rows, sheet }
+await xlsxToJson('in.xlsx', response, { format: 'ndjson' })              // or 'json', rows: 'arrays'
+await csvToXlsx(request, 'out.xlsx', { sheetOverflow: 'newSheet' })      // returns the writer result
+await jsonToXlsx('in.ndjson', 'out.xlsx')
+```
+
+- `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. Give a path or a stream. Do not read the input into one string first.
+- The functions stream. Memory stays flat. A slow `Writable` slows the reading. On an error, the function removes the partial file or destroys the stream with the error.
+- CSV to `.xlsx`: `delimiter` (`'auto'` by default), `encoding` (`'utf8'`, `'latin1'`, `'utf16le'`), `header` (bold and frozen), `types` (numbers, dates, `TRUE` and `FALSE`). Text such as `007`, long digit strings and `+5` stays text, `skipEmptyLines`. A text that starts with `=` is always text.
+- JSON to `.xlsx`: an array of objects or NDJSON (`format: 'auto'`). The columns come from the first object, in text order. A later object with a new key causes `UNKNOWN_KEY`. Use `objectColumns` or `extraKeys: 'ignore'` when the objects differ. `types` is false by default.
+- `.xlsx` to CSV: `delimiter`, `eol`, `bom`, `escapeFormulas` (use it when people open the CSV in a spreadsheet program and the text comes from users), and the reader options. Each row has its own number of fields. A date is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`.
+- Limits throw `ConvertError` (`error.code`, `error.record`): 32,767 characters in a CSV field, 16,384 fields in a record, 16 MiB for a JSON object (`maxRecordBytes`), 64 levels of JSON nesting. A full sheet throws `SheetRowLimitError`, or with `sheetOverflow: 'newSheet'` the output continues on `Sheet1 (2)`.
+- Command line: `xlsx-tools convert in.xlsx out.csv`, `xlsx-tools convert big.xlsx - --to ndjson`, `xlsx-tools sheets in.xlsx`. Exit codes: 0 done, 1 conversion error, 2 usage error.
+
 ## More
 
 - README: https://github.com/faber-eng/xlsx-tools#readme

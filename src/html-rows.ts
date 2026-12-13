@@ -9,6 +9,7 @@ import { MAX_CELL_TEXT_LENGTH } from './workbook-writer'
 interface CellDraft {
     text: string
     attributes: Record<string, string>
+    link?: string
 }
 
 interface RowDraft {
@@ -62,6 +63,15 @@ function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined): CellInp
         style: withNumberFormat(cellStyle, attributes['data-format'])
     }
     if (isCellType(type)) input.type = type
+    const formula = attributes['data-formula']
+    if (formula !== undefined) input.formula = formula
+    if (draft.link !== undefined) input.link = draft.link
+    const list = attributes['data-list']
+    if (list !== undefined) {
+        const items = list.split(',')
+        for (let index = 0; index < items.length; index++) items[index] = items[index].trim()
+        input.list = items
+    }
     return input
 }
 
@@ -82,6 +92,10 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
             if (name === 'table') {
                 tableDepth++
                 if (tableDepth === 1) tableCount++
+                return
+            }
+            if (name === 'a' && cell && tableDepth === cellTableDepth) {
+                if (cell.link === undefined && attributes.href !== undefined) cell.link = attributes.href
                 return
             }
             if (tableDepth !== 1 || cell) return

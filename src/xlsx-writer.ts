@@ -159,7 +159,6 @@ function objectHeaderRow(columns: readonly ObjectColumn[]): RowInput {
 
 function columnsFromKeys(objects: readonly Record<string, unknown>[]): ObjectColumn[] {
     const columns: ObjectColumn[] = []
-    if (objects.length === 0) return columns
     const keys = Object.keys(objects[0])
     for (let index = 0; index < keys.length; index++) columns.push({ key: keys[index] })
     return columns
@@ -212,7 +211,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     async writeObjects(objects: readonly Record<string, unknown>[], columns?: readonly ObjectColumn[]): Promise<void> {
         await this.guard(async () => {
             if (columns) this.objectColumns = columns
-            else if (!this.objectColumns) this.objectColumns = columnsFromKeys(objects)
+            else if (!this.objectColumns && objects.length > 0) this.objectColumns = columnsFromKeys(objects)
             const active = this.objectColumns
             if (!active || active.length === 0) return
             if (!this.headerWritten && !this.dataWritten) {

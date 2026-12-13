@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.14.2 (2026-12-14)
+
+### Fixed
+
+- An empty first `writeObjects` call without `columns` stopped all later rows of the sheet. Now the next call with objects sets the columns.
+
 ## 0.14.1 (2026-12-14)
 
 ### Changed

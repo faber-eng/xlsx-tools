@@ -460,20 +460,20 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. .xls reader"] --> s5["5. Images"] --> s6["6. Fill templates"]
+        s4["4. .xls reader"] --> s5["5. Images"] --> s6["6. Charts"] --> s7["7. Fill templates"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
     class done finished
-    class s1,s2,s3,s4,s5,s6 planned
+    class s1,s2,s3,s4,s5,s6,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
 ```
 
-Not planned: `.xlsb` and other old formats, writing `.xls`, charts, pivot tables, a formula calculation engine, and the browser.
+Not planned: `.xlsb` and other old formats, writing `.xls`, chart types other than bar, line and pie, pivot tables, a formula calculation engine, and the browser.
 
 ## Upgrade from 0.12
 

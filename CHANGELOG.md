@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.10.1 (2026-12-13)
+
+### Fixed
+
+- In a column with `wrap` or `verticalAlign`, the CSS of a cell did not have priority when the CSS had the default value. For example, `white-space: normal` in a column with `wrap: false` gave text on one line. Now the text wraps.
+
 ## 0.10.0 (2026-12-13)
 
 This version adds layout options for each sheet. Without the new options, the output is the same as before.

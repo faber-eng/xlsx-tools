@@ -229,6 +229,16 @@ function cellText(value: string | number): string {
     return text.length > MAX_CELL_TEXT_LENGTH ? text.slice(0, MAX_CELL_TEXT_LENGTH) : text
 }
 
+function wrapCode(wrapText: boolean | undefined): number {
+    if (wrapText === undefined) return 0
+    return wrapText ? 1 : 2
+}
+
+function verticalAlignCode(verticalAlign: VerticalAlign | undefined): number {
+    if (verticalAlign === undefined) return 0
+    return VERTICAL_ALIGNS.indexOf(verticalAlign) + 1
+}
+
 function frozenPaneXml(rows: number): string {
     const topLeftCell = `A${rows + 1}`
     return '<sheetViews><sheetView workbookViewId="0">'
@@ -572,14 +582,15 @@ export class WorkbookStreamWriter {
             indexes = new Map()
             sheet.columnStyleIndexes[columnIndex] = indexes
         }
-        const cached = indexes.get(baseIndex)
+        const key = baseIndex * 12 + wrapCode(style?.wrapText) * 4 + verticalAlignCode(style?.verticalAlign)
+        const cached = indexes.get(key)
         if (cached !== undefined) return cached
         const index = this.styles.indexOf({
             ...style,
             wrapText: style?.wrapText ?? column.wrap,
             verticalAlign: style?.verticalAlign ?? column.verticalAlign
         })
-        indexes.set(baseIndex, index)
+        indexes.set(key, index)
         return index
     }
 

@@ -154,3 +154,16 @@ test('layout options that Excel cannot use are an error before the file opens', 
     assert.throws(() => createXlsxWriter(target, { columns: [{ verticalAlign: 'middle' as 'top' }] }), /Column 1: verticalAlign/)
     assert.equal(fs.existsSync(target), false)
 })
+
+test('the CSS of a cell wins over its column, also when the CSS has the default value', async () => {
+    const file = await writeSheet(
+        { columns: [{ wrap: false, verticalAlign: 'top' }] },
+        '',
+        '<tr><td>a</td></tr><tr><td style="white-space: normal; vertical-align: middle">b</td></tr><tr><td>c</td></tr>'
+    )
+    const sheet = readPart(file, 'xl/worksheets/sheet1.xml')
+    const styles = readPart(file, 'xl/styles.xml')
+    assert.equal(alignment(styles, cellStyleIndexes(sheet, 1)[0]), '<alignment horizontal="center" vertical="top" wrapText="0"/>')
+    assert.equal(alignment(styles, cellStyleIndexes(sheet, 2)[0]), '<alignment horizontal="center" vertical="center" wrapText="1"/>')
+    assert.equal(alignment(styles, cellStyleIndexes(sheet, 3)[0]), '<alignment horizontal="center" vertical="top" wrapText="0"/>')
+})

@@ -122,6 +122,7 @@ await writer.writeChunk(summaryRowsHtml)
 - `colspan` and `rowspan` become merged cells.
 - A `rowspan` can continue into the next `writeChunk`. Keep the group state (for example the current order ID) outside the page loop.
 - You must know the size of a group before its first row. Get it in SQL, for example `COUNT(*) OVER (PARTITION BY order_id)`.
+- A sheet has 1,048,576 merged cells at most. Each uses 12 bytes until the sheet ends. Use `addSheet` for more.
 
 ## Limits
 

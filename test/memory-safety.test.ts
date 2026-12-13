@@ -7,6 +7,7 @@ import { Writable } from 'stream'
 import { strFromU8, unzipSync } from 'fflate'
 import { createStreamProcessor, createXlsxWriter } from '../index'
 import { RowInput } from '../src/table-layout'
+import { MAX_MERGES_PER_SHEET, MergeList } from '../src/merge-list'
 
 function temporaryPath(name: string): string {
     return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-safety-')), name)
@@ -145,4 +146,17 @@ test('many unclosed comments do not slow down the table check', async () => {
     await writer.writeChunk('<!--'.repeat(50000) + '<tr><td>1</td></tr>')
     await writer.end()
     assert.ok(Date.now() - started < 2000)
+})
+
+test('merged cells keep their references at the last row and column, and stop with an error at the limit', () => {
+    const merges = new MergeList()
+    merges.add(0, 0, 1, 1)
+    merges.add(1048574, 16382, 1048575, 16383)
+    for (let index = 2; index < MAX_MERGES_PER_SHEET; index++) merges.add(index, 2, index, 3)
+
+    assert.equal(merges.reference(0), 'A1:B2')
+    assert.equal(merges.reference(1), 'XFC1048575:XFD1048576')
+    assert.equal(merges.reference(300), 'C301:D301')
+    assert.equal(merges.length, MAX_MERGES_PER_SHEET)
+    assert.throws(() => merges.add(0, 0, 0, 1), /more than 1048576 merged cells/)
 })

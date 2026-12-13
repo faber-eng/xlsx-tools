@@ -267,3 +267,13 @@ test('convert and the stream processor support formulas, links and lists', async
     const result = await processor.finalize() as Buffer
     assert.match(strFromU8(unzipSync(new Uint8Array(result))['xl/worksheets/sheet1.xml']), /<dataValidation /)
 })
+
+test('an empty first writeObjects call does not stop later rows', async () => {
+    const parts = await build(async writer => {
+        await writer.writeObjects([])
+        await writer.writeObjects([{ a: 1, b: 2 }])
+    })
+    const sheet = parts['xl/worksheets/sheet1.xml']
+    assert.match(sheet, /<c r="A1"[^>]*t="inlineStr"><is><t[^>]*>a<\/t>/)
+    assert.match(sheet, /<c r="B2"[^>]*><v>2<\/v>/)
+})

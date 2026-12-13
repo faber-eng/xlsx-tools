@@ -383,7 +383,7 @@ The reader holds one block of 64 KiB of the sheet and the rows of that block. Th
 | Zip directory | about 114 bytes for each entry (20,000 entries use 2.3 MB) | 20,000 entries |
 | Sheet list and relationships | small | 4,096 sheets, 8,192 relationships |
 | One XML token (text, attribute) | kept only when incomplete at the end of a block | 1,048,576 characters |
-| One row | the cells of the row | 16,384 cells |
+| One row | the cells of the row | 16,384 cells and 33,554,432 characters of text (64 MiB) |
 | One zip entry | none: inflated in blocks | stops when it inflates past its declared size |
 
 The packed shared string table is smaller than an array of strings. 1,000,000 different strings of about 60 characters use 50 MB, against 71 MB for an array of JS strings. Strings of 7 characters use 13 MB, against 33 MB. We measured both with `process.memoryUsage()` after a garbage collection. The limit counts 2 bytes for each character, so it is higher than the real use for text with Latin-1 characters only.

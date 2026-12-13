@@ -8,6 +8,7 @@ import { columnName } from './xml'
 
 export const MAX_SHEET_ROWS = 1048576
 export const MAX_ROW_CELLS = 16384
+export const MAX_ROW_TEXT_CHARS = 32 * 1024 * 1024
 
 export interface RowConversion {
     strings: SharedStringTable | undefined
@@ -63,6 +64,7 @@ export class SheetRowsHandler implements XmlHandler {
     private inInlineText = false
     private inlineText = ''
     private phoneticDepth = 0
+    private rowTextChars = 0
 
     constructor(private readonly conversion: RowConversion) {}
 
@@ -133,6 +135,7 @@ export class SheetRowsHandler implements XmlHandler {
         this.rowNumber = number
         this.values = []
         this.column = -1
+        this.rowTextChars = 0
     }
 
     private closeRow(): void {
@@ -167,6 +170,12 @@ export class SheetRowsHandler implements XmlHandler {
     private closeCell(): void {
         if (!this.hasValue) return
         const value = this.cellValue()
+        if (typeof value === 'string') {
+            this.rowTextChars += value.length
+            if (this.rowTextChars > MAX_ROW_TEXT_CHARS) {
+                throw new XlsxReadError('LIMIT', `Row ${this.rowNumber} has more than ${MAX_ROW_TEXT_CHARS} characters of text`)
+            }
+        }
         const values = this.values
         const column = this.cellColumn
         while (values.length < column) values.push(null)

@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.15.1 (2026-12-14)
+
+### Fixed
+
+- The reader has a limit for the text in one row: 33,554,432 characters (64 MiB). Before, a row of 16,384 cells with 1 MiB each made 16 GiB of text in memory. Past the limit, the reader stops with `XlsxReadError` and the code `LIMIT`.
+
 ## 0.15.0 (2026-12-14)
 
 ### Added

@@ -149,7 +149,7 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
 - A formula cell gives its saved result. The reader gives no formula text.
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
-- Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 16,384 cells in a row, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. The shared string table has its own size limit. The reader does not open `.xls` files or files with a password.
+- Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open `.xls` files or files with a password.
 
 ## More
 

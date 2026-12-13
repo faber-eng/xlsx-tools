@@ -322,3 +322,12 @@ test('a damaged entry fails its CRC-32 check, also after the end of the sheet da
         assert.match(error.message, /CRC-32 check failed/)
     }
 })
+
+test('a row with more than 32 Mi characters of text fails', async () => {
+    let cells = ''
+    for (let column = 0; column < 40; column++) cells += `<c t="s"><v>0</v></c>`
+    const file = buildXlsx(sheetXml(`<row r="1">${cells}</row>`), { sharedStrings: sharedStringsXml(['x'.repeat(1000000)]) })
+    const error = await failure(file)
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /Row 1 has more than 33554432 characters of text/)
+})

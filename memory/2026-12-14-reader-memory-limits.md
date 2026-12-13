@@ -5,7 +5,7 @@
 **Context:** A reader must not grow with the number of rows. A few things stay in memory for the whole sheet. These are the shared strings (cells point into them), one flag for each cell style, the sheet list and the zip directory.
 
 **Decision:**
-- The reader never reads a whole sheet. It inflates the zip entry in blocks of 64 KiB. A small XML scanner keeps only a token that is not complete at the end of a block. A token over 1,048,576 characters is an error. A row has 16,384 cells at most.
+- The reader never reads a whole sheet. It inflates the zip entry in blocks of 64 KiB. A small XML scanner keeps only a token that is not complete at the end of a block. A token over 1,048,576 characters is an error. A row has 16,384 cells at most, and 33,554,432 characters of text at most. Without the text limit, 16,384 cells of 1 MiB each make 16 GiB in one row. The Go port found this gap.
 - The shared strings are in a packed table. The text is in joined chunks of about 65,536 characters. Each string has a 4 byte offset and a 2 byte chunk number. The limit `maxSharedStringBytes` (default 268,435,456) counts 2 bytes for each character and 6 bytes for each string. Past the limit, the reader throws an `XlsxReadError` that names the option.
 - One byte for each `cellXfs` entry says if the style is a date. The limit is 1,000,000 styles and 65,536 custom number formats.
 - The zip directory has 20,000 entries at most. A workbook has 4,096 sheets at most and a relationships part has 8,192 relationships at most.

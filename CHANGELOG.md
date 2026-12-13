@@ -9,6 +9,13 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.14.1 (2026-12-14)
+
+### Changed
+
+- Merged cells use 12 bytes each in memory, not a text string. 1,000,000 merged cells use 21 MB, not 86 MB. The XML does not change.
+- A sheet has 1,048,576 merged cells at most. More merged cells cause an error. Before, the number had no limit.
+
 ## 0.14.0 (2026-12-14)
 
 ### Added

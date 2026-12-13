@@ -483,7 +483,7 @@ await writer.writeObjects(
 - **Cell text** stops at 32,767 characters. This is the Excel limit for one cell. The library keeps only these characters while it reads the HTML.
 - **65,490 different cell styles in each file.** This is the Excel limit. Each different set of color, font, border, alignment and number format is one style. More styles cause an error, because Excel cannot open the file. Do not make a new color for each row.
 - **Number formats** have a maximum of 255 characters.
-- **Merged cells use memory** until the sheet is complete. A table with a merged cell in each row uses more memory.
+- **1,048,576 merged cells in each sheet.** The writer keeps each merged cell until the end of the sheet, in 12 bytes. 1,000,000 merged cells use about 21 MB. More merged cells cause an error. Start a new sheet with `addSheet`, or use fewer `colspan` and `rowspan` cells.
 - **Formulas** have 8,192 characters at most. **Links** have 255 characters at most. **Dropdown lists** have 255 characters at most. See [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists).
 - **No images or charts.** The library writes files. It does not read them. It does not calculate formulas.
 
@@ -503,9 +503,12 @@ These parts of memory do not grow with the number of rows:
 - The data for each column.
 - The data of each complete sheet.
 
-These parts grow: merged cells (until the end of the sheet) and different styles (until the end of the file).
+These parts grow, but they have a hard limit:
 
-These parts stay small, because they have a hard limit: dropdown lists use one entry for each column. An entry has 255 characters at most, and a sheet has 16,384 columns at most.
+- Merged cells, until the end of the sheet. Each uses 12 bytes, with 1,048,576 at most (about 24 MB).
+- Different styles, until the end of the file. There are 65,490 at most.
+
+These parts stay small: dropdown lists use one entry for each column. An entry has 255 characters at most, and a sheet has 16,384 columns at most.
 
 Links do not use memory. Each link is a `HYPERLINK` formula in its own cell, and the writer writes it at once.
 

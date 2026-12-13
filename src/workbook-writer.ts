@@ -1,5 +1,6 @@
 import { Zip, strToU8 } from 'fflate'
 import { ByteSink } from './byte-sink'
+import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
 import { cellReference, columnName, escapeXml } from './xml'
@@ -149,7 +150,7 @@ interface SheetRecord {
 interface OpenSheet {
     record: SheetRecord
     entry: NativeZipDeflate
-    merges: string[]
+    merges: MergeList
     sampleRows: GridCell[][] | undefined
     pending: string
     fixedWidths: (number | undefined)[] | undefined
@@ -441,7 +442,7 @@ export class WorkbookStreamWriter {
         const sheet: OpenSheet = {
             record,
             entry,
-            merges: [],
+            merges: new MergeList(),
             sampleRows: [],
             pending: '',
             fixedWidths,
@@ -485,7 +486,7 @@ export class WorkbookStreamWriter {
     }
 
     addMerge(firstRow: number, firstColumn: number, lastRow: number, lastColumn: number): void {
-        this.openSheet().merges.push(`${cellReference(firstRow, firstColumn)}:${cellReference(lastRow, lastColumn)}`)
+        this.openSheet().merges.add(firstRow, firstColumn, lastRow, lastColumn)
     }
 
     flushed(): Promise<void> {
@@ -552,7 +553,7 @@ export class WorkbookStreamWriter {
         }
         if (sheet.merges.length > 0) {
             this.append(`<mergeCells count="${sheet.merges.length}">`)
-            for (const merge of sheet.merges) this.append(`<mergeCell ref="${merge}"/>`)
+            for (let index = 0; index < sheet.merges.length; index++) this.append(`<mergeCell ref="${sheet.merges.reference(index)}"/>`)
             this.append('</mergeCells>')
         }
         this.append(dataValidationsXml(sheet, sheet.record.rows))

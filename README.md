@@ -370,7 +370,7 @@ A row has no empty cells at its end. A time without a date gives a `Date` on 189
 
 ### Errors
 
-All errors are `XlsxReadError`. Its `code` is one of `NOT_ZIP`, `BAD_ZIP`, `ENCRYPTED`, `MISSING_PART`, `BAD_XML`, `BAD_VALUE`, `LIMIT`, `UNSUPPORTED`, `UNKNOWN_SHEET`, `CLOSED` and `IO`. An encrypted file or an old `.xls` file causes the message `The file is encrypted or is an .xls file`.
+All errors are `XlsxReadError`. Its `code` is one of `NOT_ZIP`, `BAD_ZIP`, `ENCRYPTED`, `MISSING_PART`, `BAD_XML`, `BAD_VALUE`, `LIMIT`, `UNSUPPORTED`, `UNKNOWN_SHEET`, `CLOSED` and `IO`. An encrypted file or an old `.xls` file causes the message `The file is encrypted or is an .xls file`. The reader checks the CRC-32 of each part that it reads to the end. A damaged part causes `BAD_ZIP`. If your loop stops early, the reader does not check the rest of the part.
 
 ### Memory of the reader
 

@@ -307,3 +307,18 @@ for (const mode of ['fast', 'slow'] as const) {
         })
     }
 }
+
+test('a damaged entry fails its CRC-32 check, also after the end of the sheet data', async () => {
+    const file = buildXlsx(sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>'))
+    for (const part of ['xl/worksheets/sheet1.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml']) {
+        let damaged: Buffer
+        try {
+            damaged = patchCentralEntry(file, part, 16, 4, 0x12345678)
+        } catch {
+            continue
+        }
+        const error = await failure(damaged)
+        assert.equal(error.code, 'BAD_ZIP', part)
+        assert.match(error.message, /CRC-32 check failed/)
+    }
+})

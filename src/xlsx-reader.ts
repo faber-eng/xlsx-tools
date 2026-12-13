@@ -321,6 +321,7 @@ class WorkbookReader implements XlsxWorkbook {
         const chunks = this.archive.chunks(entry, this.registry)
         try {
             for await (const chunk of chunks) {
+                if (handler.finished) continue
                 scanner.write(decoder.write(chunk))
                 const count = handler.queueNumbers.length
                 if (count > 0) {
@@ -336,8 +337,8 @@ class WorkbookReader implements XlsxWorkbook {
                     }
                     handler.drain()
                 }
-                if (handler.finished) return
             }
+            if (handler.finished) return
             scanner.write(decoder.end())
             scanner.end()
             if (!handler.finished) throw new XlsxReadError('BAD_XML', `${part} ends before the end of the sheet data`)

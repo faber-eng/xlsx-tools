@@ -1,3 +1,4 @@
+import { crc32 } from './crc32'
 import * as fs from 'fs'
 import { Readable, pipeline } from 'stream'
 import * as zlib from 'zlib'
@@ -20,6 +21,7 @@ export interface ZipEntry {
     method: number
     compressedSize: number
     size: number
+    crc: number
     headerOffset: number
     encrypted: boolean
 }
@@ -210,6 +212,7 @@ export class ZipArchive {
                 method: buffer.readUInt16LE(offset + 10),
                 compressedSize: buffer.readUInt32LE(offset + 20),
                 size: buffer.readUInt32LE(offset + 24),
+                crc: buffer.readUInt32LE(offset + 16),
                 headerOffset: buffer.readUInt32LE(offset + 42),
                 encrypted: (buffer.readUInt16LE(offset + 8) & 1) !== 0
             }
@@ -260,9 +263,11 @@ export class ZipArchive {
             registry.streams.add(output)
         }
         let total = 0
+        let checksum = 0
         try {
             for await (const chunk of output as AsyncIterable<Buffer>) {
                 total += chunk.length
+                checksum = crc32(chunk, checksum)
                 if (total > entry.size) {
                     throw new XlsxReadError('LIMIT', `The zip entry ${entry.name} is larger than its declared size of ${entry.size} bytes`)
                 }
@@ -270,6 +275,7 @@ export class ZipArchive {
             }
             if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
             if (total !== entry.size) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is smaller than its declared size`)
+            if (checksum !== entry.crc) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is damaged. Its CRC-32 check failed.`)
         } catch (error) {
             if (error instanceof XlsxReadError) throw error
             if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed', error)

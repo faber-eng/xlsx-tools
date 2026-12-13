@@ -1,0 +1,285 @@
+import * as fs from 'fs'
+import { Readable, pipeline } from 'stream'
+import * as zlib from 'zlib'
+import { XlsxReadError } from './xlsx-read-error'
+
+export const MAX_ZIP_ENTRIES = 20000
+export const INFLATE_CHUNK_BYTES = 65536
+const READ_BLOCK_BYTES = 262144
+const EOCD_SIGNATURE = 0x06054b50
+const ZIP64_LOCATOR_SIGNATURE = 0x07064b50
+const ZIP64_EOCD_SIGNATURE = 0x06064b50
+const CENTRAL_SIGNATURE = 0x02014b50
+const LOCAL_SIGNATURE = 0x04034b50
+const MAX_EOCD_SEARCH = 22 + 65535
+const COMPOUND_FILE_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+const NOT_ZIP_MESSAGE = 'The file is not a zip file. An .xlsx file is a zip file.'
+
+export interface ZipEntry {
+    name: string
+    method: number
+    compressedSize: number
+    size: number
+    headerOffset: number
+    encrypted: boolean
+}
+
+export interface ByteSource {
+    readonly size: number
+    read(position: number, length: number): Promise<Buffer>
+    stream(start: number, endInclusive: number): Readable
+}
+
+/** The streams that are open now. The owner sets `closed` and destroys them to stop all reads. */
+export interface StreamRegistry {
+    streams: Set<Readable>
+    closed: boolean
+}
+
+export class FileByteSource implements ByteSource {
+    private constructor(private readonly path: string, readonly size: number) {}
+
+    static async open(path: string): Promise<FileByteSource> {
+        try {
+            const stat = await fs.promises.stat(path)
+            if (!stat.isFile()) throw new XlsxReadError('IO', `${path} is not a file`)
+            return new FileByteSource(path, stat.size)
+        } catch (error) {
+            if (error instanceof XlsxReadError) throw error
+            throw new XlsxReadError('IO', `Cannot read ${path}: ${(error as Error).message}`, error)
+        }
+    }
+
+    async read(position: number, length: number): Promise<Buffer> {
+        const handle = await fs.promises.open(this.path, 'r')
+        try {
+            const buffer = Buffer.allocUnsafe(length)
+            let filled = 0
+            while (filled < length) {
+                const { bytesRead } = await handle.read(buffer, filled, length - filled, position + filled)
+                if (bytesRead === 0) throw new XlsxReadError('BAD_ZIP', 'The file ends before the end of a zip record')
+                filled += bytesRead
+            }
+            return buffer
+        } finally {
+            await handle.close()
+        }
+    }
+
+    stream(start: number, endInclusive: number): Readable {
+        return fs.createReadStream(this.path, { start, end: endInclusive, highWaterMark: INFLATE_CHUNK_BYTES })
+    }
+}
+
+export class BufferByteSource implements ByteSource {
+    readonly size: number
+
+    constructor(private readonly buffer: Buffer) {
+        this.size = buffer.length
+    }
+
+    async read(position: number, length: number): Promise<Buffer> {
+        if (position + length > this.size) throw new XlsxReadError('BAD_ZIP', 'The file ends before the end of a zip record')
+        return this.buffer.subarray(position, position + length)
+    }
+
+    stream(start: number, endInclusive: number): Readable {
+        const buffer = this.buffer
+        function* slices(): Generator<Buffer> {
+            for (let position = start; position <= endInclusive; position += INFLATE_CHUNK_BYTES) {
+                yield buffer.subarray(position, Math.min(position + INFLATE_CHUNK_BYTES, endInclusive + 1))
+            }
+        }
+        return Readable.from(slices(), { objectMode: false })
+    }
+}
+
+function safeNumber(value: bigint, what: string): number {
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new XlsxReadError('BAD_ZIP', `The zip file has an invalid ${what}`)
+    return Number(value)
+}
+
+interface DirectoryLocation {
+    entryCount: number
+    size: number
+    offset: number
+}
+
+async function locateDirectory(source: ByteSource): Promise<DirectoryLocation> {
+    const tailLength = Math.min(source.size, MAX_EOCD_SEARCH)
+    const tailStart = source.size - tailLength
+    const tail = await source.read(tailStart, tailLength)
+    for (let index = tail.length - 22; index >= 0; index--) {
+        if (tail.readUInt32LE(index) !== EOCD_SIGNATURE) continue
+        const commentLength = tail.readUInt16LE(index + 20)
+        if (index + 22 + commentLength > tail.length) continue
+        let entryCount = tail.readUInt16LE(index + 10)
+        let size = tail.readUInt32LE(index + 12)
+        let offset = tail.readUInt32LE(index + 16)
+        const eocdPosition = tailStart + index
+        if (eocdPosition >= 20) {
+            const locator = await source.read(eocdPosition - 20, 20)
+            if (locator.readUInt32LE(0) === ZIP64_LOCATOR_SIGNATURE) {
+                const zip64Position = safeNumber(locator.readBigUInt64LE(8), 'Zip64 offset')
+                const record = await source.read(zip64Position, 56)
+                if (record.readUInt32LE(0) !== ZIP64_EOCD_SIGNATURE) throw new XlsxReadError('BAD_ZIP', 'The Zip64 end record is not valid')
+                entryCount = safeNumber(record.readBigUInt64LE(32), 'Zip64 entry count')
+                size = safeNumber(record.readBigUInt64LE(40), 'Zip64 directory size')
+                offset = safeNumber(record.readBigUInt64LE(48), 'Zip64 directory offset')
+            }
+        }
+        return { entryCount, size, offset }
+    }
+    throw new XlsxReadError('NOT_ZIP', NOT_ZIP_MESSAGE)
+}
+
+function applyZip64Extra(extra: Buffer, entry: ZipEntry, needsSize: boolean, needsCompressed: boolean, needsOffset: boolean): void {
+    let position = 0
+    while (position + 4 <= extra.length) {
+        const id = extra.readUInt16LE(position)
+        const length = extra.readUInt16LE(position + 2)
+        const dataStart = position + 4
+        if (id === 1) {
+            let cursor = dataStart
+            const dataEnd = Math.min(dataStart + length, extra.length)
+            if (needsSize && cursor + 8 <= dataEnd) {
+                entry.size = safeNumber(extra.readBigUInt64LE(cursor), 'Zip64 size')
+                cursor += 8
+            }
+            if (needsCompressed && cursor + 8 <= dataEnd) {
+                entry.compressedSize = safeNumber(extra.readBigUInt64LE(cursor), 'Zip64 size')
+                cursor += 8
+            }
+            if (needsOffset && cursor + 8 <= dataEnd) {
+                entry.headerOffset = safeNumber(extra.readBigUInt64LE(cursor), 'Zip64 offset')
+            }
+            return
+        }
+        position = dataStart + length
+    }
+}
+
+function closedPromise(stream: Readable): Promise<void> {
+    return new Promise(resolve => { stream.once('close', () => resolve()) })
+}
+
+export class ZipArchive {
+    private constructor(readonly source: ByteSource, private readonly entries: Map<string, ZipEntry>) {}
+
+    static async open(source: ByteSource): Promise<ZipArchive> {
+        if (source.size < 22) throw new XlsxReadError('NOT_ZIP', NOT_ZIP_MESSAGE)
+        const head = await source.read(0, 8)
+        if (head.equals(COMPOUND_FILE_MAGIC)) {
+            throw new XlsxReadError('ENCRYPTED', 'The file is encrypted or is an .xls file. The reader opens only .xlsx files without a password.')
+        }
+        if (head[0] !== 0x50 || head[1] !== 0x4b) throw new XlsxReadError('NOT_ZIP', NOT_ZIP_MESSAGE)
+
+        const location = await locateDirectory(source)
+        if (location.entryCount > MAX_ZIP_ENTRIES) {
+            throw new XlsxReadError('LIMIT', `The zip file has more than ${MAX_ZIP_ENTRIES} entries`)
+        }
+        if (location.offset + location.size > source.size) throw new XlsxReadError('BAD_ZIP', 'The zip directory is outside the file')
+
+        const entries = new Map<string, ZipEntry>()
+        let buffer = Buffer.alloc(0)
+        let offset = 0
+        let readPosition = location.offset
+        const directoryEnd = location.offset + location.size
+
+        const ensure = async (needed: number): Promise<void> => {
+            while (buffer.length - offset < needed) {
+                const remaining = directoryEnd - readPosition
+                if (remaining <= 0) throw new XlsxReadError('BAD_ZIP', 'The zip directory is not complete')
+                const block = await source.read(readPosition, Math.min(READ_BLOCK_BYTES, remaining))
+                readPosition += block.length
+                buffer = Buffer.concat([buffer.subarray(offset), block])
+                offset = 0
+            }
+        }
+
+        for (let index = 0; index < location.entryCount; index++) {
+            await ensure(46)
+            if (buffer.readUInt32LE(offset) !== CENTRAL_SIGNATURE) throw new XlsxReadError('BAD_ZIP', 'The zip directory is not valid')
+            const nameLength = buffer.readUInt16LE(offset + 28)
+            const extraLength = buffer.readUInt16LE(offset + 30)
+            const commentLength = buffer.readUInt16LE(offset + 32)
+            const recordLength = 46 + nameLength + extraLength + commentLength
+            await ensure(recordLength)
+            const entry: ZipEntry = {
+                name: buffer.toString('utf8', offset + 46, offset + 46 + nameLength),
+                method: buffer.readUInt16LE(offset + 10),
+                compressedSize: buffer.readUInt32LE(offset + 20),
+                size: buffer.readUInt32LE(offset + 24),
+                headerOffset: buffer.readUInt32LE(offset + 42),
+                encrypted: (buffer.readUInt16LE(offset + 8) & 1) !== 0
+            }
+            const needsSize = entry.size === 0xffffffff
+            const needsCompressed = entry.compressedSize === 0xffffffff
+            const needsOffset = entry.headerOffset === 0xffffffff
+            if (extraLength > 0 && (needsSize || needsCompressed || needsOffset)) {
+                const extra = buffer.subarray(offset + 46 + nameLength, offset + 46 + nameLength + extraLength)
+                applyZip64Extra(extra, entry, needsSize, needsCompressed, needsOffset)
+            }
+            offset += recordLength
+            if (!entry.name.endsWith('/')) {
+                const key = entry.name.toLowerCase()
+                if (!entries.has(key)) entries.set(key, entry)
+            }
+        }
+        return new ZipArchive(source, entries)
+    }
+
+    find(name: string): ZipEntry | undefined {
+        return this.entries.get(name.toLowerCase())
+    }
+
+    /**
+     * Yields the inflated bytes of one entry in blocks of 64 KiB at most. It stops with an
+     * error when the entry inflates past its declared size.
+     */
+    async *chunks(entry: ZipEntry, registry: StreamRegistry): AsyncGenerator<Buffer, void, undefined> {
+        if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)
+        if (entry.method !== 0 && entry.method !== 8) {
+            throw new XlsxReadError('UNSUPPORTED', `The zip entry ${entry.name} uses compression method ${entry.method}. The reader supports only methods 0 and 8.`)
+        }
+        if (entry.compressedSize === 0 && entry.size === 0) return
+        const header = await this.source.read(entry.headerOffset, 30)
+        if (header.readUInt32LE(0) !== LOCAL_SIGNATURE) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} has an invalid header`)
+        const dataStart = entry.headerOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28)
+        const dataEnd = dataStart + entry.compressedSize - 1
+        if (dataEnd >= this.source.size) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is larger than the file`)
+        if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
+
+        const raw = this.source.stream(dataStart, dataEnd)
+        const closing: Promise<void>[] = [closedPromise(raw)]
+        registry.streams.add(raw)
+        let output: Readable = raw
+        if (entry.method === 8) {
+            output = pipeline(raw, zlib.createInflateRaw({ chunkSize: INFLATE_CHUNK_BYTES }), () => {})
+            closing.push(closedPromise(output))
+            registry.streams.add(output)
+        }
+        let total = 0
+        try {
+            for await (const chunk of output as AsyncIterable<Buffer>) {
+                total += chunk.length
+                if (total > entry.size) {
+                    throw new XlsxReadError('LIMIT', `The zip entry ${entry.name} is larger than its declared size of ${entry.size} bytes`)
+                }
+                yield chunk
+            }
+            if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
+            if (total !== entry.size) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is smaller than its declared size`)
+        } catch (error) {
+            if (error instanceof XlsxReadError) throw error
+            if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed', error)
+            throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} cannot be read: ${(error as Error).message}`, error)
+        } finally {
+            raw.destroy()
+            output.destroy()
+            await Promise.all(closing)
+            registry.streams.delete(raw)
+            registry.streams.delete(output)
+        }
+    }
+}

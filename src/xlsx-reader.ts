@@ -1,0 +1,483 @@
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { Readable, pipeline } from 'stream'
+import { StringDecoder } from 'string_decoder'
+import { CellValue, DateTimeZone } from './cell-values'
+import { StylesHandler } from './read-styles'
+import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
+import { RowConversion, SheetRowsHandler } from './sheet-rows'
+import { XlsxReadError } from './xlsx-read-error'
+import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
+import { columnName } from './xml'
+import { BufferByteSource, FileByteSource, StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
+
+export const MAX_SHEETS = 4096
+export const MAX_RELATIONSHIPS = 8192
+const MAX_LISTED_SHEET_NAMES = 50
+const TEMP_PREFIX = 'xlsx-tools-read-'
+
+export type SheetState = 'visible' | 'hidden' | 'veryHidden'
+
+export interface SheetInfo {
+    name: string
+    index: number
+    state: SheetState
+}
+
+export interface ReadOptions {
+    /** A number with a date format becomes a `Date`. The default is true. With false the cell gives the serial number. */
+    dates?: boolean
+    /** The time zone for a `Date`. The default is "local", the same as the writer option, so write and read give the same `Date`. */
+    dateTimeZone?: DateTimeZone
+    /** Yields rows that are missing in the file as empty rows, so `row.number` has no gaps. The default is false. */
+    blankRows?: boolean
+    /** The memory limit for the shared string table, in bytes. The default is 268,435,456 (256 MiB). */
+    maxSharedStringBytes?: number
+}
+
+export interface ReadRowsOptions extends ReadOptions {
+    /** The sheet name or the zero-based sheet index. The default is the first sheet. */
+    sheet?: string | number
+}
+
+export interface ReadObjectsOptions extends ReadRowsOptions {
+    /** The row number of the header row. The default is the first row that has a value. */
+    headerRow?: number
+}
+
+export interface ReadRow {
+    /** The row number in Excel, from 1. */
+    number: number
+    /** The cell values. Index 0 is column A. A row has no trailing empty cells. */
+    values: CellValue[]
+}
+
+export type ReadObject = Record<string, CellValue>
+
+export type XlsxSource = string | Buffer | Uint8Array | Readable
+
+export interface XlsxWorkbook {
+    readonly sheets: readonly SheetInfo[]
+    rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined>
+    objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): AsyncGenerator<ReadObject, void, undefined>
+    close(): Promise<void>
+}
+
+interface Relationship {
+    type: string
+    target: string
+    external: boolean
+}
+
+class WorkbookHandler implements XmlHandler {
+    wantsText = false
+    date1904 = false
+    readonly sheets: { name: string, state: SheetState, relationshipId: string }[] = []
+
+    open(name: string, attributes: XmlAttributes): void {
+        if (name === 'sheet') {
+            if (this.sheets.length >= MAX_SHEETS) throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_SHEETS} sheets`)
+            const state = attributes.get('state')
+            this.sheets.push({
+                name: attributes.get('name') ?? '',
+                state: state === 'hidden' || state === 'veryHidden' ? state : 'visible',
+                relationshipId: attributes.get('id') ?? ''
+            })
+        } else if (name === 'workbookPr') {
+            const value = attributes.get('date1904')
+            this.date1904 = value === '1' || value === 'true'
+        }
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
+}
+
+class RelationshipsHandler implements XmlHandler {
+    wantsText = false
+    readonly relationships = new Map<string, Relationship>()
+
+    open(name: string, attributes: XmlAttributes): void {
+        if (name !== 'Relationship') return
+        if (this.relationships.size >= MAX_RELATIONSHIPS) {
+            throw new XlsxReadError('LIMIT', `A relationships part has more than ${MAX_RELATIONSHIPS} relationships`)
+        }
+        this.relationships.set(attributes.get('Id') ?? '', {
+            type: attributes.get('Type') ?? '',
+            target: attributes.get('Target') ?? '',
+            external: attributes.get('TargetMode') === 'External'
+        })
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
+}
+
+function resolveTarget(baseDirectory: string, target: string): string {
+    const parts: string[] = target.startsWith('/') ? [] : baseDirectory.length > 0 ? baseDirectory.split('/') : []
+    const segments = target.split('/')
+    for (let index = 0; index < segments.length; index++) {
+        const segment = segments[index]
+        if (segment === '' || segment === '.') continue
+        if (segment === '..') parts.pop()
+        else parts.push(segment)
+    }
+    return parts.join('/')
+}
+
+function directoryOf(part: string): string {
+    const slash = part.lastIndexOf('/')
+    return slash === -1 ? '' : part.substring(0, slash)
+}
+
+function relationshipsPartOf(part: string): string {
+    const slash = part.lastIndexOf('/')
+    return `${part.substring(0, slash + 1)}_rels/${part.substring(slash + 1)}.rels`
+}
+
+function removeTemporaryDirectory(directory: string): Promise<void> {
+    return fs.promises.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
+}
+
+function copyToTemporaryFile(readable: Readable, directory: string): Promise<string> {
+    const file = path.join(directory, 'source.xlsx')
+    return new Promise((resolve, reject) => {
+        pipeline(readable, fs.createWriteStream(file), error => {
+            if (error) reject(new XlsxReadError('IO', `Cannot copy the input stream to a temporary file: ${error.message}`, error))
+            else resolve(file)
+        })
+    })
+}
+
+function isReadable(source: unknown): source is Readable {
+    return typeof source === 'object' && source !== null && typeof (source as Readable).pipe === 'function'
+}
+
+function validateOptions(options: ReadOptions): number {
+    const limit = options.maxSharedStringBytes ?? DEFAULT_MAX_SHARED_STRING_BYTES
+    if (!Number.isFinite(limit) || limit < 0) throw new TypeError('maxSharedStringBytes must be a number of bytes, 0 or more')
+    if (options.dateTimeZone !== undefined && options.dateTimeZone !== 'local' && options.dateTimeZone !== 'utc') {
+        throw new TypeError('dateTimeZone must be "local" or "utc"')
+    }
+    return limit
+}
+
+class WorkbookReader implements XlsxWorkbook {
+    private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
+    private sharedStrings: Promise<SharedStringTable | undefined> | undefined
+    private styles: Promise<StylesHandler | undefined> | undefined
+
+    private constructor(
+        private readonly archive: ZipArchive,
+        readonly sheets: readonly SheetInfo[],
+        private readonly sheetParts: readonly (string | undefined)[],
+        private readonly sharedStringsPart: string | undefined,
+        private readonly stylesPart: string | undefined,
+        private readonly date1904: boolean,
+        private readonly temporaryDirectory: string | undefined
+    ) {}
+
+    static async open(source: XlsxSource): Promise<WorkbookReader> {
+        let temporaryDirectory: string | undefined
+        try {
+            let byteSource
+            if (typeof source === 'string') {
+                byteSource = await FileByteSource.open(source)
+            } else if (isReadable(source)) {
+                temporaryDirectory = await fs.promises.mkdtemp(path.join(os.tmpdir(), TEMP_PREFIX))
+                byteSource = await FileByteSource.open(await copyToTemporaryFile(source, temporaryDirectory))
+            } else if (source instanceof Uint8Array) {
+                byteSource = new BufferByteSource(Buffer.isBuffer(source) ? source : Buffer.from(source.buffer, source.byteOffset, source.byteLength))
+            } else {
+                throw new TypeError('The source must be a file path, a Buffer, a Uint8Array or a Readable stream')
+            }
+            const archive = await ZipArchive.open(byteSource)
+            return await WorkbookReader.load(archive, temporaryDirectory)
+        } catch (error) {
+            if (temporaryDirectory !== undefined) await removeTemporaryDirectory(temporaryDirectory)
+            throw error
+        }
+    }
+
+    private static async load(archive: ZipArchive, temporaryDirectory: string | undefined): Promise<WorkbookReader> {
+        const registry: StreamRegistry = { streams: new Set(), closed: false }
+        const rootRelationships = await parseRelationships(archive, registry, '_rels/.rels', false)
+        let workbookPart: string | undefined
+        for (const relationship of rootRelationships.values()) {
+            if (relationship.type.endsWith('/officeDocument') && !relationship.external) {
+                workbookPart = resolveTarget('', relationship.target)
+                break
+            }
+        }
+        if (workbookPart === undefined) {
+            throw new XlsxReadError('MISSING_PART', 'The zip file is not an .xlsx file. It has no workbook relationship.')
+        }
+        const workbookEntry = archive.find(workbookPart)
+        if (!workbookEntry) throw new XlsxReadError('MISSING_PART', `The workbook part ${workbookPart} is not in the file`)
+        const workbookHandler = new WorkbookHandler()
+        await scanEntry(archive, workbookEntry, registry, workbookHandler)
+
+        const baseDirectory = directoryOf(workbookPart)
+        const relationships = await parseRelationships(archive, registry, relationshipsPartOf(workbookPart), true)
+        const sheets: SheetInfo[] = []
+        const sheetParts: (string | undefined)[] = []
+        for (let index = 0; index < workbookHandler.sheets.length; index++) {
+            const sheet = workbookHandler.sheets[index]
+            sheets.push({ name: sheet.name, index, state: sheet.state })
+            const relationship = relationships.get(sheet.relationshipId)
+            sheetParts.push(relationship && !relationship.external && relationship.type.endsWith('/worksheet')
+                ? resolveTarget(baseDirectory, relationship.target)
+                : undefined)
+        }
+        let sharedStringsPart: string | undefined
+        let stylesPart: string | undefined
+        for (const relationship of relationships.values()) {
+            if (relationship.external) continue
+            if (relationship.type.endsWith('/sharedStrings') && sharedStringsPart === undefined) {
+                sharedStringsPart = resolveTarget(baseDirectory, relationship.target)
+            } else if (relationship.type.endsWith('/styles') && stylesPart === undefined) {
+                stylesPart = resolveTarget(baseDirectory, relationship.target)
+            }
+        }
+        return new WorkbookReader(archive, sheets, sheetParts, sharedStringsPart, stylesPart, workbookHandler.date1904, temporaryDirectory)
+    }
+
+    private resolveSheet(sheet: string | number | undefined): number {
+        if (this.sheets.length === 0) throw new XlsxReadError('UNKNOWN_SHEET', 'The workbook has no sheets')
+        if (sheet === undefined) return 0
+        if (typeof sheet === 'number') {
+            if (Number.isInteger(sheet) && sheet >= 0 && sheet < this.sheets.length) return sheet
+            throw new XlsxReadError('UNKNOWN_SHEET', `The sheet index ${sheet} does not exist. The workbook has ${this.sheets.length} sheets, index 0 to ${this.sheets.length - 1}.`)
+        }
+        for (let index = 0; index < this.sheets.length; index++) {
+            if (this.sheets[index].name === sheet) return index
+        }
+        let names = ''
+        const listed = Math.min(this.sheets.length, MAX_LISTED_SHEET_NAMES)
+        for (let index = 0; index < listed; index++) names += (index > 0 ? ', ' : '') + `"${this.sheets[index].name}"`
+        if (this.sheets.length > listed) names += `, and ${this.sheets.length - listed} more`
+        throw new XlsxReadError('UNKNOWN_SHEET', `The sheet "${sheet}" does not exist. The sheets are: ${names}.`)
+    }
+
+    private loadSharedStrings(limit: number): Promise<SharedStringTable | undefined> {
+        if (this.sharedStrings === undefined) {
+            this.sharedStrings = (async () => {
+                if (this.sharedStringsPart === undefined) return undefined
+                const entry = this.archive.find(this.sharedStringsPart)
+                if (!entry) throw new XlsxReadError('MISSING_PART', `The shared strings part ${this.sharedStringsPart} is not in the file`)
+                const table = new SharedStringTable(limit)
+                await scanEntry(this.archive, entry, this.registry, new SharedStringsHandler(table))
+                table.finish()
+                return table
+            })()
+            this.sharedStrings.catch(() => { this.sharedStrings = undefined })
+        }
+        return this.sharedStrings
+    }
+
+    private loadStyles(): Promise<StylesHandler | undefined> {
+        if (this.styles === undefined) {
+            this.styles = (async () => {
+                if (this.stylesPart === undefined) return undefined
+                const entry = this.archive.find(this.stylesPart)
+                if (!entry) return undefined
+                const handler = new StylesHandler()
+                await scanEntry(this.archive, entry, this.registry, handler)
+                return handler
+            })()
+            this.styles.catch(() => { this.styles = undefined })
+        }
+        return this.styles
+    }
+
+    async *rows(sheet?: string | number, options: ReadOptions = {}): AsyncGenerator<ReadRow, void, undefined> {
+        if (this.registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
+        const limit = validateOptions(options)
+        const index = this.resolveSheet(sheet)
+        const part = this.sheetParts[index]
+        if (part === undefined) {
+            throw new XlsxReadError('UNSUPPORTED', `The sheet "${this.sheets[index].name}" is not a worksheet (it can be a chart sheet)`)
+        }
+        const entry = this.archive.find(part)
+        if (!entry) throw new XlsxReadError('MISSING_PART', `The sheet part ${part} is not in the file`)
+
+        const strings = await this.loadSharedStrings(limit)
+        if (strings !== undefined && strings.exceeds(limit)) {
+            throw new XlsxReadError('LIMIT',
+                `The shared string table uses ${strings.bytes} bytes, more than the limit of ${limit} bytes. Set the maxSharedStringBytes option to a higher value.`)
+        }
+        const styles = options.dates === false ? undefined : await this.loadStyles()
+        const conversion: RowConversion = {
+            strings,
+            dateStyles: styles?.dateStyles,
+            date1904: this.date1904,
+            dateTimeZone: options.dateTimeZone ?? 'local',
+            blankRows: options.blankRows === true
+        }
+        const handler = new SheetRowsHandler(conversion)
+        const scanner = new XmlScanner(handler, part)
+        const decoder = new StringDecoder('utf8')
+        const chunks = this.archive.chunks(entry, this.registry)
+        try {
+            for await (const chunk of chunks) {
+                scanner.write(decoder.write(chunk))
+                const count = handler.queueNumbers.length
+                if (count > 0) {
+                    let previous = handler.queueNumbers[0] - handler.queueGaps[0] - 1
+                    for (let position = 0; position < count; position++) {
+                        const number = handler.queueNumbers[position]
+                        const gap = handler.queueGaps[position]
+                        if (gap > 0) {
+                            for (let missing = previous + 1; missing < number; missing++) yield { number: missing, values: [] }
+                        }
+                        yield { number, values: handler.queueValues[position] }
+                        previous = number
+                    }
+                    handler.drain()
+                }
+                if (handler.finished) return
+            }
+            scanner.write(decoder.end())
+            scanner.end()
+            if (!handler.finished) throw new XlsxReadError('BAD_XML', `${part} ends before the end of the sheet data`)
+        } finally {
+            await chunks.return(undefined)
+        }
+    }
+
+    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } = {}): AsyncGenerator<ReadObject, void, undefined> {
+        const headerRow = options.headerRow
+        if (headerRow !== undefined && (!Number.isInteger(headerRow) || headerRow < 1)) {
+            throw new TypeError('headerRow must be a row number of 1 or more')
+        }
+        const source = this.rows(sheet, options)
+        let keys: string[] | undefined
+        try {
+            for await (const row of source) {
+                if (keys === undefined) {
+                    if (headerRow === undefined ? !hasValue(row.values) : row.number < headerRow) continue
+                    if (headerRow !== undefined && (row.number > headerRow || !hasValue(row.values))) {
+                        throw new XlsxReadError('BAD_VALUE', `The header row ${headerRow} is empty`)
+                    }
+                    keys = headerKeys(row.values)
+                    continue
+                }
+                if (!hasValue(row.values)) continue
+                yield objectOf(keys, row.values)
+            }
+        } finally {
+            await source.return(undefined)
+        }
+    }
+
+    async close(): Promise<void> {
+        if (this.registry.closed) return
+        this.registry.closed = true
+        const open: Promise<void>[] = []
+        for (const stream of this.registry.streams) {
+            open.push(new Promise(resolve => {
+                if (stream.destroyed && stream.closed) resolve()
+                else stream.once('close', () => resolve())
+            }))
+            stream.destroy()
+        }
+        await Promise.all(open)
+        this.sharedStrings = undefined
+        this.styles = undefined
+        if (this.temporaryDirectory !== undefined) await removeTemporaryDirectory(this.temporaryDirectory)
+    }
+}
+
+function hasValue(values: CellValue[]): boolean {
+    for (let index = 0; index < values.length; index++) {
+        if (values[index] !== null) return true
+    }
+    return false
+}
+
+function headerText(value: CellValue): string {
+    if (value === null) return ''
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString()
+    return String(value)
+}
+
+function headerKeys(values: CellValue[]): string[] {
+    const keys: string[] = []
+    const used = new Set<string>()
+    for (let index = 0; index < values.length; index++) {
+        let key = headerText(values[index])
+        if (key === '') key = columnName(index)
+        if (used.has(key)) {
+            const base = key
+            let suffix = 2
+            while (used.has(`${base}_${suffix}`)) suffix++
+            key = `${base}_${suffix}`
+        }
+        used.add(key)
+        keys.push(key)
+    }
+    return keys
+}
+
+function objectOf(keys: string[], values: CellValue[]): ReadObject {
+    const object: ReadObject = {}
+    for (let index = 0; index < keys.length; index++) {
+        const value = index < values.length ? values[index] : null
+        if (keys[index] === '__proto__') {
+            Object.defineProperty(object, '__proto__', { value, enumerable: true, writable: true, configurable: true })
+        } else {
+            object[keys[index]] = value
+        }
+    }
+    return object
+}
+
+async function scanEntry(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, handler: XmlHandler): Promise<void> {
+    const scanner = new XmlScanner(handler, entry.name)
+    const decoder = new StringDecoder('utf8')
+    const chunks = archive.chunks(entry, registry)
+    try {
+        for await (const chunk of chunks) scanner.write(decoder.write(chunk))
+        scanner.write(decoder.end())
+        scanner.end()
+    } finally {
+        await chunks.return(undefined)
+    }
+}
+
+async function parseRelationships(archive: ZipArchive, registry: StreamRegistry, part: string, required: boolean): Promise<Map<string, Relationship>> {
+    const entry = archive.find(part)
+    if (!entry) {
+        if (required) throw new XlsxReadError('MISSING_PART', `The part ${part} is not in the file`)
+        throw new XlsxReadError('MISSING_PART', 'The zip file is not an .xlsx file. It has no _rels/.rels part.')
+    }
+    const handler = new RelationshipsHandler()
+    await scanEntry(archive, entry, registry, handler)
+    return handler.relationships
+}
+
+/** Opens an .xlsx file. Call `close()` when you finish. It removes the temporary file of a stream source. */
+export function openWorkbook(source: XlsxSource): Promise<XlsxWorkbook> {
+    return WorkbookReader.open(source)
+}
+
+/** Streams the rows of one sheet. The file closes when the loop ends, breaks or fails. */
+export async function* readRows(source: XlsxSource, options: ReadRowsOptions = {}): AsyncGenerator<ReadRow, void, undefined> {
+    const workbook = await openWorkbook(source)
+    try {
+        yield* workbook.rows(options.sheet, options)
+    } finally {
+        await workbook.close()
+    }
+}
+
+/** Streams the rows of one sheet as objects. The keys come from the header row. */
+export async function* readObjects(source: XlsxSource, options: ReadObjectsOptions = {}): AsyncGenerator<ReadObject, void, undefined> {
+    const workbook = await openWorkbook(source)
+    try {
+        yield* workbook.objects(options.sheet, options)
+    } finally {
+        await workbook.close()
+    }
+}

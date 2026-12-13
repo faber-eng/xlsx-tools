@@ -19,4 +19,4 @@ Output: `examples/output/08-formulas-links-lists.xlsx`
 
 A link is a `HYPERLINK` formula in its own cell. The writer keeps no link in memory. A dropdown list uses one small entry for each column.
 
-Previous: [07-numbers-and-dates](../07-numbers-and-dates/README.md). Back to [all examples](../README.md)
+Previous: [07-numbers-and-dates](../07-numbers-and-dates/README.md). Next: [09-read-rows](../09-read-rows/README.md)

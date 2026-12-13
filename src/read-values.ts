@@ -1,0 +1,78 @@
+import { DateTimeZone } from './cell-values'
+
+const MILLISECONDS_PER_DAY = 86400000
+const SERIAL_OF_EPOCH_1900 = 25569
+const SERIAL_OF_EPOCH_1904 = 24107
+const MAX_SERIAL = 2958465.9999999
+const escapePattern = /_x([0-9A-Fa-f]{4})_/g
+const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?(Z|[+-]\d{2}:?\d{2})?$/i
+const elapsedTimePattern = /^(h+|m+|s+)$/
+
+export function decodeEscapes(text: string): string {
+    if (text.indexOf('_x') === -1) return text
+    return text.replace(escapePattern, (_match, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+}
+
+export function isBuiltinDateFormat(id: number): boolean {
+    return (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47) || (id >= 50 && id <= 58)
+}
+
+/**
+ * True when a custom number format shows a date or a time. The letters d, m, y, h and s count
+ * outside quotes, backslash escapes and brackets. The brackets [h], [m] and [s] count as time.
+ */
+export function isDateFormatCode(code: string): boolean {
+    const length = code.length
+    let index = 0
+    while (index < length) {
+        const character = code.charCodeAt(index)
+        if (character === 34) {
+            const end = code.indexOf('"', index + 1)
+            if (end === -1) return false
+            index = end + 1
+        } else if (character === 92 || character === 95 || character === 42) {
+            index += 2
+        } else if (character === 91) {
+            const end = code.indexOf(']', index + 1)
+            if (end === -1) return false
+            if (elapsedTimePattern.test(code.substring(index + 1, end).toLowerCase())) return true
+            index = end + 1
+        } else {
+            const lower = character | 32
+            if (lower === 100 || lower === 109 || lower === 121 || lower === 104 || lower === 115) return true
+            index++
+        }
+    }
+    return false
+}
+
+function fromUtcParts(utc: Date, timeZone: DateTimeZone): Date {
+    if (timeZone === 'utc') return utc
+    return new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate(),
+        utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds(), utc.getUTCMilliseconds())
+}
+
+/**
+ * Converts a serial number to a `Date`. The result has the same date and time in the chosen time zone
+ * as the cell shows. Serial numbers outside the Excel range stay numbers (the function returns undefined).
+ */
+export function serialToDate(serial: number, date1904: boolean, timeZone: DateTimeZone): Date | undefined {
+    if (!(serial >= 0 && serial <= MAX_SERIAL)) return undefined
+    let days = serial - (date1904 ? SERIAL_OF_EPOCH_1904 : SERIAL_OF_EPOCH_1900)
+    if (!date1904 && serial >= 1 && serial < 61) days += 1
+    return fromUtcParts(new Date(Math.round(days * MILLISECONDS_PER_DAY)), timeZone)
+}
+
+export function parseIsoDate(text: string, timeZone: DateTimeZone): Date | undefined {
+    const match = isoDatePattern.exec(text.trim())
+    if (!match) return undefined
+    const [, year, month, day, hours, minutes, seconds, milliseconds, offset] = match
+    if (offset) {
+        const date = new Date(text.trim())
+        return Number.isNaN(date.getTime()) ? undefined : date
+    }
+    const utc = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day),
+        Number(hours ?? 0), Number(minutes ?? 0), Number(seconds ?? 0), Number((milliseconds ?? '0').padEnd(3, '0'))))
+    if (Number.isNaN(utc.getTime()) || utc.getUTCMonth() !== Number(month) - 1) return undefined
+    return fromUtcParts(utc, timeZone)
+}

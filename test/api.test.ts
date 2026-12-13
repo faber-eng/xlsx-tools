@@ -5,7 +5,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { PassThrough, Writable } from 'stream'
-import TableToXlsx, {
+import XlsxTools, {
+    TableToXlsx,
     SheetRowLimitError, convert, convertStream, convertToBuffer, convertToFile, createStreamProcessor, createXlsxWriter
 } from '../index'
 import { tableFixtures } from './fixtures/tables'
@@ -47,7 +48,7 @@ for (const fixture of tableFixtures) {
 
 test('all import styles give the same API', async () => {
     const html = '<table><tr><th>Name</th></tr><tr><td>John</td></tr></table>'
-    for (const run of [() => TableToXlsx.convert(html), () => convert(html), () => convertStream(html)]) {
+    for (const run of [() => XlsxTools.convert(html), () => convert(html), () => convertStream(html)]) {
         const result = await run()
         assert.ok(Buffer.isBuffer(result))
         assert.equal(readXlsx(result as Buffer).rows[1].cells[0].value, 'John')
@@ -173,4 +174,8 @@ test('convert keeps the original error as the cause', async () => {
         assert.match(String((error as Error & { cause?: unknown }).cause), /No table found/)
         return true
     })
+})
+
+test('the old class name TableToXlsx is the same class as XlsxTools', () => {
+    assert.equal(TableToXlsx, XlsxTools)
 })

@@ -98,7 +98,7 @@ function readTableRows(html: HtmlInput): RowInput[] {
     return rows
 }
 
-export default class TableToXlsx {
+export default class XlsxTools {
     /**
      * Converts the tables in an HTML string to an .xlsx file.
      * Without `outputPath`, the function returns a buffer that contains the file.
@@ -235,10 +235,13 @@ export default class TableToXlsx {
     }
 }
 
-export const convert = TableToXlsx.convert.bind(TableToXlsx)
-export const convertToFile = TableToXlsx.convertToFile.bind(TableToXlsx)
-export const convertToBuffer = TableToXlsx.convertToBuffer.bind(TableToXlsx)
-export const convertStream = TableToXlsx.convertStream.bind(TableToXlsx)
-export const createStreamProcessor = TableToXlsx.createStreamProcessor.bind(TableToXlsx)
+export const convert = XlsxTools.convert.bind(XlsxTools)
+export const convertToFile = XlsxTools.convertToFile.bind(XlsxTools)
+export const convertToBuffer = XlsxTools.convertToBuffer.bind(XlsxTools)
+export const convertStream = XlsxTools.convertStream.bind(XlsxTools)
+export const createStreamProcessor = XlsxTools.createStreamProcessor.bind(XlsxTools)
 
-export { TableToXlsx }
+/** @deprecated Use `XlsxTools`. This old name stays so that existing code continues to work. */
+export const TableToXlsx = XlsxTools
+
+export { XlsxTools }

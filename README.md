@@ -298,8 +298,8 @@ The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNum
 ### Other ways to import
 
 ```ts
-import TableToXlsx from '@faber-eng/xlsx-tools'
-await TableToXlsx.convert(html, 'report.xlsx')
+import XlsxTools from '@faber-eng/xlsx-tools'
+await XlsxTools.convert(html, 'report.xlsx')
 ```
 
 ## Numbers and dates
@@ -474,6 +474,10 @@ flowchart TB
 ```
 
 Not planned: `.xlsb` and other old formats, writing `.xls`, charts, pivot tables, a formula calculation engine, and the browser.
+
+## Upgrade from 0.12
+
+No changes are necessary. The class has a new name, `XlsxTools`. The old name `TableToXlsx` continues to work.
 
 ## Upgrade from 0.11
 

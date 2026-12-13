@@ -9,6 +9,20 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.13.0 (2026-12-14)
+
+### Changed
+
+- The class has a new name: `XlsxTools`. The old name `TableToXlsx` continues to work, but a later version can remove it. Change `import TableToXlsx from '@faber-eng/xlsx-tools'` to `import XlsxTools from '@faber-eng/xlsx-tools'`.
+
+### Fixed
+
+- The license said "html2excel". Now it says "Faber Engineering". The `author` field in `package.json` was empty.
+
+### Added
+
+- `ROADMAP.md` and a roadmap section in the README.
+
 ## 0.12.0 (2026-12-13)
 
 This version writes files 2 times faster.

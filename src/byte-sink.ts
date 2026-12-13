@@ -21,9 +21,17 @@ export class WritableSink implements ByteSink {
     private failure: Error | undefined
     private closed = false
 
+    private readonly onError = (error: Error) => { this.failure = error }
+    private readonly onClose = () => { this.closed = true }
+
     constructor(private readonly writable: Writable) {
-        writable.on('error', error => { this.failure = error })
-        writable.on('close', () => { this.closed = true })
+        writable.on('error', this.onError)
+        writable.on('close', this.onClose)
+    }
+
+    private release(): void {
+        this.writable.off('error', this.onError)
+        this.writable.off('close', this.onClose)
     }
 
     private get unusableReason(): Error | undefined {
@@ -60,15 +68,27 @@ export class WritableSink implements ByteSink {
     close(): Promise<void> {
         if (this.failure) return Promise.reject(this.failure)
         return new Promise((resolve, reject) => {
-            finished(this.writable, error => error ? reject(error) : resolve())
+            const stopWatching = finished(this.writable, error => {
+                stopWatching()
+                this.release()
+                if (error) reject(error)
+                else resolve()
+            })
             this.writable.end()
         })
     }
 
     abort(error?: Error): Promise<void> {
-        if (this.closed) return Promise.resolve()
+        if (this.closed || this.writable.destroyed) {
+            this.release()
+            return Promise.resolve()
+        }
         return new Promise(resolve => {
-            this.writable.once('close', () => resolve())
+            const stopWatching = finished(this.writable, () => {
+                stopWatching()
+                this.release()
+                resolve()
+            })
             this.writable.destroy(error ?? new Error('The export stopped before it was complete'))
         })
     }

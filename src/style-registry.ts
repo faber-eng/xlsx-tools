@@ -35,6 +35,10 @@ export function toArgb(color: string | undefined): string | undefined {
     return 'FF000000'
 }
 
+export const EXCEL_MAX_CELL_STYLES = 65490
+export const EXCEL_MAX_NUMBER_FORMAT_LENGTH = 255
+const MAX_CACHED_STYLE_KEYS = 4 * EXCEL_MAX_CELL_STYLES
+
 class InternedList {
     private readonly items: string[] = []
     private readonly indexByItem = new Map<string, number>()
@@ -53,6 +57,10 @@ class InternedList {
 
     get size(): number {
         return this.items.length
+    }
+
+    has(item: string): boolean {
+        return this.indexByItem.has(item)
     }
 
     join(): string {
@@ -118,17 +126,23 @@ export class StyleRegistry {
         const wrapText = style?.wrapText === false ? '0' : '1'
         const numberFormatId = this.numberFormatId(style?.numberFormat)
         const applyNumberFormat = numberFormatId === 0 ? '' : ' applyNumberFormat="1"'
-        const index = this.cellFormats.indexOf(
-            `<xf numFmtId="${numberFormatId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"`
+        const cellFormat = `<xf numFmtId="${numberFormatId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"`
             + ` applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${applyNumberFormat}>`
             + `<alignment horizontal="${horizontal}" vertical="${vertical}" wrapText="${wrapText}"/></xf>`
-        )
+        if (this.cellFormats.size >= EXCEL_MAX_CELL_STYLES && !this.cellFormats.has(cellFormat)) {
+            throw new Error(`The workbook has more than ${EXCEL_MAX_CELL_STYLES} different cell styles. Excel cannot open it. Use fewer different colors, fonts, borders, alignments or number formats.`)
+        }
+        const index = this.cellFormats.indexOf(cellFormat)
+        if (this.indexByStyleKey.size >= MAX_CACHED_STYLE_KEYS) this.indexByStyleKey.clear()
         this.indexByStyleKey.set(key, index)
         return index
     }
 
     private numberFormatId(numberFormat: string | undefined): number {
         if (!numberFormat || numberFormat.toLowerCase() === 'general') return 0
+        if (numberFormat.length > EXCEL_MAX_NUMBER_FORMAT_LENGTH) {
+            throw new Error(`The number format "${numberFormat.slice(0, 40)}..." is longer than ${EXCEL_MAX_NUMBER_FORMAT_LENGTH} characters. Excel cannot use it.`)
+        }
         const existing = this.numberFormatIds.get(numberFormat)
         if (existing !== undefined) return existing
         const id = FIRST_CUSTOM_NUMBER_FORMAT_ID + this.numberFormatIds.size

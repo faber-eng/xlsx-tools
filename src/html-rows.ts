@@ -4,6 +4,7 @@ import { parseCellStyle } from './css-style'
 import { HtmlInput } from './html-template'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput } from './table-layout'
+import { MAX_CELL_TEXT_LENGTH } from './workbook-writer'
 
 interface CellDraft {
     text: string
@@ -32,6 +33,24 @@ function withNumberFormat(style: CellStyle | undefined, numberFormat: string | u
     return { ...style, numberFormat }
 }
 
+function firstTableTagName(html: string): string | undefined {
+    const pattern = /<!--|<(table|thead|tbody|tfoot|tr|td|th)[\s>]/gi
+    let match: RegExpExecArray | null
+    while ((match = pattern.exec(html)) !== null) {
+        if (match[1] !== undefined) return match[1].toLowerCase()
+        const commentEnd = html.indexOf('-->', match.index + 4)
+        if (commentEnd === -1) return undefined
+        pattern.lastIndex = commentEnd + 3
+    }
+    return undefined
+}
+
+function appendCellText(current: string, text: string): string {
+    if (current.length >= MAX_CELL_TEXT_LENGTH) return current
+    const added = current === '' ? text.trimStart() : text
+    return current + added.slice(0, MAX_CELL_TEXT_LENGTH - current.length)
+}
+
 function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined): CellInput {
     const attributes = draft.attributes
     const type = attributes['data-type']?.trim().toLowerCase()
@@ -50,8 +69,8 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
     const html = String(input)
     const rows: RowInput[] = []
     const emit = onRow ?? (row => { rows.push(row) })
-    const firstTableTag = /<(table|thead|tbody|tfoot|tr|td|th)[\s>]/i.exec(html.replace(/<!--[\s\S]*?-->/g, ''))
-    const isFragment = firstTableTag !== null && firstTableTag[1].toLowerCase() !== 'table'
+    const firstTag = firstTableTagName(html)
+    const isFragment = firstTag !== undefined && firstTag !== 'table'
     let tableDepth = isFragment ? 1 : 0
     let tableCount = 0
     let row: RowDraft | undefined
@@ -75,7 +94,7 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
             }
         },
         ontext(text) {
-            if (cell) cell.text += text
+            if (cell) cell.text = appendCellText(cell.text, text)
         },
         onclosetag(name) {
             if (name === 'table') {

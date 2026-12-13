@@ -9,6 +9,33 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.11.0 (2026-12-13)
+
+This version makes the memory use safe for bad input and for slow outputs.
+
+### Added
+
+- `createStreamProcessor` has `abort(error?)`. It closes the output file and removes it.
+- A comparison with SheetJS `xlsx` and `exceljs` in `bench/compare`, and the results in the README.
+
+### Fixed
+
+- A very large `colspan`, for example `colspan="1000000000"`, used all memory and stopped the process. Now the cell stops at the last Excel column, 16,384.
+- `writeRows` with a large array kept the compressed output of all rows in the output buffer. Now the writer waits for a slow output after each 256 rows.
+- Calls without `await` ran at the same time and added listeners to the output. Node.js showed a `MaxListenersExceededWarning`. Now the calls run in order.
+- The writer did not remove its listeners from the output after `end()` or `abort()`.
+- `abort()` did not complete for an output that does not send a `close` event.
+- A very long cell text stayed in memory in full until the writer cut it to 32,767 characters. Now the HTML reader keeps only 32,767 characters.
+- The check for the first table tag made a copy of each HTML chunk. Many unclosed `<!--` comments made this check very slow. Now the check reads the chunk without a copy.
+
+### Changed
+
+- **A cell after column 16,384 causes an error.** Before, the writer wrote a file that Excel cannot open.
+- **More than 65,490 different cell styles cause an error.** Before, memory grew with each style, and Excel could not open the file.
+- **A number format with more than 255 characters causes an error.**
+
+What to do: nothing, unless your export makes a new color or format for each row. Then use a small set of colors.
+
 ## 0.10.1 (2026-12-13)
 
 ### Fixed

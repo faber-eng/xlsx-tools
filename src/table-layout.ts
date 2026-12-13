@@ -34,6 +34,8 @@ interface OpenRowspan {
     style?: CellStyle
 }
 
+export const EXCEL_MAX_COLUMNS = 16384
+
 function spanSize(value: number | undefined): number {
     return value !== undefined && Number.isFinite(value) && value >= 1 ? Math.floor(value) : 1
 }
@@ -83,9 +85,12 @@ export class TableLayout {
         let column = 0
         for (const input of row.cells) {
             while (cells[column] !== undefined) column++
+            if (column >= EXCEL_MAX_COLUMNS) {
+                throw new Error(`Row ${rowIndex + 1} has more than ${EXCEL_MAX_COLUMNS} columns. Excel cannot show more columns.`)
+            }
 
             let columnSpan = 1
-            const requestedColumns = spanSize(input.colspan)
+            const requestedColumns = Math.min(spanSize(input.colspan), EXCEL_MAX_COLUMNS - column)
             while (columnSpan < requestedColumns && cells[column + columnSpan] === undefined) columnSpan++
 
             const cell = row.header ? this.headerCell(input, column, columnSpan) : this.bodyCell(input, column)

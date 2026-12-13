@@ -48,6 +48,8 @@ export interface TableStreamProcessor {
     writeRow: (rowHtml: HtmlInput) => void
     writeChunk: (htmlChunk: HtmlInput) => void
     finalize: () => Promise<string | Buffer>
+    /** Stops the export, closes the output file and deletes it. Call it when your data source fails. */
+    abort: (error?: Error) => Promise<void>
     getProcessedRows: () => number
 }
 
@@ -221,6 +223,12 @@ export default class TableToXlsx {
                 } catch (error) {
                     return fail(error)
                 }
+            },
+            abort: async (error?: Error) => {
+                const current = session
+                if (!current) return
+                if (error) log(`Export stopped: ${error.message}`)
+                await current.writer.abort(error)
             },
             getProcessedRows: () => dataRows
         }

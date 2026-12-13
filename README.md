@@ -98,6 +98,36 @@ These results come from a Windows 10 laptop with Node.js 26. Each row has 5 colu
 
 Version 0.6.0 can write 1,000,000 rows when Node.js has only 48 MB of memory for JavaScript objects (`--max-old-space-size=48`). With the same limit, version 0.5.0 stops at 100,000 rows with an "out of memory" error.
 
+### Compared with other libraries
+
+The same 5 columns (a number, two texts, an amount and a status) on the same laptop with Node.js 26. Each result is the median of 3 runs.
+
+| Rows | Library | Time | Memory (peak) | File size |
+|---|---|---|---|---|
+| 100,000 | **@faber-eng/xlsx-tools 0.11.0** | **1.8 s** | **126 MB** | **3.3 MB** |
+| 100,000 | SheetJS `xlsx` 0.20.3 | 1.7 s | 357 MB | 7.7 MB |
+| 100,000 | `exceljs` 4.4.0, streaming writer | 2.5 s | 124 MB | 3.4 MB |
+| 1,000,000 | **@faber-eng/xlsx-tools 0.11.0** | **14.7 s** | **138 MB** | **32 MB** |
+| 1,000,000 | SheetJS `xlsx` 0.20.3 | 22.2 s | 1,940 MB | 78 MB |
+| 1,000,000 | `exceljs` 4.4.0, streaming writer | 17.1 s | 413 MB | 34 MB |
+
+With `--max-old-space-size=64`, this library writes 1,000,000 rows with a peak of 96 MB. SheetJS stops with an "out of memory" error. `exceljs` completes with a peak of 400 MB.
+
+Read these results with care:
+
+- This library writes a style (border, fill and alignment) on each cell. The free SheetJS version writes no styles.
+- `exceljs` can do more than this library, for example formulas, images and data validation.
+- The data is simple. Your results can be different.
+
+To run the comparison:
+
+```sh
+npm run build
+cd bench/compare
+npm install
+node all.js
+```
+
 ## API
 
 ### `createXlsxWriter(output, options?)`
@@ -240,6 +270,7 @@ await processor.finalize()
 - The write methods do not return promises.
 - With a file path, the processor writes each batch to the file at once. Memory use stays low.
 - Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
+- If your data source fails, call `await processor.abort(error)`. It closes the file and removes it.
 - For new code, use `createXlsxWriter`.
 
 Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`.
@@ -352,9 +383,32 @@ The library stores each different style one time. Many cells with the same style
 - **`convert` and `createStreamProcessor` write one sheet.** Use `createXlsxWriter` for more sheets.
 - **Values are text by default.** Declare the type in the header to get numbers and dates. See [Numbers and dates](#numbers-and-dates).
 - **Column widths** come from the first 1,000 rows. Change this number with `widthSampleRows`, or set each width with `columnWidths`.
-- **Cell text** stops at 32,767 characters. This is the Excel limit for one cell.
+- **16,384 columns in each row.** This is the Excel limit. A `colspan` past the last column stops at the last column. A cell that starts after the last column causes an error.
+- **Cell text** stops at 32,767 characters. This is the Excel limit for one cell. The library keeps only these characters while it reads the HTML.
+- **65,490 different cell styles in each file.** This is the Excel limit. Each different set of color, font, border, alignment and number format is one style. More styles cause an error, because Excel cannot open the file. Do not make a new color for each row.
+- **Number formats** have a maximum of 255 characters.
 - **Merged cells use memory** until the sheet is complete. A table with a merged cell in each row uses more memory.
 - **No images, charts or formulas.** The library writes files. It does not read them.
+
+## Memory
+
+Memory stays flat for any number of rows when you obey these rules:
+
+1. `await` each call. The writer also runs calls in order when you do not use `await`, but then your rows wait in memory.
+2. Send rows in pages, for example 1,000 rows for each call. In one call, the writer waits for a slow output after each 256 rows. But all rows of one call, or the HTML of one `writeChunk`, stay in memory until the call is complete.
+3. Set `columnWidths` or `columns` for very long text. Without fixed widths, the writer keeps the first 1,000 rows in memory to calculate the widths.
+4. Keep the number of different styles low. The writer keeps each different style in memory until the end. The limit is 65,490 styles.
+5. Call `abort(error)` when something fails. It removes the partial file, or destroys the output stream with the error.
+
+These parts of memory do not grow with the number of rows:
+
+- The compressed output: one buffer of about 100 KB.
+- The data for each column.
+- The data of each complete sheet.
+
+These parts grow: merged cells (until the end of the sheet) and different styles (until the end of the file).
+
+The tests in [`test/memory-safety.test.ts`](https://github.com/faber-eng/xlsx-tools/blob/main/test/memory-safety.test.ts) check each rule. 5,000 exports in one process, with 1 of each 3 exports stopped by `abort`, keep the same heap size.
 
 ## For AI agents
 
@@ -371,6 +425,14 @@ cp node_modules/@faber-eng/xlsx-tools/skills/xlsx-tools/SKILL.md .claude/skills/
 ```
 
 Other agents can read the same file. It is a Markdown file.
+
+## Upgrade from 0.10
+
+No changes are necessary for most exports. Exports that Excel could not open before now fail with an error:
+
+- A row with a cell after column 16,384.
+- More than 65,490 different cell styles.
+- A number format with more than 255 characters.
 
 ## Upgrade from 0.9
 

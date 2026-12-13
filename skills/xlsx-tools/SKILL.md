@@ -45,7 +45,7 @@ try {
 ## Rules
 
 1. **Always use `html` for values from data.** It escapes `&`, `<`, `>`, `"` and `'`. Do not put data in a plain template string.
-2. **Always `await` each write.** The promise waits for a slow output. Without `await`, pages collect in memory.
+2. **Always `await` each write.** The promise waits for a slow output. Without `await`, the calls run in order, but pages collect in memory. Keep each call to about 1,000 rows. Keep the number of different colors and formats low: more than 65,490 different styles cause an error.
 3. **Read one page at a time.** Do not load all rows into one array. Use keyset pagination: `WHERE id > $cursor ORDER BY id LIMIT $n`.
 4. **Call `abort(error)` on an error.** It removes the partial file, or destroys the stream with the error. The reader of the stream gets the error, so an upload does not keep a partial file.
 5. **Use `for` loops and add to one string.** Do not use `page.map(...).join('')`. It makes one more array for each page.

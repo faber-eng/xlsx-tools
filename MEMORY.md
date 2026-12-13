@@ -11,4 +11,5 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [Streaming order rules](memory/2026-12-05-streaming-order-rules.md) — The writer holds back the first 1,000 rows to calculate column widths.
 - [Sheet row limit is an error](memory/2026-12-05-sheet-row-limit-error.md) — Past 1,048,576 rows, the writer throws `SheetRowLimitError`.
 - [Fix wrong behavior, do not keep it](memory/2026-12-05-fix-bugs-not-parity.md) — When the old output is clearly wrong (for example black borders from `rgb()` colors), the new version fixes it.
+- [Memory safety: fail at the Excel limits](memory/2026-12-13-memory-safety-limits.md) — Past the column, style or number format limit, the writer stops with an error. It does not let memory grow.
 - [Performance and usability first](memory/2026-12-05-performance-usability-first.md) — Performance and usability come before all other features.

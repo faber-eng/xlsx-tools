@@ -96,7 +96,10 @@ export function assertExpectedRows(expectedRows: number | undefined, maxRows: nu
     }
 }
 
+const ROWS_BETWEEN_FLUSHES = 256
+
 class StreamingXlsxWriter implements XlsxWriter {
+    private queue: Promise<unknown> = Promise.resolve()
     private readonly writer: WorkbookStreamWriter
     private layout: TableLayout
     private readonly log: (message: string) => void
@@ -179,7 +182,14 @@ class StreamingXlsxWriter implements XlsxWriter {
 
     private async addRows(rows: RowInput[]): Promise<void> {
         if (this.closed) throw new Error('The writer is closed')
-        for (const row of rows) this.layout.addRow(row)
+        let rowsSinceFlush = 0
+        for (const row of rows) {
+            this.layout.addRow(row)
+            if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES) {
+                rowsSinceFlush = 0
+                await this.writer.flushed()
+            }
+        }
         if (this.writer.totalRowCount >= this.nextProgressRow) {
             this.log(`Rows written: ${this.writer.totalRowCount}`)
             this.nextProgressRow += 100000
@@ -187,7 +197,13 @@ class StreamingXlsxWriter implements XlsxWriter {
         await this.writer.flushed()
     }
 
-    private async guard<T>(operation: () => Promise<T>): Promise<T> {
+    private guard<T>(operation: () => Promise<T>): Promise<T> {
+        const result = this.queue.then(() => this.runGuarded(operation))
+        this.queue = result.catch(() => {})
+        return result
+    }
+
+    private async runGuarded<T>(operation: () => Promise<T>): Promise<T> {
         try {
             return await operation()
         } catch (error) {

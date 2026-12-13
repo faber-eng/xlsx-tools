@@ -19,6 +19,7 @@
     },
     "include": [
         "index.ts",
+        "cli.ts",
         "src/**/*.ts"
     ],
     "exclude": [

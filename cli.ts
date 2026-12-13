@@ -1,0 +1,302 @@
+#!/usr/bin/env node
+import * as fs from 'fs'
+import * as path from 'path'
+import * as util from 'util'
+import { csvToXlsx, jsonToXlsx, openWorkbook, xlsxToCsv, xlsxToJson } from './index'
+import type { CsvToXlsxOptions, JsonToXlsxOptions, XlsxToCsvOptions, XlsxToJsonOptions } from './index'
+
+const EXIT_OK = 0
+const EXIT_CONVERSION_ERROR = 1
+const EXIT_USAGE_ERROR = 2
+
+type Format = 'xlsx' | 'csv' | 'tsv' | 'json' | 'ndjson'
+
+const FORMATS: readonly Format[] = ['xlsx', 'csv', 'tsv', 'json', 'ndjson']
+const EXTENSIONS: Record<string, Format> = {
+    '.xlsx': 'xlsx', '.csv': 'csv', '.tsv': 'tsv', '.json': 'json', '.ndjson': 'ndjson', '.jsonl': 'ndjson'
+}
+const DELIMITER_NAMES: Record<string, string> = { tab: '\t', '\\t': '\t', comma: ',', semicolon: ';', pipe: '|' }
+
+const HELP = `xlsx-tools: convert .xlsx files to and from CSV and JSON. Memory use stays flat.
+
+Usage:
+  xlsx-tools convert <input> <output> [options]
+  xlsx-tools sheets <input>
+  xlsx-tools --help
+  xlsx-tools --version
+
+Commands:
+  convert   Convert a file. The formats come from the file extensions:
+            .xlsx, .csv, .tsv, .json, .ndjson and .jsonl.
+            You can convert .xlsx to CSV or JSON, and CSV or JSON to .xlsx.
+            A conversion from CSV to JSON is not supported. Convert to .xlsx first.
+            Use - for standard input or standard output. Then --from or --to is required.
+  sheets    Print one line for each sheet: index, name and state, separated by tabs.
+
+Options for all conversions:
+  --from <format>            xlsx, csv, tsv, json or ndjson. Overrides the extension of the input.
+  --to <format>              The same list. Overrides the extension of the output.
+  --sheet <name|index>       The sheet to read from an .xlsx file. The default is the first sheet.
+                             For an .xlsx output, this is the name of the sheet.
+  --delimiter <character>    The CSV delimiter. Also: tab, comma, semicolon, pipe.
+                             For CSV input the default is auto, for CSV output a comma.
+  --sheet-overflow <mode>    error (default) or new-sheet. For .xlsx output: what to do when a sheet is full.
+
+From .xlsx:
+  --bom                      Write the UTF-8 byte order mark to CSV output, so that Excel opens it as UTF-8.
+  --eol <lf|crlf>            The line end of CSV output. The default is crlf.
+  --escape-formulas          Put a ' before CSV text that starts with =, +, -, @, tab or CR.
+  --format <json|ndjson>     JSON output as one array (json, default) or one object on each line.
+  --arrays                   JSON output: an array of values for each row, with no header keys.
+  --header-row <number>      JSON output: the row number of the header row.
+  --utc                      Write and read dates in UTC. The default is the local time zone.
+  --serial-dates             Write the serial number of a date cell, not a date text.
+  --max-uncompressed-bytes <number>
+                             The most bytes that the reader inflates from the .xlsx file. Stops a zip bomb.
+
+To .xlsx:
+  --encoding <name>          utf8 (default), latin1 or utf16le. The input encoding of CSV.
+  --no-header                The first CSV record is data, not a header.
+  --no-types                 Write all CSV cells as text. Without it, numbers, dates and TRUE or FALSE get types.
+  --types                    JSON input: also write numbers and dates in strings as typed cells.
+
+Exit codes: 0 done, 1 conversion error, 2 usage error.
+`
+
+class UsageError extends Error {}
+
+function fail(message: string): never {
+    throw new UsageError(message)
+}
+
+const OPTIONS = {
+    from: { type: 'string' },
+    to: { type: 'string' },
+    sheet: { type: 'string' },
+    delimiter: { type: 'string' },
+    bom: { type: 'boolean' },
+    eol: { type: 'string' },
+    'escape-formulas': { type: 'boolean' },
+    'no-types': { type: 'boolean' },
+    types: { type: 'boolean' },
+    'no-header': { type: 'boolean' },
+    'header-row': { type: 'string' },
+    format: { type: 'string' },
+    arrays: { type: 'boolean' },
+    utc: { type: 'boolean' },
+    'serial-dates': { type: 'boolean' },
+    'max-uncompressed-bytes': { type: 'string' },
+    'sheet-overflow': { type: 'string' },
+    encoding: { type: 'string' },
+    help: { type: 'boolean', short: 'h' },
+    version: { type: 'boolean', short: 'v' }
+} as const
+
+type Values = { [key in keyof typeof OPTIONS]?: (typeof OPTIONS)[key]['type'] extends 'boolean' ? boolean : string }
+
+function packageVersion(): string {
+    let directory = __dirname
+    for (let level = 0; level < 5; level++) {
+        const file = path.join(directory, 'package.json')
+        if (fs.existsSync(file)) {
+            const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
+            if (manifest.name === '@faber-eng/xlsx-tools') return manifest.version
+        }
+        directory = path.dirname(directory)
+    }
+    return 'unknown'
+}
+
+function asFormat(value: string, option: string): Format {
+    if (!(FORMATS as readonly string[]).includes(value)) fail(`${option} must be one of: ${FORMATS.join(', ')}`)
+    return value as Format
+}
+
+function resolveFormat(file: string, explicit: string | undefined, option: string): Format {
+    if (explicit !== undefined) return asFormat(explicit, option)
+    if (file === '-') fail(`${option} is required when the file is - (standard input or output)`)
+    const format = EXTENSIONS[path.extname(file).toLowerCase()]
+    if (format === undefined) fail(`Cannot find the format of "${file}" from its extension. Use ${option} with one of: ${FORMATS.join(', ')}`)
+    return format
+}
+
+function delimiterOf(value: string | undefined, format: Format): string | undefined {
+    if (value === undefined) return format === 'tsv' ? '\t' : undefined
+    const named = DELIMITER_NAMES[value.toLowerCase()]
+    if (named !== undefined) return named
+    if (value === 'auto') return value
+    if (value.length !== 1 || value === '"' || value === '\r' || value === '\n') {
+        fail('--delimiter must be one character that is not a quote, CR or LF. Names: tab, comma, semicolon, pipe, auto.')
+    }
+    return value
+}
+
+function choice<T extends string>(value: string | undefined, allowed: readonly T[], option: string): T | undefined {
+    if (value === undefined) return undefined
+    if (!(allowed as readonly string[]).includes(value)) fail(`${option} must be one of: ${allowed.join(', ')}`)
+    return value as T
+}
+
+function headerRowOf(value: string | undefined): number | undefined {
+    if (value === undefined) return undefined
+    if (!/^[1-9]\d*$/.test(value)) fail('--header-row must be a row number of 1 or more')
+    return Number(value)
+}
+
+function budgetOf(value: string | undefined): number | undefined {
+    if (value === undefined) return undefined
+    if (!/^\d+$/.test(value)) fail('--max-uncompressed-bytes must be a number of bytes, 0 or more')
+    return Number(value)
+}
+
+async function sheetOf(input: string, sheet: string | undefined): Promise<string | number | undefined> {
+    if (sheet === undefined) return undefined
+    if (!/^\d+$/.test(sheet)) return sheet
+    if (input !== '-') {
+        const workbook = await openWorkbook(input)
+        try {
+            for (const info of workbook.sheets) {
+                if (info.name === sheet) return sheet
+            }
+        } finally {
+            await workbook.close()
+        }
+    }
+    return Number(sheet)
+}
+
+function sameFile(input: string, output: string): boolean {
+    return input !== '-' && output !== '-' && path.resolve(input) === path.resolve(output)
+}
+
+async function convert(positionals: string[], values: Values, streams: { stdinUsed: boolean }): Promise<void> {
+    if (positionals.length !== 3) fail('The convert command needs an input and an output: xlsx-tools convert <input> <output>')
+    const [, input, output] = positionals
+    const from = resolveFormat(input, values.from, '--from')
+    const to = resolveFormat(output, values.to, '--to')
+    if (sameFile(input, output)) fail('The input and the output are the same file. Use another output file.')
+    if (from === 'xlsx' && to === 'xlsx') fail('The input and the output are both .xlsx. Convert to CSV or JSON, or from CSV or JSON.')
+    if (from !== 'xlsx' && to !== 'xlsx') {
+        fail(`Converting ${from} to ${to} is not supported. This tool converts to and from .xlsx. Convert to .xlsx first.`)
+    }
+
+    const source: string | NodeJS.ReadableStream = input === '-' ? process.stdin : input
+    if (input === '-') streams.stdinUsed = true
+    const destination = output === '-' ? process.stdout : output
+    const delimiter = delimiterOf(values.delimiter, from === 'xlsx' ? to : from)
+    const overflow = choice(values['sheet-overflow'], ['error', 'new-sheet'] as const, '--sheet-overflow')
+    const sheetOverflow = overflow === 'new-sheet' ? 'newSheet' as const : 'error' as const
+    const timeZone = values.utc === true ? 'utc' as const : undefined
+
+    if (from === 'xlsx') {
+        const maxUncompressedBytes = budgetOf(values['max-uncompressed-bytes'])
+        const sheet = await sheetOf(input, values.sheet)
+        if (to === 'csv' || to === 'tsv') {
+            const options: XlsxToCsvOptions = { sheet, maxUncompressedBytes, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
+            const eol = choice(values.eol, ['lf', 'crlf'] as const, '--eol')
+            if (eol !== undefined) options.eol = eol === 'lf' ? '\n' : '\r\n'
+            if (values['serial-dates']) options.dates = false
+            await xlsxToCsv(source as string, destination, options)
+        } else {
+            const format = choice(values.format, ['json', 'ndjson'] as const, '--format') ?? (to === 'ndjson' ? 'ndjson' : 'json')
+            const options: XlsxToJsonOptions = { sheet, maxUncompressedBytes, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
+            if (values['serial-dates']) options.dates = false
+            await xlsxToJson(source as string, destination, options)
+        }
+        return
+    }
+
+    if (from === 'csv' || from === 'tsv') {
+        const options: CsvToXlsxOptions = {
+            delimiter: delimiter ?? 'auto',
+            header: values['no-header'] === true ? false : undefined,
+            types: values['no-types'] === true ? false : undefined,
+            sheetOverflow,
+            sheetName: values.sheet,
+            dateTimeZone: timeZone,
+            encoding: choice(values.encoding, ['utf8', 'latin1', 'utf16le'] as const, '--encoding')
+        }
+        await csvToXlsx(source as string, destination, options)
+    } else {
+        const options: JsonToXlsxOptions = {
+            format: from === 'ndjson' ? 'ndjson' : 'auto',
+            types: values.types === true ? true : undefined,
+            sheetOverflow,
+            sheetName: values.sheet,
+            dateTimeZone: timeZone
+        }
+        await jsonToXlsx(source as string, destination, options)
+    }
+}
+
+async function listSheets(positionals: string[], streams: { stdinUsed: boolean }): Promise<void> {
+    if (positionals.length !== 2) fail('The sheets command needs one input: xlsx-tools sheets <input>')
+    const input = positionals[1]
+    if (input === '-') streams.stdinUsed = true
+    const workbook = await openWorkbook(input === '-' ? process.stdin : input)
+    try {
+        let text = ''
+        for (const sheet of workbook.sheets) text += `${sheet.index}\t${sheet.name}\t${sheet.state}\n`
+        process.stdout.write(text)
+    } finally {
+        await workbook.close()
+    }
+}
+
+function describe(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error)
+    const code = (error as { code?: unknown } | undefined)?.code
+    return typeof code === 'string' ? `${message} [${code}]` : message
+}
+
+function isBrokenPipe(error: unknown): boolean {
+    return (error as { code?: unknown } | undefined)?.code === 'EPIPE'
+}
+
+/** Runs the command line. Returns the exit code: 0 done, 1 conversion error, 2 usage error. */
+export async function main(argv: string[]): Promise<number> {
+    const streams = { stdinUsed: false }
+    let outputBroken = false
+    process.stdout.on('error', error => { if (isBrokenPipe(error)) outputBroken = true })
+    try {
+        if (typeof util.parseArgs !== 'function') fail('This command line tool needs Node.js 18.3 or later')
+        let parsed
+        try {
+            parsed = util.parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true })
+        } catch (error) {
+            fail((error as Error).message)
+        }
+        const values = parsed.values as Values
+        const positionals = parsed.positionals
+        if (values.help) {
+            process.stdout.write(HELP)
+            return EXIT_OK
+        }
+        if (values.version) {
+            process.stdout.write(`${packageVersion()}\n`)
+            return EXIT_OK
+        }
+        if (positionals.length === 0) {
+            process.stderr.write(HELP)
+            return EXIT_USAGE_ERROR
+        }
+        if (positionals[0] === 'convert') await convert(positionals, values, streams)
+        else if (positionals[0] === 'sheets') await listSheets(positionals, streams)
+        else fail(`Unknown command "${positionals[0]}". Use convert or sheets.`)
+        return EXIT_OK
+    } catch (error) {
+        if (outputBroken || isBrokenPipe(error)) return EXIT_OK
+        if (error instanceof UsageError) {
+            process.stderr.write(`xlsx-tools: ${error.message}\nRun xlsx-tools --help for the usage.\n`)
+            return EXIT_USAGE_ERROR
+        }
+        process.stderr.write(`xlsx-tools: error: ${describe(error)}\n`)
+        return EXIT_CONVERSION_ERROR
+    } finally {
+        if (streams.stdinUsed) process.stdin.destroy()
+    }
+}
+
+if (require.main === module) {
+    main(process.argv.slice(2)).then(code => { process.exitCode = code })
+}

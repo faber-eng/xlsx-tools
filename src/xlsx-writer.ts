@@ -148,13 +148,15 @@ function objectCell(value: unknown, column: ObjectColumn): CellInput {
     return input
 }
 
-function objectHeaderRow(columns: readonly ObjectColumn[]): RowInput {
+export function objectHeaderRow(columns: readonly ObjectColumn[], headerStyle?: CellStyle): RowInput {
     const cells: CellInput[] = new Array(columns.length)
     for (let index = 0; index < columns.length; index++) {
         const column = columns[index]
         const cell: CellInput = { value: column.header ?? column.key }
         if (column.type !== undefined) cell.type = column.type
-        if (column.format !== undefined) cell.style = { numberFormat: column.format }
+        if (headerStyle !== undefined || column.format !== undefined) {
+            cell.style = column.format === undefined ? headerStyle : { ...headerStyle, numberFormat: column.format }
+        }
         if (column.list !== undefined) cell.list = column.list
         if (column.listFormula !== undefined) cell.listFormula = column.listFormula
         if (column.listLastRow !== undefined) cell.listLastRow = column.listLastRow

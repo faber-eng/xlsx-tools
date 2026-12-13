@@ -9,6 +9,15 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.17.0 (2026-12-14)
+
+### Added
+
+- Conversion between `.xlsx` and CSV or JSON, with streams: `xlsxToCsv`, `xlsxToJson`, `csvToXlsx` and `jsonToXlsx`. Memory does not grow with the number of rows. Each input buffer has a hard limit with a clear `ConvertError`. A slow destination slows the source. See [Convert files](README.md#convert-files).
+- The command `xlsx-tools` (`convert` and `sheets`), with no new dependency. See [Command line](README.md#command-line). It has the option `--max-uncompressed-bytes` for the reader limit.
+- `ConvertError` with the codes `BAD_OPTION`, `BAD_CSV`, `BAD_JSON`, `BAD_VALUE`, `FIELD_TOO_LONG`, `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` and `TOO_DEEP`.
+- The option `sheetOverflow: 'newSheet'` for `csvToXlsx` and `jsonToXlsx`. It continues on `Sheet1 (2)`, `Sheet1 (3)` and so on, and repeats the header row.
+
 ## 0.16.1 (2026-12-14)
 
 ### Added

@@ -12,7 +12,7 @@ flowchart TB
     end
     subgraph p2["Phase 2: read, write and convert"]
         direction LR
-        s2["2. Done: streaming<br/>.xlsx reader"] --> s3["3. CSV and JSON<br/>conversion, CLI"]
+        s2["2. Done: streaming<br/>.xlsx reader"] --> s3["3. Done: CSV and JSON<br/>conversion, CLI"]
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
@@ -22,8 +22,8 @@ flowchart TB
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2 finished
-    class s3,s4,s5,s6,s7 planned
+    class done,s1,s2,s3 finished
+    class s4,s5,s6,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
@@ -37,13 +37,13 @@ flowchart TB
 - Safe memory use for bad input and for slow outputs.
 - A Go version with the same output: [`xlsx-tools-go`](https://github.com/faber-eng/xlsx-tools-go).
 - Step 1: formulas, links, dropdown lists and `writeObjects`, in npm 0.14 and Go 0.5. Merged cells have a limit and use 12 bytes each.
+- Step 3: conversion between `.xlsx` and CSV or JSON with streams, and the command `xlsx-tools`, in npm 0.17. Each input buffer has a hard limit.
 - Step 2: a streaming `.xlsx` reader in npm 0.15 and Go 0.6 (`readRows`, `readObjects`, `openWorkbook`). It reads 1,000,000 rows in less than 8 seconds with flat memory. Each table in memory has a hard limit.
 
 ## Next steps
 
 | Step | What | Why |
 |---|---|---|
-| 3. Conversion | `.xlsx` to and from CSV and JSON, with streams, and a command line tool | Steps 1 and 2 make this a small step |
 | 4. `.xls` reader | Read only. The writer stays `.xlsx`. | Old systems (banks, government and ERP exports) still send `.xls` files |
 | 5. Images | Images in cells | Images come after all data shapes work |
 | 6. Charts | Bar, line and pie charts from cell ranges | Reports need charts. A chart only refers to cells, so memory stays flat. |

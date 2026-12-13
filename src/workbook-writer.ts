@@ -1,5 +1,6 @@
-import { Zip, ZipDeflate, strToU8 } from 'fflate'
+import { Zip, strToU8 } from 'fflate'
 import { ByteSink } from './byte-sink'
+import { NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
 import { cellReference, columnName, escapeXml } from './xml'
 
@@ -145,7 +146,7 @@ interface SheetRecord {
 
 interface OpenSheet {
     record: SheetRecord
-    entry: ZipDeflate
+    entry: NativeZipDeflate
     merges: string[]
     sampleRows: GridCell[][] | undefined
     pending: string
@@ -401,7 +402,7 @@ export class WorkbookStreamWriter {
         this.createdSheets++
         const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0 }
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
-        const entry = new ZipDeflate(`xl/${sheetTarget(record.sheetId)}`, { level: 6 })
+        const entry = new NativeZipDeflate(`xl/${sheetTarget(record.sheetId)}`)
         this.zip.add(entry)
         const fixedWidths = fixedColumnWidths(options)
         const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
@@ -499,7 +500,7 @@ export class WorkbookStreamWriter {
     }
 
     private addPart(path: string, content: string): void {
-        const entry = new ZipDeflate(path, { level: 6 })
+        const entry = new NativeZipDeflate(path)
         this.zip.add(entry)
         entry.push(strToU8(content), true)
     }

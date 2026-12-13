@@ -100,22 +100,39 @@ Version 0.6.0 can write 1,000,000 rows when Node.js has only 48 MB of memory for
 
 ### Compared with other libraries
 
-The same 5 columns (a number, two texts, an amount and a status) on the same laptop with Node.js 26. Each result is the median of 3 runs.
+The same 5 columns (a number, two texts, an amount and a status) on the same laptop. Each result is the median of 3 runs. This library always writes a style (border, fill and alignment) on each cell.
 
-| Rows | Library | Time | Memory (peak) | File size |
-|---|---|---|---|---|
-| 100,000 | **@faber-eng/xlsx-tools 0.11.0** | **1.8 s** | **126 MB** | **3.3 MB** |
-| 100,000 | SheetJS `xlsx` 0.20.3 | 1.7 s | 357 MB | 7.7 MB |
-| 100,000 | `exceljs` 4.4.0, streaming writer | 2.5 s | 124 MB | 3.4 MB |
-| 1,000,000 | **@faber-eng/xlsx-tools 0.11.0** | **14.7 s** | **138 MB** | **32 MB** |
-| 1,000,000 | SheetJS `xlsx` 0.20.3 | 22.2 s | 1,940 MB | 78 MB |
-| 1,000,000 | `exceljs` 4.4.0, streaming writer | 17.1 s | 413 MB | 34 MB |
+**Without styles.** The other libraries write no styles.
 
-With `--max-old-space-size=64`, this library writes 1,000,000 rows with a peak of 96 MB. SheetJS stops with an "out of memory" error. `exceljs` completes with a peak of 400 MB.
+| Rows | Library | Node.js 26 time | Node.js 26 memory (peak) | Bun 1.4 time | Bun 1.4 memory (peak) |
+|---|---|---|---|---|---|
+| 100,000 | **@faber-eng/xlsx-tools 0.12.0** | **0.9 s** | **89 MB** | **0.9 s** | **67 MB** |
+| 100,000 | SheetJS `xlsx` 0.20.3 | 1.7 s | 395 MB | 1.6 s | 373 MB |
+| 100,000 | `exceljs` 4.4.0, streaming writer | 1.6 s | 126 MB | 1.4 s | 130 MB |
+| 1,000,000 | **@faber-eng/xlsx-tools 0.12.0** | **7.4 s** | **122 MB** | **7.8 s** | **67 MB** |
+| 1,000,000 | SheetJS `xlsx` 0.20.3 | 20.9 s | 1,941 MB | 16.1 s | 3,602 MB |
+| 1,000,000 | `exceljs` 4.4.0, streaming writer | 7.9 s | 426 MB | 8.1 s | 507 MB |
+
+**With styles.** Each library writes a border, a fill and an alignment on each cell.
+
+| Rows | Library | Node.js 26 time | Node.js 26 memory (peak) | Bun 1.4 time | Bun 1.4 memory (peak) |
+|---|---|---|---|---|---|
+| 100,000 | **@faber-eng/xlsx-tools 0.12.0** | **0.9 s** | **89 MB** | **0.9 s** | **67 MB** |
+| 100,000 | `xlsx-js-style` 1.2.0 (SheetJS with styles) | 3.2 s | 374 MB | 2.1 s | 440 MB |
+| 100,000 | `exceljs` 4.4.0, streaming writer | 1.7 s | 131 MB | 1.5 s | 135 MB |
+| 1,000,000 | **@faber-eng/xlsx-tools 0.12.0** | **7.4 s** | **122 MB** | **7.8 s** | **67 MB** |
+| 1,000,000 | `xlsx-js-style` 1.2.0 (SheetJS with styles) | 30.1 s | 2,183 MB | 21.1 s | 3,734 MB |
+| 1,000,000 | `exceljs` 4.4.0, streaming writer | 10.7 s | 447 MB | 10.0 s | 569 MB |
+
+The files of this library are 33 MB for 1,000,000 rows. The SheetJS files are 78 MB.
+
+With `--max-old-space-size=64` on Node.js, this library writes 1,000,000 rows in 7.8 s with a peak of 113 MB. SheetJS and `xlsx-js-style` stop with an "out of memory" error. `exceljs` completes with a peak of 400 MB without styles and 429 MB with styles.
+
+Bun runs this library without changes.
 
 Read these results with care:
 
-- This library writes a style (border, fill and alignment) on each cell. The free SheetJS version writes no styles.
+- Without styles, `exceljs` is almost as fast as this library. The difference is in the memory.
 - `exceljs` can do more than this library, for example formulas, images and data validation.
 - The data is simple. Your results can be different.
 
@@ -126,6 +143,7 @@ npm run build
 cd bench/compare
 npm install
 node all.js
+bun all.js
 ```
 
 ## API
@@ -425,6 +443,10 @@ cp node_modules/@faber-eng/xlsx-tools/skills/xlsx-tools/SKILL.md .claude/skills/
 ```
 
 Other agents can read the same file. It is a Markdown file.
+
+## Upgrade from 0.11
+
+No changes are necessary. The cells in the files are the same, but the bytes of the files are different. If a test compares the bytes of a file, compare the cells or the sheet XML.
 
 ## Upgrade from 0.10
 

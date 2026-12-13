@@ -9,6 +9,20 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.12.0 (2026-12-13)
+
+This version writes files 2 times faster.
+
+### Changed
+
+- The writer compresses the sheets with the `zlib` module of Node.js or Bun. It does not use the JavaScript compression of `fflate`. 1,000,000 rows take 7.4 s, not 14.5 s, and the peak memory goes down from 132 MB to 122 MB. The files are approximately 3% larger, and their bytes are different. The cells in the files are the same. If a test compares the bytes of a file, compare the cells or the sheet XML.
+- The writer calculates the zip checksum with `zlib.crc32` when the runtime has it (Node.js 20.15, Node.js 22.2 and later, and Bun).
+- The writer does not search text for XML characters a second time when the text has no such characters.
+
+### Added
+
+- The comparison in `bench/compare` has a test with styles (`xlsx-js-style` and `exceljs` with styles) and runs on Bun.
+
 ## 0.11.0 (2026-12-13)
 
 This version makes the memory use safe for bad input and for slow outputs.

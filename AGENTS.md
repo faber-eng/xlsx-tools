@@ -20,7 +20,7 @@ Run `npm test` and `npm run examples:check` before each commit.
 |---|---|
 | `index.ts` | The public API. The old functions (`convert`, `createStreamProcessor`) use the new writer. |
 | `src/xlsx-writer.ts` | `createXlsxWriter`: the async streaming API. |
-| `src/workbook-writer.ts` | Writes the sheet XML row by row into a zip (`fflate`). |
+| `src/workbook-writer.ts` | Writes the sheet XML row by row into a zip (`fflate` headers, `src/native-deflate.ts` compression). |
 | `src/style-registry.ts` | Stores each different style one time and writes `styles.xml`. |
 | `src/table-layout.ts` | Puts cells into columns. Keeps open rowspans between batches. |
 | `src/html-rows.ts` | Reads `<tr>`, `<td>` and `<th>` with the `htmlparser2` SAX parser. It does not make a DOM. |

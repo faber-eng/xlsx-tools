@@ -7,7 +7,10 @@ const xmlEntities: Record<string, string> = {
     '"': '&quot;'
 }
 
+const charactersToChange = /[&<>"\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/
+
 export function escapeXml(text: string): string {
+    if (!charactersToChange.test(text)) return text
     return text.replace(invalidXmlCharacters, '').replace(/[&<>"]/g, character => xmlEntities[character])
 }
 

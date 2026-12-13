@@ -39,17 +39,54 @@ async function sheetjs() {
     XLSX.writeFile(book, out, { compression: true })
 }
 
-async function exceljsStream() {
+const thin = { style: 'thin' }
+const exceljsStyle = {
+    border: { top: thin, left: thin, bottom: thin, right: thin },
+    fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } },
+    alignment: { horizontal: 'center', vertical: 'middle', wrapText: true }
+}
+
+async function exceljsStream(styled) {
     const ExcelJS = require('exceljs')
-    const book = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: out, useStyles: true, useSharedStrings: false })
+    const book = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: out, useStyles: styled, useSharedStrings: false })
     const sheet = book.addWorksheet('Sheet1')
-    sheet.addRow(header).commit()
-    for (let index = 0; index < rows; index++) sheet.addRow(row(index)).commit()
+    const add = values => {
+        const added = sheet.addRow(values)
+        if (styled) added.eachCell(cell => { cell.style = exceljsStyle })
+        added.commit()
+    }
+    add(header)
+    for (let index = 0; index < rows; index++) add(row(index))
     sheet.commit()
     await book.commit()
 }
 
-const runners = { ours, sheetjs, exceljs: exceljsStream }
+const sheetjsStyle = {
+    border: { top: thin, left: thin, bottom: thin, right: thin },
+    fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } },
+    alignment: { horizontal: 'center', vertical: 'center', wrapText: true }
+}
+
+async function xlsxJsStyle() {
+    const XLSX = require('xlsx-js-style')
+    const data = [header]
+    for (let index = 0; index < rows; index++) data.push(row(index))
+    const sheet = XLSX.utils.aoa_to_sheet(data)
+    for (const address in sheet) {
+        if (address[0] !== '!') sheet[address].s = sheetjsStyle
+    }
+    const book = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(book, sheet, 'Sheet1')
+    XLSX.writeFile(book, out, { compression: true })
+}
+
+const runners = {
+    ours,
+    sheetjs,
+    exceljs: () => exceljsStream(false),
+    'exceljs-styled': () => exceljsStream(true),
+    'xlsx-js-style': xlsxJsStyle
+}
 const started = Date.now()
 runners[lib]().then(() => {
     clearInterval(timer)

@@ -541,7 +541,8 @@ await writer.writeHeader([{ cells: [{ value: 'Status', list: ['Open', 'Closed'] 
 
 - The items of a list have 255 characters at most, with the commas. An item cannot contain a comma. A list that breaks a rule causes an error. Use fewer or shorter items.
 - For a longer list, put the items on a sheet and set `listFormula` on the raw header cell or on an `ObjectColumn`, for example `listFormula: "'Units'!$A$2:$A$40"`. The writer keeps the formula as it is. It has 8,192 characters at most. A cell cannot have `list` and `listFormula`.
-- Excel shows the list for the rows after the header. A sheet with no data row has no list.
+- Excel shows the list for the rows after the header, down to the last row that you write. A sheet with no data row has no list.
+- For a template that users fill in, set `listLastRow` on the raw header cell or on an `ObjectColumn`, for example `listLastRow: 1048576`. Then the list goes from the first data row to that row, also when you write no data row. It works with `list` and `listFormula`.
 
 ### Objects
 

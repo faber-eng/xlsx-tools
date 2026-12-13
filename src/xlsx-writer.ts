@@ -71,6 +71,8 @@ export interface ObjectColumn {
     list?: string[]
     /** A formula for the dropdown list items, for example `'Units'!$A$2:$A$9`. */
     listFormula?: string
+    /** The last row of the dropdown range, up to 1,048,576. */
+    listLastRow?: number
 }
 
 const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight'] as const
@@ -155,6 +157,7 @@ function objectHeaderRow(columns: readonly ObjectColumn[]): RowInput {
         if (column.format !== undefined) cell.style = { numberFormat: column.format }
         if (column.list !== undefined) cell.list = column.list
         if (column.listFormula !== undefined) cell.listFormula = column.listFormula
+        if (column.listLastRow !== undefined) cell.listLastRow = column.listLastRow
         cells[index] = cell
     }
     return { cells, header: true }

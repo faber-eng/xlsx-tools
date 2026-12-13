@@ -24,6 +24,7 @@ export interface GridCell {
     style?: CellStyle
     formula?: string
     listFormula?: string
+    listLastRow?: number
 }
 
 export interface ColumnOptions {
@@ -161,7 +162,7 @@ interface OpenSheet {
     autoFilter: boolean
     headerRows: number
     columnCount: number
-    columnLists: ({ formula: string, firstRow: number } | undefined)[]
+    columnLists: ({ formula: string, firstRow: number, lastRow?: number } | undefined)[]
 }
 
 const xmlDeclaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -248,10 +249,11 @@ function dataValidationsXml(sheet: OpenSheet, lastRow: number): string {
         const list = sheet.columnLists[columnIndex]
         if (!list) continue
         const firstRow = Math.max(list.firstRow, sheet.headerRows + 1)
-        if (firstRow > lastRow) continue
+        const rangeEnd = list.lastRow ?? lastRow
+        if (firstRow > rangeEnd) continue
         const column = columnName(columnIndex)
         items += '<dataValidation type="list" allowBlank="1" showErrorMessage="1" '
-            + `sqref="${column}${firstRow}:${column}${lastRow}"><formula1>${escapeXml(list.formula)}</formula1></dataValidation>`
+            + `sqref="${column}${firstRow}:${column}${rangeEnd}"><formula1>${escapeXml(list.formula)}</formula1></dataValidation>`
         count++
     }
     return count > 0 ? `<dataValidations count="${count}">${items}</dataValidations>` : ''
@@ -596,7 +598,7 @@ export class WorkbookStreamWriter {
             const reference = cellReference(rowIndex, columnIndex)
             const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
             const value = cell.value
-            if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2 }
+            if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2, lastRow: cell.listLastRow }
             if (cell.formula !== undefined) {
                 this.hasFormulas = true
                 xml += formulaCell(reference, styleIndex, cell.formula, value)

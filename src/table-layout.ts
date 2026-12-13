@@ -1,7 +1,7 @@
 import { CellType, CellTypingOptions, CellValue, ColumnFormat, toGridCell } from './cell-values'
 import { linkFormula, linkStyle, listFormula, normalizeFormula, safeLink } from './cell-features'
 import { CellStyle } from './style-registry'
-import { GridCell } from './workbook-writer'
+import { EXCEL_MAX_ROWS, GridCell } from './workbook-writer'
 
 export interface CellInput {
     value: CellValue
@@ -18,6 +18,8 @@ export interface CellInput {
     list?: string[]
     /** In a header cell: a formula for the dropdown list items, for example `'Units'!$A$2:$A$9`. The writer keeps it as it is. */
     listFormula?: string
+    /** In a header cell with `list` or `listFormula`: the last row of the dropdown range, up to 1,048,576. The range then does not depend on the rows that you write. */
+    listLastRow?: number
 }
 
 export interface RowInput {
@@ -106,7 +108,10 @@ export class TableLayout {
             cells[column] = cell
             for (let offset = 1; offset < columnSpan; offset++) {
                 const filler: GridCell = { value: '', style: cell.style }
-                if (cell.listFormula !== undefined) filler.listFormula = cell.listFormula
+                if (cell.listFormula !== undefined) {
+                    filler.listFormula = cell.listFormula
+                    filler.listLastRow = cell.listLastRow
+                }
                 cells[column + offset] = filler
             }
 
@@ -161,6 +166,13 @@ export class TableLayout {
         if (input.listFormula !== undefined) {
             const formula = normalizeFormula(input.listFormula, rowIndex + 1)
             if (formula !== undefined) cell.listFormula = formula
+        }
+        if (input.listLastRow !== undefined) {
+            const lastRow = input.listLastRow
+            if (!Number.isInteger(lastRow) || lastRow < rowIndex + 2 || lastRow > EXCEL_MAX_ROWS) {
+                throw new Error(`listLastRow in row ${rowIndex + 1}, column ${column + 1} must be a whole number from ${rowIndex + 2} to ${EXCEL_MAX_ROWS}`)
+            }
+            if (cell.listFormula !== undefined) cell.listLastRow = lastRow
         }
         return cell
     }

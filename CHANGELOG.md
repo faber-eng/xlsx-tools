@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.16.1 (2026-12-14)
+
+### Added
+
+- `listLastRow` on a header cell and on `ObjectColumn`. It sets the last row of the dropdown range, up to 1,048,576. The range then does not depend on the rows that you write, so a template with only a header row gets its dropdown lists. It works with `list` and `listFormula`.
+
 ## 0.16.0 (2026-12-14)
 
 ### Added

@@ -298,3 +298,23 @@ test('writeObjects takes listFormula on a column', async () => {
     })
     assert.match(parts['xl/worksheets/sheet1.xml'], /sqref="A2:A2"><formula1>Units!\$A\$2:\$A\$4<\/formula1>/)
 })
+
+test('listLastRow sets the end of the dropdown range, also with no data rows', async () => {
+    const parts = await build(async writer => {
+        await writer.writeObjects([], [
+            { key: 'unit', listFormula: 'Units!$A$2:$A$4', listLastRow: 1048576 },
+            { key: 'status', list: ['Open', 'Closed'], listLastRow: 500 }
+        ])
+    })
+    const sheet = parts['xl/worksheets/sheet1.xml']
+    assert.match(sheet, /sqref="A2:A1048576"><formula1>Units!\$A\$2:\$A\$4<\/formula1>/)
+    assert.match(sheet, /sqref="B2:B500"><formula1>&quot;Open,Closed&quot;<\/formula1>/)
+})
+
+test('listLastRow outside the data rows or past 1048576 fails', async () => {
+    for (const listLastRow of [1, 1048577, 2.5]) {
+        await assert.rejects(build(async writer => {
+            await writer.writeRows([{ cells: [{ value: 'Unit', list: ['kg'], listLastRow }], header: true }])
+        }), /listLastRow in row 1, column 1 must be a whole number from 2 to 1048576/)
+    }
+})

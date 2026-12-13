@@ -61,18 +61,17 @@ export class CsvFieldWriter {
         this.needsQuotes = new RegExp(`["\\r\\n${delimiter}]|^ | $`)
     }
 
-    private text(value: string): string {
-        const text = this.format.escapeFormulas ? neutralizeFormula(value) : value
+    private quoted(text: string): string {
         if (text.length === 0 || !this.needsQuotes.test(text)) return text
         return `"${text.replace(/"/g, '""')}"`
     }
 
     field(value: CellValue): string {
         if (value === null) return ''
-        if (typeof value === 'string') return this.text(value)
-        if (typeof value === 'number') return String(value)
-        if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE'
-        return dateText(value, this.format.timeZone)
+        if (typeof value === 'string') return this.quoted(this.format.escapeFormulas ? neutralizeFormula(value) : value)
+        if (typeof value === 'number') return this.quoted(String(value))
+        if (typeof value === 'boolean') return this.quoted(value ? 'TRUE' : 'FALSE')
+        return this.quoted(dateText(value, this.format.timeZone))
     }
 
     row(values: readonly CellValue[]): string {

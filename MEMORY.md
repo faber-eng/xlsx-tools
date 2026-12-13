@@ -14,3 +14,4 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [Memory safety: fail at the Excel limits](memory/2026-12-13-memory-safety-limits.md) — Past the column, style or number format limit, the writer stops with an error. It does not let memory grow.
 - [Performance and usability first](memory/2026-12-05-performance-usability-first.md) — Performance and usability come before all other features.
 - [Compress with the zlib of the runtime](memory/2026-12-13-native-zlib-compression.md) — The sheets use `zlib.deflateRawSync` with a sync flush. It is 2 times faster than the JavaScript compression.
+- [Roadmap order: reader before more formats](memory/2026-12-14-roadmap-order.md) — Export gaps, then a streaming reader, conversion and an `.xls` reader. No `.xls` writer and no MCP server.

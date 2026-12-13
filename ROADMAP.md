@@ -1,0 +1,63 @@
+# Roadmap
+
+The goal: read, write and convert large spreadsheet files with flat memory, in Node.js, Bun and Go.
+
+These are plans, not promises. There are no dates. Each step must pass the same tests as the writer. These are a benchmark against SheetJS and `exceljs`, a memory test with bad input, and the same output in Node.js and Go.
+
+```mermaid
+flowchart TB
+    subgraph p1["Phase 1: generate large Excel files"]
+        direction LR
+        done["Done<br/>Streaming writer, styles,<br/>sheets, types, Go version"] --> s1["1. Export gaps<br/>Formulas, links,<br/>dropdowns, objects"]
+    end
+    subgraph p2["Phase 2: read, write and convert"]
+        direction LR
+        s2["2. Streaming<br/>.xlsx reader"] --> s3["3. CSV and JSON<br/>conversion, CLI"]
+    end
+    subgraph p3["Phase 3: sheet processing and generation"]
+        direction LR
+        s4["4. .xls reader"] --> s5["5. Images"] --> s6["6. Fill templates"]
+    end
+    p1 --> p2 --> p3
+
+    classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
+    classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
+    class done finished
+    class s1,s2,s3,s4,s5,s6 planned
+    style p1 fill:#f6f6f6,stroke:#c2c2c2
+    style p2 fill:#f6f6f6,stroke:#c2c2c2
+    style p3 fill:#f6f6f6,stroke:#c2c2c2
+```
+
+## Done
+
+- A streaming `.xlsx` writer. 1,000,000 rows in 7.4 s with 122 MB of memory.
+- Styles from CSS, merged cells from `colspan` and `rowspan`.
+- More than one sheet, numbers and dates, column widths, frozen rows and filters.
+- Safe memory use for bad input and for slow outputs.
+- A Go version with the same output: [`xlsx-tools-go`](https://github.com/faber-eng/xlsx-tools-go).
+
+## Next steps
+
+| Step | What | Why |
+|---|---|---|
+| 1. Export gaps | Formulas as text with an optional result, hyperlinks, dropdown lists (data validation), and `writeObjects(rows, columns)` for data without HTML | Users need these first when they change from `exceljs` |
+| 2. Streaming `.xlsx` reader | `for await (const row of readRows(file))` with values, types and dates | SheetJS reads the full file into memory. The `exceljs` reader is slow. |
+| 3. Conversion | `.xlsx` to and from CSV and JSON, with streams, and a command line tool | Steps 1 and 2 make this a small step |
+| 4. `.xls` reader | Read only. The writer stays `.xlsx`. | Old systems (banks, government and ERP exports) still send `.xls` files |
+| 5. Images | Images in cells | Images come after all data shapes work |
+| 6. Fill templates | Open a styled file and write rows into a marked area | Many companies make reports from a template |
+
+## Known limit of the reader
+
+Most Excel files keep all text in one shared list. To read such a file, the reader must keep this list in memory. The reader will measure and document this memory, as the writer does.
+
+## Not planned
+
+- `.xlsb`, `.numbers`, Lotus and dBASE files. Open an issue if you need one.
+- Writing `.xls` files.
+- Charts, pivot tables, and a formula calculation engine.
+- The browser. The library uses `zlib` and the streams of Node.js.
+- Changes to all parts of any existing file. Step 6 fills a template, but it does not edit each Excel feature.
+
+To ask for a feature, open an [issue](https://github.com/faber-eng/xlsx-tools/issues).

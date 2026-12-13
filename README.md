@@ -3,7 +3,7 @@
 Make Excel (`.xlsx`) files from HTML tables in Node.js.
 
 - **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
-- **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 15 seconds. Memory use stays the same for 1,000 rows or 1,000,000 rows.
+- **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 8 seconds. Memory use does not grow with the number of rows.
 - **Numbers and dates.** Declare the type in the header. Excel can then calculate with the values.
 - **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
@@ -443,6 +443,37 @@ cp node_modules/@faber-eng/xlsx-tools/skills/xlsx-tools/SKILL.md .claude/skills/
 ```
 
 Other agents can read the same file. It is a Markdown file.
+
+## Roadmap
+
+Today the library writes `.xlsx` files. The next steps add reading and conversion, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
+
+```mermaid
+flowchart TB
+    subgraph p1["Phase 1: generate large Excel files"]
+        direction LR
+        done["Done<br/>Streaming writer, styles,<br/>sheets, types, Go version"] --> s1["1. Export gaps<br/>Formulas, links,<br/>dropdowns, objects"]
+    end
+    subgraph p2["Phase 2: read, write and convert"]
+        direction LR
+        s2["2. Streaming<br/>.xlsx reader"] --> s3["3. CSV and JSON<br/>conversion, CLI"]
+    end
+    subgraph p3["Phase 3: sheet processing and generation"]
+        direction LR
+        s4["4. .xls reader"] --> s5["5. Images"] --> s6["6. Fill templates"]
+    end
+    p1 --> p2 --> p3
+
+    classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
+    classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
+    class done finished
+    class s1,s2,s3,s4,s5,s6 planned
+    style p1 fill:#f6f6f6,stroke:#c2c2c2
+    style p2 fill:#f6f6f6,stroke:#c2c2c2
+    style p3 fill:#f6f6f6,stroke:#c2c2c2
+```
+
+Not planned: `.xlsb` and other old formats, writing `.xls`, charts, pivot tables, a formula calculation engine, and the browser.
 
 ## Upgrade from 0.11
 

@@ -166,7 +166,17 @@ function closedPromise(stream: Readable): Promise<void> {
 }
 
 export class ZipArchive {
+    private inflateBudget: { limit: number, remaining: number } | undefined
+
     private constructor(readonly source: ByteSource, private readonly entries: Map<string, ZipEntry>) {}
+
+    limitInflatedBytes(limit: number): void {
+        this.inflateBudget = { limit, remaining: limit }
+    }
+
+    private budgetExceeded(): never {
+        throw new XlsxReadError('LIMIT', `The zip entries inflate to more than ${this.inflateBudget!.limit} bytes. This is the maxUncompressedBytes limit.`)
+    }
 
     static async open(source: ByteSource): Promise<ZipArchive> {
         if (source.size < 22) throw new XlsxReadError('NOT_ZIP', NOT_ZIP_MESSAGE)
@@ -246,6 +256,8 @@ export class ZipArchive {
             throw new XlsxReadError('UNSUPPORTED', `The zip entry ${entry.name} uses compression method ${entry.method}. The reader supports only methods 0 and 8.`)
         }
         if (entry.compressedSize === 0 && entry.size === 0) return
+        const budget = this.inflateBudget
+        if (budget !== undefined && entry.size > budget.remaining) this.budgetExceeded()
         const header = await this.source.read(entry.headerOffset, 30)
         if (header.readUInt32LE(0) !== LOCAL_SIGNATURE) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} has an invalid header`)
         const dataStart = entry.headerOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28)
@@ -268,6 +280,10 @@ export class ZipArchive {
             for await (const chunk of output as AsyncIterable<Buffer>) {
                 total += chunk.length
                 checksum = crc32(chunk, checksum)
+                if (budget !== undefined) {
+                    budget.remaining -= chunk.length
+                    if (budget.remaining < 0) this.budgetExceeded()
+                }
                 if (total > entry.size) {
                     throw new XlsxReadError('LIMIT', `The zip entry ${entry.name} is larger than its declared size of ${entry.size} bytes`)
                 }

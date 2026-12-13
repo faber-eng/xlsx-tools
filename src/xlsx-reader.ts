@@ -36,7 +36,13 @@ export interface ReadOptions {
     maxSharedStringBytes?: number
 }
 
-export interface ReadRowsOptions extends ReadOptions {
+/** Options for opening a workbook. */
+export interface OpenWorkbookOptions {
+    /** A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers. Use it for files from users. The default is no limit. */
+    maxUncompressedBytes?: number
+}
+
+export interface ReadRowsOptions extends ReadOptions, OpenWorkbookOptions {
     /** The sheet name or the zero-based sheet index. The default is the first sheet. */
     sheet?: string | number
 }
@@ -178,7 +184,9 @@ class WorkbookReader implements XlsxWorkbook {
         private readonly temporaryDirectory: string | undefined
     ) {}
 
-    static async open(source: XlsxSource): Promise<WorkbookReader> {
+    static async open(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<WorkbookReader> {
+        const budget = options.maxUncompressedBytes
+        if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
         let temporaryDirectory: string | undefined
         try {
             let byteSource
@@ -193,6 +201,7 @@ class WorkbookReader implements XlsxWorkbook {
                 throw new TypeError('The source must be a file path, a Buffer, a Uint8Array or a Readable stream')
             }
             const archive = await ZipArchive.open(byteSource)
+            if (budget !== undefined) archive.limitInflatedBytes(budget)
             return await WorkbookReader.load(archive, temporaryDirectory)
         } catch (error) {
             if (temporaryDirectory !== undefined) await removeTemporaryDirectory(temporaryDirectory)
@@ -459,13 +468,13 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
 }
 
 /** Opens an .xlsx file. Call `close()` when you finish. It removes the temporary file of a stream source. */
-export function openWorkbook(source: XlsxSource): Promise<XlsxWorkbook> {
-    return WorkbookReader.open(source)
+export function openWorkbook(source: XlsxSource, options?: OpenWorkbookOptions): Promise<XlsxWorkbook> {
+    return WorkbookReader.open(source, options)
 }
 
 /** Streams the rows of one sheet. The file closes when the loop ends, breaks or fails. */
 export async function* readRows(source: XlsxSource, options: ReadRowsOptions = {}): AsyncGenerator<ReadRow, void, undefined> {
-    const workbook = await openWorkbook(source)
+    const workbook = await openWorkbook(source, options)
     try {
         yield* workbook.rows(options.sheet, options)
     } finally {
@@ -475,7 +484,7 @@ export async function* readRows(source: XlsxSource, options: ReadRowsOptions = {
 
 /** Streams the rows of one sheet as objects. The keys come from the header row. */
 export async function* readObjects(source: XlsxSource, options: ReadObjectsOptions = {}): AsyncGenerator<ReadObject, void, undefined> {
-    const workbook = await openWorkbook(source)
+    const workbook = await openWorkbook(source, options)
     try {
         yield* workbook.objects(options.sheet, options)
     } finally {

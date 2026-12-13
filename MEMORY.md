@@ -18,3 +18,4 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [Compress with the zlib of the runtime](memory/2026-12-13-native-zlib-compression.md) — The sheets use `zlib.deflateRawSync` with a sync flush. It is 2 times faster than the JavaScript compression.
 - [Roadmap order: reader before more formats](memory/2026-12-14-roadmap-order.md) — Export gaps, then a streaming reader, conversion and an `.xls` reader. No `.xls` writer and no MCP server.
 - [Merged cells have a packed list and a limit](memory/2026-12-14-packed-merges.md) — 12 bytes per merged cell, 1,048,576 per sheet, error past the limit.
+- [One inflate limit and dropdown lists from a formula](memory/2026-12-14-inflate-budget-list-formula.md) — `maxUncompressedBytes` counts real bytes for all entries, default no limit. `listFormula` keeps the formula as it is.

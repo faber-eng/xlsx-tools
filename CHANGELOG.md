@@ -9,6 +9,13 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.16.0 (2026-12-14)
+
+### Added
+
+- Reader option `maxUncompressedBytes`. It is one limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers, because the sender of a file controls those sizes. An entry with a header size above the remaining limit causes an error at once. Past the limit, the reader stops with `XlsxReadError` and the code `LIMIT`. `openWorkbook` takes it as a second argument.
+- Writer option `listFormula` on a header cell and on `ObjectColumn`. It makes a dropdown list from a formula, for example `'Units'!$A$2:$A$40`. The writer keeps the formula as it is, with no 255-character limit and no split at commas.
+
 ## 0.15.1 (2026-12-14)
 
 ### Fixed

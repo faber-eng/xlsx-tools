@@ -331,3 +331,20 @@ test('a row with more than 32 Mi characters of text fails', async () => {
     assert.equal(error.code, 'LIMIT')
     assert.match(error.message, /Row 1 has more than 33554432 characters of text/)
 })
+
+test('maxUncompressedBytes counts the inflated bytes of all entries together', async () => {
+    const file = buildXlsx(sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>'))
+    let rows = 0
+    for await (const row of readRows(file, { maxUncompressedBytes: 100000 })) rows += row.values.length
+    assert.equal(rows, 1)
+    const error = await failure(file, { maxUncompressedBytes: 400 })
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /maxUncompressedBytes/)
+})
+
+test('maxUncompressedBytes refuses an entry whose declared size is above the budget', async () => {
+    const file = patchCentralEntry(buildXlsx(simpleSheet), 'xl/worksheets/sheet1.xml', 24, 4, 50000000)
+    const error = await failure(file, { maxUncompressedBytes: 1000000 })
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /maxUncompressedBytes/)
+})

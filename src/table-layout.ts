@@ -16,6 +16,8 @@ export interface CellInput {
     link?: string
     /** In a header cell: the items of a dropdown list for the data rows of the column. */
     list?: string[]
+    /** In a header cell: a formula for the dropdown list items, for example `'Units'!$A$2:$A$9`. The writer keeps it as it is. */
+    listFormula?: string
 }
 
 export interface RowInput {
@@ -149,8 +151,15 @@ export class TableLayout {
         const style = numberFormat ? { ...input.style, numberFormat: undefined } : input.style
         const type = typeof input.value === 'string' ? 'text' : undefined
         const cell = this.withFeatures(toGridCell(input.value, style, type, undefined, this.options), input, rowIndex)
+        if (input.list !== undefined && input.listFormula !== undefined) {
+            throw new Error(`The header cell in row ${rowIndex + 1}, column ${column + 1} has list and listFormula. Use one of them.`)
+        }
         if (input.list !== undefined) {
             const formula = listFormula(input.list, rowIndex + 1, column + 1)
+            if (formula !== undefined) cell.listFormula = formula
+        }
+        if (input.listFormula !== undefined) {
+            const formula = normalizeFormula(input.listFormula, rowIndex + 1)
             if (formula !== undefined) cell.listFormula = formula
         }
         return cell

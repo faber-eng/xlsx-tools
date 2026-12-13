@@ -350,6 +350,7 @@ A `break`, a `return` or an error closes the file and all streams. Use `for awai
 | `dateTimeZone` | `'local'` | `'local'` or `'utc'`. The same meaning as in the writer, so write and read give the same `Date`. |
 | `blankRows` | `false` | With `true`, rows that are not in the file come as empty rows, so `row.number` has no gaps. |
 | `maxSharedStringBytes` | 268,435,456 | The limit for the shared string table. See below. |
+| `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
 | `headerRow` | the first row with a value | `readObjects` only. The row number of the header. |
 
 ### Values
@@ -539,6 +540,7 @@ await writer.writeHeader([{ cells: [{ value: 'Status', list: ['Open', 'Closed'] 
 ```
 
 - The items of a list have 255 characters at most, with the commas. An item cannot contain a comma. A list that breaks a rule causes an error. Use fewer or shorter items.
+- For a longer list, put the items on a sheet and set `listFormula` on the raw header cell or on an `ObjectColumn`, for example `listFormula: "'Units'!$A$2:$A$40"`. The writer keeps the formula as it is. It has 8,192 characters at most. A cell cannot have `list` and `listFormula`.
 - Excel shows the list for the rows after the header. A sheet with no data row has no list.
 
 ### Objects

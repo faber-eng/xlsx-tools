@@ -277,3 +277,24 @@ test('an empty first writeObjects call does not stop later rows', async () => {
     assert.match(sheet, /<c r="A1"[^>]*t="inlineStr"><is><t[^>]*>a<\/t>/)
     assert.match(sheet, /<c r="B2"[^>]*><v>2<\/v>/)
 })
+
+test('listFormula writes the formula as it is, with no 255-character limit', async () => {
+    const reference = `'Unit & Size'!$A$2:$A$${'9'.repeat(300)}`
+    const parts = await build(async writer => {
+        await writer.writeRows([{ cells: [{ value: 'Unit', listFormula: `=${reference}` }], header: true }, { cells: [{ value: 'kg' }] }])
+    })
+    assert.match(parts['xl/worksheets/sheet1.xml'], new RegExp(`<formula1>'Unit &amp; Size'!\\$A\\$2:\\$A\\$9{300}</formula1>`))
+})
+
+test('a header cell with list and listFormula fails', async () => {
+    await assert.rejects(build(async writer => {
+        await writer.writeRows([{ cells: [{ value: 'Unit', list: ['kg'], listFormula: 'Units!$A$2:$A$4' }], header: true }])
+    }), /list and listFormula/)
+})
+
+test('writeObjects takes listFormula on a column', async () => {
+    const parts = await build(async writer => {
+        await writer.writeObjects([{ unit: 'kg' }], [{ key: 'unit', listFormula: 'Units!$A$2:$A$4' }])
+    })
+    assert.match(parts['xl/worksheets/sheet1.xml'], /sqref="A2:A2"><formula1>Units!\$A\$2:\$A\$4<\/formula1>/)
+})

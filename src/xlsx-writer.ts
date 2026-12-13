@@ -69,6 +69,8 @@ export interface ObjectColumn {
     style?: CellStyle
     /** The items of a dropdown list for the data rows. Items cannot contain commas. The items have 255 characters at most. */
     list?: string[]
+    /** A formula for the dropdown list items, for example `'Units'!$A$2:$A$9`. */
+    listFormula?: string
 }
 
 const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight'] as const
@@ -152,6 +154,7 @@ function objectHeaderRow(columns: readonly ObjectColumn[]): RowInput {
         if (column.type !== undefined) cell.type = column.type
         if (column.format !== undefined) cell.style = { numberFormat: column.format }
         if (column.list !== undefined) cell.list = column.list
+        if (column.listFormula !== undefined) cell.listFormula = column.listFormula
         cells[index] = cell
     }
     return { cells, header: true }

@@ -113,7 +113,7 @@ await writer.writeChunk(summaryRowsHtml)
 
 - Formula: `<td data-formula="SUM(B2:B10)">saved result</td>` or `{ value, formula }`. Excel calculates it on load. Maximum 8,192 characters.
 - Link: `<a href>` in a cell, or `{ value: 'text', link: 'https://...' }`. It is a `HYPERLINK` formula. Maximum 255 characters. Only http, https, mailto, ftp, file and `#Sheet!A1`. A cell cannot have `link` and `formula`.
-- Dropdown list: `<th data-list="Open,Closed">` or `{ value: 'Status', list: ['Open', 'Closed'] }` in a header cell. Maximum 255 characters, no commas in items.
+- Dropdown list: `<th data-list="Open,Closed">` or `{ value: 'Status', list: ['Open', 'Closed'] }` in a header cell. Maximum 255 characters, no commas in items. For items on a sheet: `listFormula: "'Units'!$A$2:$A$40"` (header cell or `ObjectColumn`).
 - Objects: `await writer.writeObjects(rows, [{ key, header?, type?, format?, style?, list? }])`. Without columns, the keys of the first object are the columns. The first call of a sheet writes the header.
 - Formula and link values in objects: use `formula('SUM(C2:C9)')` and `link(url, 'text')`. Never pass a plain object from user data as a formula: a plain object becomes JSON text.
 
@@ -147,6 +147,7 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - Always use `for await`. Do not collect all rows in an array: memory then grows with the file.
 - `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
 - Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
+- Set `maxUncompressedBytes` for files from users. It limits the inflated bytes of all zip entries together. The default is no limit.
 - A formula cell gives its saved result. The reader gives no formula text.
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
 - Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open `.xls` files or files with a password.

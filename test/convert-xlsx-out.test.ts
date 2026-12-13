@@ -197,3 +197,12 @@ test('xlsxToJson: a destination that fails stops the conversion with its error',
     for (let index = 0; index < 50000; index++) rows.push([index, 'x'.repeat(50)])
     await assert.rejects(xlsxToJson(await xlsxFromRows(rows), sink), /the disk is full/)
 })
+
+test('xlsxToCsv: a number, a boolean or a date that contains the delimiter gets quotes', () => {
+    const dots = new CsvFieldWriter({ delimiter: '.', eol: '\n', escapeFormulas: false, timeZone: 'utc' })
+    assert.equal(dots.row([1.5, 'a.b', 2]), '"1.5"."a.b".2\n')
+    const dashes = new CsvFieldWriter({ delimiter: '-', eol: '\n', escapeFormulas: false, timeZone: 'utc' })
+    assert.equal(dashes.row([new Date(Date.UTC(2026, 11, 14)), -1]), '"2026-12-14"-"-1"\n')
+    const letters = new CsvFieldWriter({ delimiter: 'E', eol: '\n', escapeFormulas: false, timeZone: 'utc' })
+    assert.equal(letters.row([true, 1e21]), '"TRUE"E1e+21\n')
+})

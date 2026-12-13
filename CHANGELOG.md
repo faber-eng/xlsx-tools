@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.17.1 (2026-12-14)
+
+### Fixed
+
+- `xlsxToCsv` puts quotes around a number, a true/false value or a date when its text contains the delimiter. Before, `delimiter: '.'` wrote `1.5."a.b".2`, and the columns moved. Now it writes `"1.5"."a.b".2`. The Go port found this bug.
+
 ## 0.17.0 (2026-12-14)
 
 ### Added

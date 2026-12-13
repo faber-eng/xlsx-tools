@@ -8,7 +8,7 @@ These are plans, not promises. There are no dates. Each step must pass the same 
 flowchart TB
     subgraph p1["Phase 1: generate large Excel files"]
         direction LR
-        done["Done<br/>Streaming writer, styles,<br/>sheets, types, Go version"] --> s1["1. Export gaps<br/>Formulas, links,<br/>dropdowns, objects"]
+        done["Done<br/>Streaming writer, styles,<br/>sheets, types, Go version"] --> s1["1. Done: export gaps<br/>Formulas, links,<br/>dropdowns, objects"]
     end
     subgraph p2["Phase 2: read, write and convert"]
         direction LR
@@ -22,8 +22,8 @@ flowchart TB
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done finished
-    class s1,s2,s3,s4,s5,s6,s7 planned
+    class done,s1 finished
+    class s2,s3,s4,s5,s6,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
@@ -36,12 +36,12 @@ flowchart TB
 - More than one sheet, numbers and dates, column widths, frozen rows and filters.
 - Safe memory use for bad input and for slow outputs.
 - A Go version with the same output: [`xlsx-tools-go`](https://github.com/faber-eng/xlsx-tools-go).
+- Step 1: formulas, links, dropdown lists and `writeObjects`, in npm 0.14 and Go 0.5. Merged cells have a limit and use 12 bytes each.
 
 ## Next steps
 
 | Step | What | Why |
 |---|---|---|
-| 1. Export gaps | Formulas as text with an optional result, hyperlinks, dropdown lists (data validation), and `writeObjects(rows, columns)` for data without HTML | Users need these first when they change from `exceljs` |
 | 2. Streaming `.xlsx` reader | `for await (const row of readRows(file))` with values, types and dates | SheetJS reads the full file into memory. The `exceljs` reader is slow. |
 | 3. Conversion | `.xlsx` to and from CSV and JSON, with streams, and a command line tool | Steps 1 and 2 make this a small step |
 | 4. `.xls` reader | Read only. The writer stays `.xlsx`. | Old systems (banks, government and ERP exports) still send `.xls` files |

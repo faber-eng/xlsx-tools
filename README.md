@@ -538,7 +538,7 @@ Today the library writes `.xlsx` files. The next steps add reading and conversio
 flowchart TB
     subgraph p1["Phase 1: generate large Excel files"]
         direction LR
-        done["Done<br/>Streaming writer, styles,<br/>sheets, types, Go version"] --> s1["1. Export gaps<br/>Formulas, links,<br/>dropdowns, objects"]
+        done["Done<br/>Streaming writer, styles,<br/>sheets, types, Go version"] --> s1["1. Done: export gaps<br/>Formulas, links,<br/>dropdowns, objects"]
     end
     subgraph p2["Phase 2: read, write and convert"]
         direction LR
@@ -552,8 +552,8 @@ flowchart TB
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done finished
-    class s1,s2,s3,s4,s5,s6,s7 planned
+    class done,s1 finished
+    class s2,s3,s4,s5,s6,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2

@@ -160,6 +160,13 @@ function applyDeclaration(styles: CellStyle, property: string, value: string): v
             else if (keyword === 'normal' || keyword === 'pre-wrap' || keyword === 'pre-line' || keyword === 'break-spaces') styles.wrapText = true
             break
         }
+        case 'text-decoration':
+        case 'text-decoration-line': {
+            const keyword = value.toLowerCase()
+            if (/\bunderline\b/.test(keyword)) styles.underline = true
+            else if (/\bnone\b/.test(keyword)) styles.underline = false
+            break
+        }
         case 'vertical-align': {
             const keyword = value.toLowerCase()
             if (keyword === 'top' || keyword === 'bottom') styles.verticalAlign = keyword

@@ -33,6 +33,7 @@ The examples import from `../../index`. In your application, import from `@faber
 | [05-outputs](05-outputs/README.md) | Output to a file, an HTTP response, a buffer, and Amazon S3. |
 | [06-multiple-sheets](06-multiple-sheets/README.md) | More than one sheet. Tab order. Split large data into sheets. |
 | [07-numbers-and-dates](07-numbers-and-dates/README.md) | Number, date and true/false columns with Excel formats. |
+| [08-formulas-links-lists](08-formulas-links-lists/README.md) | `writeObjects`, formulas, links and dropdown lists. |
 
 ## The sample data
 

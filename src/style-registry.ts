@@ -17,6 +17,8 @@ export interface CellStyle {
     wrapText?: boolean
     /** The vertical position of the text in the cell. The default is `center`. */
     verticalAlign?: VerticalAlign
+    /** Underlines the text. A cell with a link is underlined by default. */
+    underline?: boolean
 }
 
 export const DEFAULT_FONT_SIZE = 11
@@ -70,10 +72,11 @@ class InternedList {
 
 function fontXml(style: CellStyle | undefined): string {
     const bold = style?.fontWeight === 'bold' ? '<b/>' : ''
+    const underline = style?.underline ? '<u/>' : ''
     const size = style?.fontSize ?? DEFAULT_FONT_SIZE
     const color = toArgb(style?.color)
     const colorXml = color ? `<color rgb="${color}"/>` : ''
-    return `<font>${bold}<sz val="${size}"/>${colorXml}<name val="${DEFAULT_FONT_NAME}"/></font>`
+    return `<font>${bold}${underline}<sz val="${size}"/>${colorXml}<name val="${DEFAULT_FONT_NAME}"/></font>`
 }
 
 function fillXml(style: CellStyle | undefined): string {
@@ -94,7 +97,7 @@ function styleKey(style: CellStyle | undefined): string {
     if (!style) return ''
     return [
         style.backgroundColor, style.textAlign, style.fontSize, style.fontWeight,
-        style.color, style.borderColor, style.borderStyle, style.numberFormat, style.wrapText, style.verticalAlign
+        style.color, style.borderColor, style.borderStyle, style.numberFormat, style.wrapText, style.verticalAlign, style.underline
     ].map(value => value ?? '').join('|')
 }
 

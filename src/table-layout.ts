@@ -1,4 +1,5 @@
 import { CellType, CellTypingOptions, CellValue, ColumnFormat, toGridCell } from './cell-values'
+import { linkFormula, linkStyle, listFormula, normalizeFormula, safeLink } from './cell-features'
 import { CellStyle } from './style-registry'
 import { GridCell } from './workbook-writer'
 
@@ -9,6 +10,12 @@ export interface CellInput {
     colspan?: number
     rowspan?: number
     style?: CellStyle
+    /** An Excel formula, with or without the leading `=`. `value` is the saved result. */
+    formula?: string
+    /** A link target: http, https, mailto, ftp, file, or `#Sheet2!A1` for a cell. The writer saves it as a `HYPERLINK` formula. */
+    link?: string
+    /** In a header cell: the items of a dropdown list for the data rows of the column. */
+    list?: string[]
 }
 
 export interface RowInput {
@@ -93,10 +100,12 @@ export class TableLayout {
             const requestedColumns = Math.min(spanSize(input.colspan), EXCEL_MAX_COLUMNS - column)
             while (columnSpan < requestedColumns && cells[column + columnSpan] === undefined) columnSpan++
 
-            const cell = row.header ? this.headerCell(input, column, columnSpan) : this.bodyCell(input, column)
+            const cell = row.header ? this.headerCell(input, rowIndex, column, columnSpan) : this.bodyCell(input, rowIndex, column)
             cells[column] = cell
             for (let offset = 1; offset < columnSpan; offset++) {
-                cells[column + offset] = { value: '', style: cell.style }
+                const filler: GridCell = { value: '', style: cell.style }
+                if (cell.listFormula !== undefined) filler.listFormula = cell.listFormula
+                cells[column + offset] = filler
             }
 
             const rowSpan = spanSize(input.rowspan)
@@ -130,7 +139,7 @@ export class TableLayout {
         }
     }
 
-    private headerCell(input: CellInput, column: number, columnSpan: number): GridCell {
+    private headerCell(input: CellInput, rowIndex: number, column: number, columnSpan: number): GridCell {
         const numberFormat = input.style?.numberFormat
         if (input.type || numberFormat) {
             for (let offset = 0; offset < columnSpan; offset++) {
@@ -139,11 +148,33 @@ export class TableLayout {
         }
         const style = numberFormat ? { ...input.style, numberFormat: undefined } : input.style
         const type = typeof input.value === 'string' ? 'text' : undefined
-        return toGridCell(input.value, style, type, undefined, this.options)
+        const cell = this.withFeatures(toGridCell(input.value, style, type, undefined, this.options), input, rowIndex)
+        if (input.list !== undefined) {
+            const formula = listFormula(input.list, rowIndex + 1, column + 1)
+            if (formula !== undefined) cell.listFormula = formula
+        }
+        return cell
     }
 
-    private bodyCell(input: CellInput, column: number): GridCell {
-        return toGridCell(input.value, input.style, input.type, this.columnFormats[column], this.options)
+    private bodyCell(input: CellInput, rowIndex: number, column: number): GridCell {
+        const cell = toGridCell(input.value, input.style, input.type, this.columnFormats[column], this.options)
+        return this.withFeatures(cell, input, rowIndex)
+    }
+
+    private withFeatures(cell: GridCell, input: CellInput, rowIndex: number): GridCell {
+        const hasFormula = input.formula !== undefined && input.formula.trim().replace(/^=/, '') !== ''
+        const target = input.link === undefined ? undefined : safeLink(input.link)
+        if (hasFormula && target !== undefined) {
+            throw new Error(`The cell in row ${rowIndex + 1} has a formula and a link. Use one of them.`)
+        }
+        if (hasFormula) {
+            cell.formula = normalizeFormula(input.formula as string, rowIndex + 1)
+        } else if (target !== undefined) {
+            const shown = typeof input.value === 'string' ? input.value : cell.value
+            const text = shown === null || shown === '' ? target : String(shown)
+            return { value: text, style: linkStyle(cell.style), formula: linkFormula(target, text, rowIndex + 1) }
+        }
+        return cell
     }
 
     private closeFinishedRowspans(): void {

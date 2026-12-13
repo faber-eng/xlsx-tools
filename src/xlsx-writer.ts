@@ -2,8 +2,9 @@ import { Writable } from 'stream'
 import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
 import { parseHtmlRows } from './html-rows'
 import { HtmlFragment, HtmlInput } from './html-template'
-import { CellTypingOptions } from './cell-values'
-import { RowInput, TableLayout, asHeaderRows } from './table-layout'
+import { CellType, CellTypingOptions, CellValue } from './cell-values'
+import { CellStyle } from './style-registry'
+import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
 import {
     ColumnOptions, EXCEL_MAX_ROWS, SheetLayoutOptions, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetLayout, assertSheetName
 } from './workbook-writer'
@@ -53,6 +54,22 @@ export interface AddSheetOptions extends SheetLayout {
     expectedRows?: number
 }
 
+/** One column of `writeObjects`. */
+export interface ObjectColumn {
+    /** The property name in each object. */
+    key: string
+    /** The header text. The default is `key`. */
+    header?: string
+    /** The type of the column. */
+    type?: CellType
+    /** The Excel number format of the column. */
+    format?: string
+    /** The style of the data cells in this column. */
+    style?: CellStyle
+    /** The items of a dropdown list for the data rows. Items cannot contain commas. The items have 255 characters at most. */
+    list?: string[]
+}
+
 const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight'] as const
 
 function sheetLayout(options: SheetLayout, fallback: SheetLayout | undefined): SheetLayoutOptions {
@@ -73,6 +90,12 @@ export interface XlsxWriter {
     writeHeader(header: HtmlInput | RowInput[]): Promise<void>
     /** Writes data rows. The promise resolves when the output accepts the data. */
     writeRows(rows: RowInput[]): Promise<void>
+    /**
+     * Writes one object for each row. Without `columns`, the columns are the keys of the first object.
+     * Before the first row of a sheet, this also writes the header row.
+     * A value can be `{ formula, value? }` for a formula, or `{ link, text }` for a link.
+     */
+    writeObjects(objects: readonly Record<string, unknown>[], columns?: readonly ObjectColumn[]): Promise<void>
     /** Writes data rows from an HTML fragment that contains `<tr>` elements. */
     writeChunk(html: HtmlInput): Promise<void>
     /**
@@ -98,12 +121,59 @@ export function assertExpectedRows(expectedRows: number | undefined, maxRows: nu
 
 const ROWS_BETWEEN_FLUSHES = 256
 
+function plainValue(value: unknown): CellValue {
+    if (value === null || value === undefined) return null
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) return value
+    return String(value)
+}
+
+function objectCell(value: unknown, column: ObjectColumn): CellInput {
+    const input: CellInput = { value: null, style: column.style }
+    if (typeof value === 'object' && value !== null && !(value instanceof Date)) {
+        const special = value as { formula?: unknown, link?: unknown, value?: unknown, text?: unknown }
+        if (typeof special.formula === 'string') {
+            input.formula = special.formula
+            input.value = plainValue(special.value)
+            return input
+        }
+        if (typeof special.link === 'string') {
+            input.link = special.link
+            input.value = plainValue(special.text)
+            return input
+        }
+    }
+    input.value = plainValue(value)
+    return input
+}
+
+function objectHeaderRow(columns: readonly ObjectColumn[]): RowInput {
+    const cells: CellInput[] = new Array(columns.length)
+    for (let index = 0; index < columns.length; index++) {
+        const column = columns[index]
+        const cell: CellInput = { value: column.header ?? column.key }
+        if (column.type !== undefined) cell.type = column.type
+        if (column.format !== undefined) cell.style = { numberFormat: column.format }
+        if (column.list !== undefined) cell.list = column.list
+        cells[index] = cell
+    }
+    return { cells, header: true }
+}
+
+function columnsFromKeys(objects: readonly Record<string, unknown>[]): ObjectColumn[] {
+    const columns: ObjectColumn[] = []
+    if (objects.length === 0) return columns
+    const keys = Object.keys(objects[0])
+    for (let index = 0; index < keys.length; index++) columns.push({ key: keys[index] })
+    return columns
+}
+
 class StreamingXlsxWriter implements XlsxWriter {
     private queue: Promise<unknown> = Promise.resolve()
     private readonly writer: WorkbookStreamWriter
     private layout: TableLayout
     private readonly log: (message: string) => void
     private headerWritten = false
+    private objectColumns: readonly ObjectColumn[] | undefined
     private dataWritten = false
     private closed = false
     private expectedRows: number | undefined
@@ -141,6 +211,36 @@ class StreamingXlsxWriter implements XlsxWriter {
         await this.guard(() => this.addRows(rows))
     }
 
+    async writeObjects(objects: readonly Record<string, unknown>[], columns?: readonly ObjectColumn[]): Promise<void> {
+        await this.guard(async () => {
+            if (columns) this.objectColumns = columns
+            else if (!this.objectColumns) this.objectColumns = columnsFromKeys(objects)
+            const active = this.objectColumns
+            if (!active || active.length === 0) return
+            if (!this.headerWritten && !this.dataWritten) {
+                this.headerWritten = true
+                const rows = [objectHeaderRow(active)]
+                assertExpectedRows(this.expectedRows === undefined ? undefined : this.expectedRows + rows.length, this.maxRows)
+                await this.addRows(rows)
+                this.writer.markHeaderRows()
+            }
+            this.dataWritten = true
+            for (let start = 0; start < objects.length; start += ROWS_BETWEEN_FLUSHES) {
+                const end = Math.min(start + ROWS_BETWEEN_FLUSHES, objects.length)
+                const rows: RowInput[] = new Array(end - start)
+                for (let index = start; index < end; index++) {
+                    const object = objects[index]
+                    const cells: CellInput[] = new Array(active.length)
+                    for (let columnIndex = 0; columnIndex < active.length; columnIndex++) {
+                        cells[columnIndex] = objectCell(object[active[columnIndex].key], active[columnIndex])
+                    }
+                    rows[index - start] = { cells }
+                }
+                await this.addRows(rows)
+            }
+        })
+    }
+
     async writeChunk(html: HtmlInput): Promise<void> {
         this.dataWritten = true
         await this.guard(() => this.addRows(parseHtmlRows(html)))
@@ -157,6 +257,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             this.layout = new TableLayout(this.writer, this.options)
             this.headerWritten = false
             this.dataWritten = false
+            this.objectColumns = undefined
             this.expectedRows = namesFirstSheet ? options.expectedRows ?? this.expectedRows : options.expectedRows
             this.log(`Sheet started: ${name}`)
             await this.writer.flushed()

@@ -109,6 +109,13 @@ await writer.writeChunk(summaryRowsHtml)
 - Classes: `text-left`, `text-center`, `text-right`, `bold`, `font-bold`, `font-normal`, `border-none`.
 - Defaults: Calibri 11, centered, wrapped text, thin borders.
 
+## Formulas, links, lists and objects
+
+- Formula: `<td data-formula="SUM(B2:B10)">saved result</td>` or `{ value, formula }`. Excel calculates it on load. Maximum 8,192 characters.
+- Link: `<a href>` in a cell, or `{ value: 'text', link: 'https://...' }`. It is a `HYPERLINK` formula. Maximum 255 characters. Only http, https, mailto, ftp, file and `#Sheet!A1`. A cell cannot have `link` and `formula`.
+- Dropdown list: `<th data-list="Open,Closed">` or `{ value: 'Status', list: ['Open', 'Closed'] }` in a header cell. Maximum 255 characters, no commas in items.
+- Objects: `await writer.writeObjects(rows, [{ key, header?, type?, format?, style?, list? }])`. Without columns, the keys of the first object are the columns. The first call of a sheet writes the header.
+
 ## Merged cells
 
 - `colspan` and `rowspan` become merged cells.
@@ -120,7 +127,7 @@ await writer.writeChunk(summaryRowsHtml)
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`). To set each width, use `columnWidths: [8, 40]` in `createXlsxWriter` or `addSheet`. The unit is characters, as in Excel.
 - A row with no cells is not written. For an empty row, write one empty cell.
-- The library writes files. It does not read them. It does not add images, charts or formulas. Calculate totals in the loop or in SQL.
+- The library writes files. It does not read them. It does not add images or charts. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
 
 ## More
 

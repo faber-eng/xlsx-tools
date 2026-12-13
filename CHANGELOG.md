@@ -9,6 +9,17 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.14.0 (2026-12-14)
+
+### Added
+
+- Formulas. Use `data-formula` in HTML or `formula` in `CellInput`. The cell text is the saved result. The workbook asks Excel to calculate on load.
+- Links. The `href` of the first `<a>` in a cell, or `link` in `CellInput`, makes a `HYPERLINK` formula in the cell. The writer keeps no link in memory. The cell is blue and underlined. Only the schemes `http`, `https`, `mailto`, `ftp`, `file` and `#` make a link.
+- Dropdown lists. Use `data-list` on a header cell or `list` in `CellInput`. The list applies to the data rows of the column.
+- `writeObjects(objects, columns?)` on the writer, and the `ObjectColumn` type.
+- `underline` in `CellStyle`, and `text-decoration` in CSS.
+- Limits with errors. A formula has 8,192 characters at most. A link has 255. A dropdown list has 255, and an item has no comma. A cell cannot have a formula and a link.
+
 ## 0.13.0 (2026-12-14)
 
 ### Changed

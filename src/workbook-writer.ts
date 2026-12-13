@@ -21,6 +21,8 @@ const MAX_DIGIT_WIDTH = 6
 export interface GridCell {
     value: string | number | boolean | null
     style?: CellStyle
+    formula?: string
+    listFormula?: string
 }
 
 export interface ColumnOptions {
@@ -158,6 +160,7 @@ interface OpenSheet {
     autoFilter: boolean
     headerRows: number
     columnCount: number
+    columnLists: ({ formula: string, firstRow: number } | undefined)[]
 }
 
 const xmlDeclaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -181,7 +184,7 @@ function filterDefinedNames(tabs: SheetRecord[]): string {
     return names ? `<definedNames>${names}</definedNames>` : ''
 }
 
-function workbookParts(tabs: SheetRecord[]): [string, string][] {
+function workbookParts(tabs: SheetRecord[], hasFormulas: boolean): [string, string][] {
     let sheetOverrides = ''
     let sheetElements = ''
     let sheetRelationships = ''
@@ -195,6 +198,7 @@ function workbookParts(tabs: SheetRecord[]): [string, string][] {
             + `<workbook xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`
             + `<sheets>${sheetElements}</sheets>`
             + filterDefinedNames(tabs)
+            + (hasFormulas ? '<calcPr fullCalcOnLoad="1"/>' : '')
             + '</workbook>'],
         ['xl/_rels/workbook.xml.rels', xmlDeclaration
             + `<Relationships xmlns="${packageRelationshipNamespace}">`
@@ -223,6 +227,33 @@ function displayLength(cell: GridCell): number {
     const numberFormat = cell.style?.numberFormat
     if (typeof value === 'number' && numberFormat) return Math.max(length, numberFormat.length)
     return length
+}
+
+function formulaCell(reference: string, styleIndex: number, formula: string, value: GridCell['value']): string {
+    const start = `<c r="${reference}" s="${styleIndex}"`
+    const formulaXml = `<f>${escapeXml(formula)}</f>`
+    if (value === null || value === '') return `${start}>${formulaXml}</c>`
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? `${start}>${formulaXml}<v>${value}</v></c>` : `${start}>${formulaXml}</c>`
+    }
+    if (typeof value === 'boolean') return `${start} t="b">${formulaXml}<v>${value ? 1 : 0}</v></c>`
+    return `${start} t="str">${formulaXml}<v>${escapeXml(cellText(value))}</v></c>`
+}
+
+function dataValidationsXml(sheet: OpenSheet, lastRow: number): string {
+    let items = ''
+    let count = 0
+    for (let columnIndex = 0; columnIndex < sheet.columnLists.length; columnIndex++) {
+        const list = sheet.columnLists[columnIndex]
+        if (!list) continue
+        const firstRow = Math.max(list.firstRow, sheet.headerRows + 1)
+        if (firstRow > lastRow) continue
+        const column = columnName(columnIndex)
+        items += '<dataValidation type="list" allowBlank="1" showErrorMessage="1" '
+            + `sqref="${column}${firstRow}:${column}${lastRow}"><formula1>${escapeXml(list.formula)}</formula1></dataValidation>`
+        count++
+    }
+    return count > 0 ? `<dataValidations count="${count}">${items}</dataValidations>` : ''
 }
 
 function cellText(value: string | number): string {
@@ -342,6 +373,7 @@ export class WorkbookStreamWriter {
     private createdSheets = 0
     private totalRows = 0
     private zipFailure: Error | undefined
+    private hasFormulas = false
     private state: 'open' | 'finished' | 'aborted' = 'open'
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
@@ -419,7 +451,8 @@ export class WorkbookStreamWriter {
             maxRowHeight: options.maxRowHeight ?? MAX_ROW_HEIGHT,
             autoFilter: options.autoFilter === true,
             headerRows: 0,
-            columnCount: 0
+            columnCount: 0,
+            columnLists: []
         }
         this.sheet = sheet
         this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
@@ -464,7 +497,7 @@ export class WorkbookStreamWriter {
         this.closeSheet()
 
         this.addPart('xl/styles.xml', this.styles.toXml())
-        for (const [path, content] of workbookParts(this.tabs)) this.addPart(path, content)
+        for (const [path, content] of workbookParts(this.tabs, this.hasFormulas)) this.addPart(path, content)
         this.zip.end()
         this.throwZipFailure()
 
@@ -522,6 +555,7 @@ export class WorkbookStreamWriter {
             for (const merge of sheet.merges) this.append(`<mergeCell ref="${merge}"/>`)
             this.append('</mergeCells>')
         }
+        this.append(dataValidationsXml(sheet, sheet.record.rows))
         this.append('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>')
         this.flushPending(true)
         this.sheet = undefined
@@ -561,7 +595,11 @@ export class WorkbookStreamWriter {
             const reference = cellReference(rowIndex, columnIndex)
             const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
             const value = cell.value
-            if (value === null || value === '') {
+            if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2 }
+            if (cell.formula !== undefined) {
+                this.hasFormulas = true
+                xml += formulaCell(reference, styleIndex, cell.formula, value)
+            } else if (value === null || value === '') {
                 xml += `<c r="${reference}" s="${styleIndex}"/>`
             } else if (typeof value === 'number' && Number.isFinite(value)) {
                 xml += `<c r="${reference}" s="${styleIndex}"><v>${value}</v></c>`

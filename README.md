@@ -5,6 +5,7 @@ Make Excel (`.xlsx`) files from HTML tables in Node.js.
 - **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
 - **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 8 seconds. Memory use does not grow with the number of rows.
 - **Numbers and dates.** Declare the type in the header. Excel can then calculate with the values.
+- **Formulas, links and dropdown lists.** Write `SUM` formulas, clickable links and Excel lists, from HTML or from objects.
 - **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
 - **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
@@ -384,6 +385,80 @@ A cell without a style gets the default style. The default style has these value
 
 The library stores each different style one time. Many cells with the same style do not make the file larger.
 
+## Formulas, links and dropdown lists
+
+### Formulas
+
+Put the formula in `data-formula`, or in `formula` of a raw cell. A leading `=` is optional. The text of the cell is the saved result. It can be empty.
+
+```ts
+await writer.writeChunk('<tr><td>10</td><td data-formula="SUM(A2:A2)">10</td></tr>')
+await writer.writeRows([{ cells: [{ value: 10 }, { value: null, formula: '=A2*2' }] }])
+```
+
+- Excel calculates all formulas when it opens the file. The library adds `fullCalcOnLoad` to the workbook for this. A file without formulas does not change.
+- A formula can point to another sheet, for example `Orders!C2`.
+- A column type in the header does not change a formula cell. The saved result uses the column type when it can.
+- A formula has 8,192 characters at most. This is the Excel limit.
+- The library does not calculate formulas. Excel and LibreOffice do.
+
+### Links
+
+Put an `<a href>` in a cell, or set `link` on a raw cell. The text of the cell stays the text.
+
+```ts
+await writer.writeChunk('<tr><td><a href="https://example.com/a/1">Open</a></td></tr>')
+await writer.writeRows([{ cells: [{ value: 'Open', link: 'https://example.com/a/1' }] }])
+await writer.writeRows([{ cells: [{ value: 'Go to the summary', link: '#Summary!A1' }] }])
+```
+
+- A link is a `HYPERLINK` formula in its own cell. The writer keeps no link in memory.
+- A cell with a link is blue (`#0563C1`) and underlined. A `color` in the style, or `text-decoration: none`, replaces these defaults.
+- The writer accepts the schemes `http`, `https`, `mailto`, `ftp` and `file`, and `#` for a cell in the workbook. Other schemes, for example `javascript:`, make no link. The text stays.
+- A link has 255 characters at most. This is the Excel limit of `HYPERLINK`. A longer link causes an error.
+- A cell cannot have `link` and `formula` together.
+
+### Dropdown lists
+
+Put `data-list` on a header cell, or set `list` on a raw header cell. The list applies to all data rows of the column.
+
+```ts
+await writer.writeHeader('<tr><th>ID</th><th data-list="Open,Closed,Pending">Status</th></tr>')
+await writer.writeHeader([{ cells: [{ value: 'Status', list: ['Open', 'Closed'] }] }])
+```
+
+- The items of a list have 255 characters at most, with the commas. An item cannot contain a comma. A list that breaks a rule causes an error. Use fewer or shorter items.
+- Excel shows the list for the rows after the header. A sheet with no data row has no list.
+
+### Objects
+
+`writeObjects` writes one object for each row. The first call of a sheet also writes the header row.
+
+```ts
+await writer.writeObjects(
+    [{ id: 1, status: 'Open', total: { formula: 'SUM(A2:A2)', value: 1 } }],
+    [
+        { key: 'id', header: 'ID', type: 'number' },
+        { key: 'status', list: ['Open', 'Closed'] },
+        { key: 'total', format: '#,##0.00' }
+    ]
+)
+```
+
+| Column setting | Meaning |
+|---|---|
+| `key` | The property name in each object. |
+| `header` | The header text. The default is `key`. |
+| `type`, `format` | The type and the number format of the column, as in the HTML header. |
+| `style` | A style for the data cells of the column. |
+| `list` | A dropdown list. |
+
+- Without `columns`, the columns are the keys of the first object, in order.
+- A value can be a string, a number, a boolean, a `Date`, `null` or `undefined`. Other values become text with `String(value)`.
+- A value `{ formula, value? }` is a formula. A value `{ link, text }` is a link.
+- After `addSheet`, the next `writeObjects` writes a new header.
+- `writeObjects` waits for the output after each 256 rows, as `writeRows` does.
+
 ## Merged cells
 
 - `colspan` and `rowspan` become merged cells in Excel.
@@ -406,7 +481,8 @@ The library stores each different style one time. Many cells with the same style
 - **65,490 different cell styles in each file.** This is the Excel limit. Each different set of color, font, border, alignment and number format is one style. More styles cause an error, because Excel cannot open the file. Do not make a new color for each row.
 - **Number formats** have a maximum of 255 characters.
 - **Merged cells use memory** until the sheet is complete. A table with a merged cell in each row uses more memory.
-- **No images, charts or formulas.** The library writes files. It does not read them.
+- **Formulas** have 8,192 characters at most. **Links** have 255 characters at most. **Dropdown lists** have 255 characters at most. See [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists).
+- **No images or charts.** The library writes files. It does not read them. It does not calculate formulas.
 
 ## Memory
 
@@ -425,6 +501,10 @@ These parts of memory do not grow with the number of rows:
 - The data of each complete sheet.
 
 These parts grow: merged cells (until the end of the sheet) and different styles (until the end of the file).
+
+These parts stay small, because they have a hard limit: dropdown lists use one entry for each column. An entry has 255 characters at most, and a sheet has 16,384 columns at most.
+
+Links do not use memory. Each link is a `HYPERLINK` formula in its own cell, and the writer writes it at once.
 
 The tests in [`test/memory-safety.test.ts`](https://github.com/faber-eng/xlsx-tools/blob/main/test/memory-safety.test.ts) check each rule. 5,000 exports in one process, with 1 of each 3 exports stopped by `abort`, keep the same heap size.
 
@@ -474,6 +554,10 @@ flowchart TB
 ```
 
 Not planned: `.xlsb` and other old formats, writing `.xls`, charts, pivot tables, a formula calculation engine, and the browser.
+
+## Upgrade from 0.13
+
+No changes are necessary. The new features are optional. A file without formulas, links or lists is the same as before.
 
 ## Upgrade from 0.12
 

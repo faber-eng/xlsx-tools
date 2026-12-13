@@ -12,10 +12,15 @@ export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumber
     /** `'array'` is one JSON array of objects. `'ndjson'` is one object on each line. `'auto'` reads the first byte that is not a space: `[` means an array. The default is `'auto'`. */
     format?: 'auto' | 'array' | 'ndjson'
     /**
-     * The key, header, type and format of each column (`writeObjects` columns). The default is the keys of the first object, in the order of the text. Keys that the first object does not have are not written.
-     * Use this option when later objects have more keys.
+     * The key, header, type and format of each column (`writeObjects` columns). The default is the keys of the first object, in the order of the text.
+     * With this option, keys that are not in a column are not written.
      */
     objectColumns?: readonly ObjectColumn[]
+    /**
+     * Without `objectColumns`: what to do when a later object has a key that the first object does not have.
+     * `'error'` throws `ConvertError` with the code `UNKNOWN_KEY`, so no value is lost without a message. `'ignore'` does not write the key. The default is `'error'`.
+     */
+    extraKeys?: 'error' | 'ignore'
     /**
      * Types text: a number in a string becomes a number (the `detectNumbers` rules, so `007` stays text), and a column whose first value looks like
      * `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` gets the date type. JSON has its own types, so the default is false and a string stays text.
@@ -80,6 +85,10 @@ export async function jsonToXlsx(source: XlsxSource, destination: string | Writa
     const target = new XlsxTarget(destination, { ...options, detectNumbers: types, freezeRows: options.freezeRows ?? 1 }, overflow)
 
     let columns: readonly ObjectColumn[] | undefined
+    let knownKeys: Set<string> | undefined
+    let recordNumber = 0
+    const extraKeys = options.extraKeys ?? 'error'
+    if (extraKeys !== 'error' && extraKeys !== 'ignore') throw new ConvertError('BAD_OPTION', `extraKeys must be 'error' or 'ignore'`)
     let header: RowInput | undefined
     let batch: Record<string, unknown>[] = []
     const flush = async (): Promise<void> => {
@@ -96,10 +105,22 @@ export async function jsonToXlsx(source: XlsxSource, destination: string | Writa
             throw new ConvertError('TOO_MANY_FIELDS', `The objects have more than ${EXCEL_MAX_COLUMNS} keys. Excel cannot show more columns.`, 1)
         }
         columns = active
+        if (given === undefined && extraKeys === 'error') {
+            knownKeys = new Set()
+            for (let index = 0; index < active.length; index++) knownKeys.add(active[index].key)
+        }
         header = objectHeaderRow(active, BOLD_HEADER)
         return target.current.writeHeader([header])
     }
     const add = async (object: Record<string, unknown>): Promise<void> => {
+        recordNumber++
+        if (knownKeys !== undefined) {
+            for (const key in object) {
+                if (!knownKeys.has(key)) {
+                    throw new ConvertError('UNKNOWN_KEY', `Object ${recordNumber} has the key "${key}", which the first object does not have. Set objectColumns, or set extraKeys to 'ignore'.`, recordNumber)
+                }
+            }
+        }
         if (target.needsNextSheet(batch.length)) {
             await flush()
             await target.nextSheet(header)

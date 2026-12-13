@@ -7,6 +7,7 @@ export type ConvertErrorCode =
     | 'TOO_MANY_FIELDS'
     | 'RECORD_TOO_LARGE'
     | 'TOO_DEEP'
+    | 'UNKNOWN_KEY'
 
 /** The error that the conversion functions throw for bad CSV or JSON input, a bad option, or an input limit. `code` tells the cause. */
 export class ConvertError extends Error {

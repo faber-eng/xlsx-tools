@@ -15,7 +15,8 @@ Each version has these sections when they apply:
 
 - Conversion between `.xlsx` and CSV or JSON, with streams: `xlsxToCsv`, `xlsxToJson`, `csvToXlsx` and `jsonToXlsx`. Memory does not grow with the number of rows. Each input buffer has a hard limit with a clear `ConvertError`. A slow destination slows the source. See [Convert files](README.md#convert-files).
 - The command `xlsx-tools` (`convert` and `sheets`), with no new dependency. See [Command line](README.md#command-line). It has the option `--max-uncompressed-bytes` for the reader limit.
-- `ConvertError` with the codes `BAD_OPTION`, `BAD_CSV`, `BAD_JSON`, `BAD_VALUE`, `FIELD_TOO_LONG`, `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` and `TOO_DEEP`.
+- `ConvertError` with the codes `BAD_OPTION`, `BAD_CSV`, `BAD_JSON`, `BAD_VALUE`, `FIELD_TOO_LONG`, `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE`, `TOO_DEEP` and `UNKNOWN_KEY`.
+- `jsonToXlsx` stops with `UNKNOWN_KEY` when a later object has a key that the first object does not have, so no value is lost without a message. Use `objectColumns` or `extraKeys: 'ignore'` to accept it.
 - The option `sheetOverflow: 'newSheet'` for `csvToXlsx` and `jsonToXlsx`. It continues on `Sheet1 (2)`, `Sheet1 (3)` and so on, and repeats the header row.
 
 ## 0.16.1 (2026-12-14)

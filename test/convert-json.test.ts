@@ -106,7 +106,7 @@ async function convert(json: string | Buffer | Readable, options: Parameters<typ
 }
 
 test('jsonToXlsx: an array of objects', async () => {
-    const { result, bytes } = await convert('[{"id":1,"name":"Ann","ok":true,"n":null},{"id":2,"name":"Bo","ok":false,"extra":9}]')
+    const { result, bytes } = await convert('[{"id":1,"name":"Ann","ok":true,"n":null},{"id":2,"name":"Bo","ok":false}]')
     assert.equal(result.rows, 3)
     assert.deepEqual(await rowValues(bytes), [['id', 'name', 'ok', 'n'], [1, 'Ann', true], [2, 'Bo', false]])
 })
@@ -210,4 +210,21 @@ test('round trip: xlsx to JSON to xlsx and xlsx to NDJSON to xlsx keep the rows'
     const csv = new CollectingWritable()
     await xlsxToCsv(original, csv)
     assert.ok(csv.text.length > 0)
+})
+
+test('jsonToXlsx: a key that the first object does not have fails, with the object number', async () => {
+    const error = await assert.rejects(convert('{"a":1}\n{"a":2,"b":3}\n'), (error: unknown) => {
+        assert.ok(error instanceof ConvertError)
+        assert.equal(error.code, 'UNKNOWN_KEY')
+        assert.equal(error.record, 2)
+        assert.match(error.message, /Object 2 has the key "b"/)
+        return true
+    })
+    void error
+})
+
+test('jsonToXlsx: extraKeys ignore and objectColumns do not write the other keys', async () => {
+    const json = '{"a":1}\n{"a":2,"b":3}\n'
+    assert.deepEqual(await rowValues((await convert(json, { extraKeys: 'ignore' })).bytes), [['a'], [1], [2]])
+    assert.deepEqual(await rowValues((await convert(json, { objectColumns: [{ key: 'a' }] })).bytes), [['a'], [1], [2]])
 })

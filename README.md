@@ -500,7 +500,7 @@ Options: all writer options (but not `detectNumbers`) and these:
 | `sheetOverflow` | `'error'` | The same as for CSV. |
 
 - The input is UTF-8. A scanner finds each top-level object. `JSON.parse` reads only that object.
-- The columns come from the first object, in the order of its text. Keys that only later objects have are not written. Use `objectColumns` when the objects differ.
+- The columns come from the first object, in the order of its text. A later object with a key that the first object does not have causes `ConvertError` with the code `UNKNOWN_KEY` and the object number. Thus no value is lost without a message. When the objects differ, set `objectColumns`, or set `extraKeys: 'ignore'` (CLI: `--extra-keys ignore`).
 - A nested object or array becomes JSON text in its cell. A text that starts with `=` is always text.
 - The header row is bold and frozen, as for CSV.
 

@@ -41,6 +41,7 @@ Options for all conversions:
   --delimiter <character>    The CSV delimiter. Also: tab, comma, semicolon, pipe.
                              For CSV input the default is auto, for CSV output a comma.
   --sheet-overflow <mode>    error (default) or new-sheet. For .xlsx output: what to do when a sheet is full.
+  --extra-keys <mode>        error (default) or ignore. For JSON input: what to do with a key that the first object does not have.
 
 From .xlsx:
   --bom                      Write the UTF-8 byte order mark to CSV output, so that Excel opens it as UTF-8.
@@ -87,6 +88,7 @@ const OPTIONS = {
     'serial-dates': { type: 'boolean' },
     'max-uncompressed-bytes': { type: 'string' },
     'sheet-overflow': { type: 'string' },
+    'extra-keys': { type: 'string' },
     encoding: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
     version: { type: 'boolean', short: 'v' }
@@ -221,6 +223,7 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
         const options: JsonToXlsxOptions = {
             format: from === 'ndjson' ? 'ndjson' : 'auto',
             types: values.types === true ? true : undefined,
+            extraKeys: choice(values['extra-keys'], ['error', 'ignore'] as const, '--extra-keys'),
             sheetOverflow,
             sheetName: values.sheet,
             dateTimeZone: timeZone

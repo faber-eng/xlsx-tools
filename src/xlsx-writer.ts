@@ -1,3 +1,4 @@
+import { FormulaValue, LinkValue } from './object-values'
 import { Writable } from 'stream'
 import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
 import { parseHtmlRows } from './html-rows'
@@ -93,7 +94,7 @@ export interface XlsxWriter {
     /**
      * Writes one object for each row. Without `columns`, the columns are the keys of the first object.
      * Before the first row of a sheet, this also writes the header row.
-     * A value can be `{ formula, value? }` for a formula, or `{ link, text }` for a link.
+     * Use `formula()` and `link()` for formula and link cells. A plain object becomes JSON text, so data from users cannot make a formula.
      */
     writeObjects(objects: readonly Record<string, unknown>[], columns?: readonly ObjectColumn[]): Promise<void>
     /** Writes data rows from an HTML fragment that contains `<tr>` elements. */
@@ -124,25 +125,22 @@ const ROWS_BETWEEN_FLUSHES = 256
 function plainValue(value: unknown): CellValue {
     if (value === null || value === undefined) return null
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) return value
-    return String(value)
+    if (typeof value === 'bigint') return value.toString()
+    if (typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) return String(value)
+    return JSON.stringify(value)
 }
 
 function objectCell(value: unknown, column: ObjectColumn): CellInput {
     const input: CellInput = { value: null, style: column.style }
-    if (typeof value === 'object' && value !== null && !(value instanceof Date)) {
-        const special = value as { formula?: unknown, link?: unknown, value?: unknown, text?: unknown }
-        if (typeof special.formula === 'string') {
-            input.formula = special.formula
-            input.value = plainValue(special.value)
-            return input
-        }
-        if (typeof special.link === 'string') {
-            input.link = special.link
-            input.value = plainValue(special.text)
-            return input
-        }
+    if (value instanceof FormulaValue) {
+        input.formula = value.formula
+        input.value = value.result
+    } else if (value instanceof LinkValue) {
+        input.link = value.url
+        input.value = value.text
+    } else {
+        input.value = plainValue(value)
     }
-    input.value = plainValue(value)
     return input
 }
 

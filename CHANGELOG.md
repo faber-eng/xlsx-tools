@@ -17,6 +17,7 @@ Each version has these sections when they apply:
 - Links. The `href` of the first `<a>` in a cell, or `link` in `CellInput`, makes a `HYPERLINK` formula in the cell. The writer keeps no link in memory. The cell is blue and underlined. Only the schemes `http`, `https`, `mailto`, `ftp`, `file` and `#` make a link.
 - Dropdown lists. Use `data-list` on a header cell or `list` in `CellInput`. The list applies to the data rows of the column.
 - `writeObjects(objects, columns?)` on the writer, and the `ObjectColumn` type.
+- `formula(text, result?)` and `link(url, text?)` make formula and link cells for `writeObjects`. A plain object becomes JSON text, so data from users cannot make a formula.
 - `underline` in `CellStyle`, and `text-decoration` in CSS.
 - Limits with errors. A formula has 8,192 characters at most. A link has 255. A dropdown list has 255, and an item has no comma. A cell cannot have a formula and a link.
 

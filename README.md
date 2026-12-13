@@ -435,8 +435,10 @@ await writer.writeHeader([{ cells: [{ value: 'Status', list: ['Open', 'Closed'] 
 `writeObjects` writes one object for each row. The first call of a sheet also writes the header row.
 
 ```ts
+import { formula, link } from '@faber-eng/xlsx-tools'
+
 await writer.writeObjects(
-    [{ id: 1, status: 'Open', total: { formula: 'SUM(A2:A2)', value: 1 } }],
+    [{ id: 1, status: 'Open', total: formula('SUM(A2:A2)', 1), receipt: link('https://example.com/r/1', 'Open') }],
     [
         { key: 'id', header: 'ID', type: 'number' },
         { key: 'status', list: ['Open', 'Closed'] },
@@ -454,8 +456,9 @@ await writer.writeObjects(
 | `list` | A dropdown list. |
 
 - Without `columns`, the columns are the keys of the first object, in order.
-- A value can be a string, a number, a boolean, a `Date`, `null` or `undefined`. Other values become text with `String(value)`.
-- A value `{ formula, value? }` is a formula. A value `{ link, text }` is a link.
+- A value can be a string, a number, a boolean, a `Date`, `null` or `undefined`. A plain object or an array becomes JSON text. Other values become text with `String(value)`.
+- Use `formula(text, result?)` for a formula and `link(url, text?)` for a link. Import both from `@faber-eng/xlsx-tools`.
+- A plain object such as `{ formula: 'SUM(A1:A9)' }` does not make a formula. It becomes JSON text. Thus data from your users cannot put a formula into the file.
 - After `addSheet`, the next `writeObjects` writes a new header.
 - `writeObjects` waits for the output after each 256 rows, as `writeRows` does.
 

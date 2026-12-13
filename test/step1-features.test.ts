@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { Writable } from 'stream'
 import { strFromU8, unzipSync } from 'fflate'
-import { convertToBuffer, createStreamProcessor, createXlsxWriter } from '../index'
+import { formula, link, convertToBuffer, createStreamProcessor, createXlsxWriter } from '../index'
 
 class Collector extends Writable {
     readonly chunks: Buffer[] = []
@@ -220,17 +220,19 @@ test('writeObjects with columns sets headers, formats, types and lists', async (
     assert.match(parts['xl/styles.xml'], /formatCode="#,##0"/)
 })
 
-test('writeObjects maps formula and link objects, and other values to text', async () => {
+test('writeObjects makes formulas and links only from formula() and link()', async () => {
     const parts = await build(async writer => {
         await writer.writeObjects([
-            { a: { formula: '=A1*2', value: 4 }, b: { link: 'https://a.example', text: 'Go' }, c: { x: 1 }, d: BigInt(12) }
+            { a: formula('=A1*2', 4), b: link('https://a.example', 'Go'), c: { x: 1 }, d: BigInt(12), e: { formula: 'SUM(1,2)' } }
         ])
     })
     const sheet = parts['xl/worksheets/sheet1.xml']
     assert.match(sheet, /<f>A1\*2<\/f><v>4<\/v>/)
     assert.match(sheet, /<f>HYPERLINK\(&quot;https:\/\/a\.example&quot;,&quot;Go&quot;\)<\/f><v>Go<\/v>/)
-    assert.match(sheet, /\[object Object\]/)
+    assert.match(sheet, /\{&quot;x&quot;:1\}/)
     assert.match(sheet, />12</)
+    assert.match(sheet, /\{&quot;formula&quot;:&quot;SUM\(1,2\)&quot;\}/)
+    assert.doesNotMatch(sheet, /<f>SUM\(1,2\)<\/f>/)
 })
 
 test('writeObjects writes a new header after addSheet', async () => {

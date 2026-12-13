@@ -1,4 +1,4 @@
-import { createXlsxWriter } from '../../index'
+import { createXlsxWriter, formula, link } from '../../index'
 import { keysetPages, loadTable, Transaction } from '../shared/fake-db'
 import { outputPath } from '../shared/output-path'
 
@@ -25,7 +25,7 @@ async function main(): Promise<void> {
                     description: transaction.description,
                     amount: transaction.amount,
                     status: transaction.status,
-                    receipt: { link: `https://example.com/receipts/${transaction.id}`, text: 'Open' }
+                    receipt: link(`https://example.com/receipts/${transaction.id}`, 'Open')
                 })
             }
             await writer.writeObjects(objects, columns)
@@ -34,7 +34,7 @@ async function main(): Promise<void> {
 
         await writer.writeObjects([{
             description: 'Total',
-            amount: { formula: `SUM(C2:C${lastRow})` }
+            amount: formula(`SUM(C2:C${lastRow})`)
         }], columns)
 
         const result = await writer.end()

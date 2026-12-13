@@ -7,6 +7,8 @@ import { CellTypingOptions } from './src/cell-values'
 import { WorkbookStreamWriter } from './src/workbook-writer'
 
 export { createXlsxWriter } from './src/xlsx-writer'
+export { formula, link } from './src/object-values'
+export type { FormulaValue, LinkValue } from './src/object-values'
 export { HtmlFragment, escapeHtml, html } from './src/html-template'
 export type { HtmlInput } from './src/html-template'
 export type { AddSheetOptions, ColumnOptions, ObjectColumn, SheetLayout, XlsxWriter, XlsxWriterOptions, XlsxWriteResult } from './src/xlsx-writer'

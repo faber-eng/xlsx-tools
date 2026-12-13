@@ -115,6 +115,7 @@ await writer.writeChunk(summaryRowsHtml)
 - Link: `<a href>` in a cell, or `{ value: 'text', link: 'https://...' }`. It is a `HYPERLINK` formula. Maximum 255 characters. Only http, https, mailto, ftp, file and `#Sheet!A1`. A cell cannot have `link` and `formula`.
 - Dropdown list: `<th data-list="Open,Closed">` or `{ value: 'Status', list: ['Open', 'Closed'] }` in a header cell. Maximum 255 characters, no commas in items.
 - Objects: `await writer.writeObjects(rows, [{ key, header?, type?, format?, style?, list? }])`. Without columns, the keys of the first object are the columns. The first call of a sheet writes the header.
+- Formula and link values in objects: use `formula('SUM(C2:C9)')` and `link(url, 'text')`. Never pass a plain object from user data as a formula: a plain object becomes JSON text.
 
 ## Merged cells
 

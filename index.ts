@@ -9,11 +9,11 @@ import { WorkbookStreamWriter } from './src/workbook-writer'
 export { createXlsxWriter } from './src/xlsx-writer'
 export { HtmlFragment, escapeHtml, html } from './src/html-template'
 export type { HtmlInput } from './src/html-template'
-export type { AddSheetOptions, XlsxWriter, XlsxWriterOptions, XlsxWriteResult } from './src/xlsx-writer'
+export type { AddSheetOptions, ColumnOptions, SheetLayout, XlsxWriter, XlsxWriterOptions, XlsxWriteResult } from './src/xlsx-writer'
 export type { SheetSummary } from './src/workbook-writer'
 export { EXCEL_MAX_ROWS, SheetRowLimitError } from './src/workbook-writer'
 export type { CellInput, RowInput } from './src/table-layout'
-export type { BorderStyle, CellStyle } from './src/style-registry'
+export type { BorderStyle, CellStyle, VerticalAlign } from './src/style-registry'
 export type { CellType, CellTypingOptions, CellValue, DateTimeZone } from './src/cell-values'
 
 export interface TableCell {

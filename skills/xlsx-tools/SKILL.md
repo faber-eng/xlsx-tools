@@ -91,12 +91,21 @@ await writer.writeChunk(summaryRowsHtml)
 - File: `createXlsxWriter('/path/report.xlsx')`.
 - HTTP: set `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` and `Content-Disposition`, then `createXlsxWriter(response)`. Do not set `Content-Length`. Do all checks before the first write.
 - Amazon S3: give a `PassThrough` to `createXlsxWriter`, and the same `PassThrough` as `Body` to `Upload` from `@aws-sdk/lib-storage`. On an error, call `upload.abort()` too.
+- `end()` waits until the reader takes all the data. If the upload fails, the reader stops and `end()` does not resolve. Catch the upload error and call `writer.abort(error)`.
+
+## Sheet layout
+
+- `freezeRows: 1` keeps the header on the screen. Use the number of header rows.
+- `autoFilter: true` adds filter buttons to the last header row.
+- `columns: [{ width: 40, wrap: false, verticalAlign: 'top' }]` sets each column from column A. Use `wrap: false` for long links, so that they do not make the row higher.
+- With widths in `columns` or `columnWidths`, the row height comes from the column width and the line breaks. `maxRowHeight: 120` stops very high rows.
+- Use the same options in `addSheet` for a new sheet.
 - A `Buffer` holds the full file. Use it only for small files.
 
 ## Styles
 
 - `style` on `<tr>`, `<th>` and `<td>`. A cell style has priority over the row style.
-- CSS: `background-color`, `color`, `font-size` (px), `font-weight`, `text-align`, `border`, `border-color`, `border-style`.
+- CSS: `background-color`, `color`, `font-size` (px), `font-weight`, `text-align`, `border`, `border-color`, `border-style`, `white-space` (`nowrap`), `vertical-align`.
 - Classes: `text-left`, `text-center`, `text-right`, `bold`, `font-bold`, `font-normal`, `border-none`.
 - Defaults: Calibri 11, centered, wrapped text, thin borders.
 

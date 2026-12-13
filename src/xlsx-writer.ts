@@ -4,16 +4,31 @@ import { parseHtmlRows } from './html-rows'
 import { HtmlFragment, HtmlInput } from './html-template'
 import { CellTypingOptions } from './cell-values'
 import { RowInput, TableLayout, asHeaderRows } from './table-layout'
-import { EXCEL_MAX_ROWS, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertColumnWidths, assertSheetName } from './workbook-writer'
+import {
+    ColumnOptions, EXCEL_MAX_ROWS, SheetLayoutOptions, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetLayout, assertSheetName
+} from './workbook-writer'
 
-export interface XlsxWriterOptions extends CellTypingOptions {
-    /** The name of the sheet. The default is "Sheet1". */
-    sheetName?: string
+export type { ColumnOptions }
+
+export interface SheetLayout {
     /**
-     * The width of each column of the first sheet, in characters, from column A. Each width is more than 0 and not more than 255.
-     * With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width.
+     * The width of each column, in characters, from column A. Each width is more than 0 and not more than 255.
+     * With fixed widths, the writer does not calculate the widths and does not hold back rows. Columns without a width get the Excel default width.
      */
     columnWidths?: readonly number[]
+    /** Settings for each column, from column A: `width`, `wrap` and `verticalAlign`. A `width` here replaces the same entry of `columnWidths`. */
+    columns?: readonly (ColumnOptions | undefined)[]
+    /** The number of top rows that stay on the screen when you scroll. */
+    freezeRows?: number
+    /** Adds filter buttons to the last header row, over all columns and rows of the sheet. */
+    autoFilter?: boolean
+    /** The maximum row height in points, from 15 to 409.5. The default is 409.5. */
+    maxRowHeight?: number
+}
+
+export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout {
+    /** The name of the sheet. The default is "Sheet1". */
+    sheetName?: string
     /** The number of rows that the writer uses to calculate the column widths. The default is 1000. */
     widthSampleRows?: number
     /** The number of data rows that you expect. If this number is more than the sheet limit, the writer fails before it writes data. */
@@ -31,13 +46,22 @@ export interface XlsxWriteResult {
     sheets: SheetSummary[]
 }
 
-export interface AddSheetOptions {
+export interface AddSheetOptions extends SheetLayout {
     /** The tab position, from 0. The default is after the last tab. */
     position?: number
     /** The number of data rows that you expect in this sheet. If this number is more than the sheet limit, the export stops. */
     expectedRows?: number
-    /** The width of each column of this sheet, in characters, from column A. Without this option, the writer calculates the widths from the first rows. */
-    columnWidths?: readonly number[]
+}
+
+const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight'] as const
+
+function sheetLayout(options: SheetLayout, fallback: SheetLayout | undefined): SheetLayoutOptions {
+    const layout: SheetLayoutOptions = {}
+    for (const key of LAYOUT_KEYS) {
+        const value = options[key] ?? fallback?.[key]
+        if (value !== undefined) (layout as Record<string, unknown>)[key] = value
+    }
+    return layout
 }
 
 /**
@@ -105,6 +129,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             const rows = asHeaderRows(typeof header === 'string' || header instanceof HtmlFragment ? parseHtmlRows(header) : header)
             assertExpectedRows(this.expectedRows === undefined ? undefined : this.expectedRows + rows.length, this.maxRows)
             await this.addRows(rows)
+            this.writer.markHeaderRows()
         })
     }
 
@@ -124,8 +149,8 @@ class StreamingXlsxWriter implements XlsxWriter {
             assertExpectedRows(options.expectedRows, this.maxRows)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
-            const columnWidths = namesFirstSheet ? options.columnWidths ?? this.options.columnWidths : options.columnWidths
-            this.writer.startSheet(name, { position: options.position, columnWidths })
+            const layout = sheetLayout(options, namesFirstSheet ? this.options : undefined)
+            this.writer.startSheet(name, { ...layout, position: options.position })
             this.layout = new TableLayout(this.writer, this.options)
             this.headerWritten = false
             this.dataWritten = false
@@ -189,7 +214,7 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     const maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
     assertExpectedRows(options.expectedRows, maxRows)
     if (options.sheetName !== undefined) assertSheetName(options.sheetName)
-    assertColumnWidths(options.columnWidths)
+    assertSheetLayout(options)
     const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)
     return new StreamingXlsxWriter(sink, options, maxRows)
 }

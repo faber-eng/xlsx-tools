@@ -9,6 +9,24 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.10.0 (2026-12-13)
+
+This version adds layout options for each sheet. Without the new options, the output is the same as before.
+
+### Added
+
+- `freezeRows` keeps the top rows on the screen when you scroll.
+- `autoFilter` adds filter buttons to the last header row. It also adds the hidden `_xlnm._FilterDatabase` name that Excel uses for a filter.
+- `columns` sets `width`, `wrap` and `verticalAlign` for each column.
+- `maxRowHeight` sets the maximum row height.
+- The CSS properties `white-space` and `vertical-align`.
+- All options work in `createXlsxWriter` and in `addSheet`.
+
+### Changed
+
+- **With `columnWidths` or `columns`, the row height comes from the width of each column.** Before, the writer counted 30 characters for each line in all columns. Now it counts the characters that fit in the column, and each line break starts a new line. A cell that does not wrap has one line.
+  What to do: nothing, unless you use `columnWidths` and want the old heights. Set `maxRowHeight` to stop very high rows.
+
 ## 0.9.0 (2026-12-13)
 
 This version adds fixed column widths. You do not have to change your code.

@@ -1,6 +1,7 @@
 import { escapeXml } from './xml'
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'none'
+export type VerticalAlign = 'top' | 'center' | 'bottom'
 
 export interface CellStyle {
     backgroundColor?: string
@@ -12,6 +13,10 @@ export interface CellStyle {
     borderStyle?: BorderStyle
     /** An Excel number format, for example `#,##0.00` or `yyyy-mm-dd`. */
     numberFormat?: string
+    /** `false` keeps the text on one line. The default is `true`. */
+    wrapText?: boolean
+    /** The vertical position of the text in the cell. The default is `center`. */
+    verticalAlign?: VerticalAlign
 }
 
 export const DEFAULT_FONT_SIZE = 11
@@ -81,7 +86,7 @@ function styleKey(style: CellStyle | undefined): string {
     if (!style) return ''
     return [
         style.backgroundColor, style.textAlign, style.fontSize, style.fontWeight,
-        style.color, style.borderColor, style.borderStyle, style.numberFormat
+        style.color, style.borderColor, style.borderStyle, style.numberFormat, style.wrapText, style.verticalAlign
     ].map(value => value ?? '').join('|')
 }
 
@@ -109,12 +114,14 @@ export class StyleRegistry {
         const fillId = this.fills.indexOf(fillXml(style))
         const borderId = this.borders.indexOf(borderXml(style))
         const horizontal = escapeXml(style?.textAlign ?? 'center')
+        const vertical = escapeXml(style?.verticalAlign ?? 'center')
+        const wrapText = style?.wrapText === false ? '0' : '1'
         const numberFormatId = this.numberFormatId(style?.numberFormat)
         const applyNumberFormat = numberFormatId === 0 ? '' : ' applyNumberFormat="1"'
         const index = this.cellFormats.indexOf(
             `<xf numFmtId="${numberFormatId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"`
             + ` applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${applyNumberFormat}>`
-            + `<alignment horizontal="${horizontal}" vertical="center" wrapText="1"/></xf>`
+            + `<alignment horizontal="${horizontal}" vertical="${vertical}" wrapText="${wrapText}"/></xf>`
         )
         this.indexByStyleKey.set(key, index)
         return index

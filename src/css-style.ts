@@ -154,6 +154,18 @@ function applyDeclaration(styles: CellStyle, property: string, value: string): v
             if (borderStyle) styles.borderStyle = borderStyle
             break
         }
+        case 'white-space': {
+            const keyword = value.toLowerCase()
+            if (keyword === 'nowrap' || keyword === 'pre') styles.wrapText = false
+            else if (keyword === 'normal' || keyword === 'pre-wrap' || keyword === 'pre-line' || keyword === 'break-spaces') styles.wrapText = true
+            break
+        }
+        case 'vertical-align': {
+            const keyword = value.toLowerCase()
+            if (keyword === 'top' || keyword === 'bottom') styles.verticalAlign = keyword
+            else if (keyword === 'middle') styles.verticalAlign = 'center'
+            break
+        }
     }
 }
 

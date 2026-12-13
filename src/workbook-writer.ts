@@ -1,14 +1,15 @@
 import { Zip, ZipDeflate, strToU8 } from 'fflate'
 import { ByteSink } from './byte-sink'
-import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry } from './style-registry'
-import { cellReference, escapeXml } from './xml'
+import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
+import { cellReference, columnName, escapeXml } from './xml'
 
 export const EXCEL_MAX_ROWS = 1048576
 export const DEFAULT_WIDTH_SAMPLE_ROWS = 1000
 
 const PENDING_FLUSH_LENGTH = 64 * 1024
 const MIN_ROW_HEIGHT = 15
-const MAX_ROW_HEIGHT = 409.5
+export const MAX_ROW_HEIGHT = 409.5
+const DEFAULT_COLUMN_WIDTH = 8.43
 export const MAX_CELL_TEXT_LENGTH = 32767
 const CHARACTERS_PER_LINE = 30
 const LINE_HEIGHT_FACTOR = 1.2
@@ -21,26 +22,99 @@ export interface GridCell {
     style?: CellStyle
 }
 
-export interface WorkbookWriterOptions {
-    sheetName?: string
+export interface ColumnOptions {
+    /** The width of the column, in characters. */
+    width?: number
+    /** `false` keeps the text of the column on one line, and the text does not make the row higher. */
+    wrap?: boolean
+    /** The vertical position of the text. The default is `center`. */
+    verticalAlign?: VerticalAlign
+}
+
+export interface SheetLayoutOptions {
     columnWidths?: readonly number[]
+    columns?: readonly (ColumnOptions | undefined)[]
+    freezeRows?: number
+    autoFilter?: boolean
+    maxRowHeight?: number
+}
+
+export interface WorkbookWriterOptions extends SheetLayoutOptions {
+    sheetName?: string
     widthSampleRows?: number
     maxRows?: number
 }
 
-export interface SheetOptions {
+export interface SheetOptions extends SheetLayoutOptions {
     position?: number
-    columnWidths?: readonly number[]
+}
+
+const VERTICAL_ALIGNS: readonly string[] = ['top', 'center', 'bottom']
+
+function assertColumns(columns: readonly (ColumnOptions | undefined)[] | undefined): void {
+    if (columns === undefined) return
+    if (!Array.isArray(columns)) throw new Error('columns must be an array')
+    for (let index = 0; index < columns.length; index++) {
+        const column = columns[index]
+        if (column === undefined || column === null) continue
+        if (column.width !== undefined) assertColumnWidths([column.width], index)
+        if (column.wrap !== undefined && typeof column.wrap !== 'boolean') throw new Error(`Column ${index + 1}: wrap must be true or false`)
+        if (column.verticalAlign !== undefined && !VERTICAL_ALIGNS.includes(column.verticalAlign)) {
+            throw new Error(`Column ${index + 1}: verticalAlign must be "top", "center" or "bottom"`)
+        }
+    }
+}
+
+export function assertSheetLayout(options: SheetLayoutOptions): void {
+    assertColumnWidths(options.columnWidths)
+    assertColumns(options.columns)
+    const freezeRows = options.freezeRows
+    if (freezeRows !== undefined && (!Number.isInteger(freezeRows) || freezeRows < 0 || freezeRows >= EXCEL_MAX_ROWS)) {
+        throw new Error(`freezeRows must be a whole number from 0 to ${EXCEL_MAX_ROWS - 1}`)
+    }
+    const maxRowHeight = options.maxRowHeight
+    if (maxRowHeight !== undefined && (typeof maxRowHeight !== 'number' || !(maxRowHeight >= MIN_ROW_HEIGHT && maxRowHeight <= MAX_ROW_HEIGHT))) {
+        throw new Error(`maxRowHeight must be a number from ${MIN_ROW_HEIGHT} to ${MAX_ROW_HEIGHT}`)
+    }
+}
+
+function fixedColumnWidths(options: SheetLayoutOptions): (number | undefined)[] | undefined {
+    const columns = options.columns
+    let hasColumnWidth = false
+    if (columns) {
+        for (const column of columns) {
+            if (column?.width !== undefined) hasColumnWidth = true
+        }
+    }
+    if (!options.columnWidths && !hasColumnWidth) return undefined
+    const widths: (number | undefined)[] = options.columnWidths ? [...options.columnWidths] : []
+    if (columns) {
+        for (let index = 0; index < columns.length; index++) {
+            const width = columns[index]?.width
+            if (width !== undefined) widths[index] = width
+        }
+    }
+    return widths
+}
+
+function columnStyleOverrides(columns: readonly (ColumnOptions | undefined)[] | undefined): (ColumnOptions | undefined)[] {
+    const overrides: (ColumnOptions | undefined)[] = []
+    if (!columns) return overrides
+    for (let index = 0; index < columns.length; index++) {
+        const column = columns[index]
+        if (column && (column.wrap !== undefined || column.verticalAlign !== undefined)) overrides[index] = column
+    }
+    return overrides
 }
 
 export const MAX_COLUMN_WIDTH = 255
 
-export function assertColumnWidths(widths: readonly number[] | undefined): void {
+export function assertColumnWidths(widths: readonly number[] | undefined, firstIndex = 0): void {
     if (widths === undefined) return
     for (let index = 0; index < widths.length; index++) {
         const width = widths[index]
         if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0 || width > MAX_COLUMN_WIDTH) {
-            throw new Error(`Column width ${index + 1} must be a number more than 0 and not more than ${MAX_COLUMN_WIDTH}`)
+            throw new Error(`Column width ${firstIndex + index + 1} must be a number more than 0 and not more than ${MAX_COLUMN_WIDTH}`)
         }
     }
 }
@@ -66,6 +140,7 @@ interface SheetRecord {
     name: string
     sheetId: number
     rows: number
+    filterRange?: string
 }
 
 interface OpenSheet {
@@ -74,6 +149,14 @@ interface OpenSheet {
     merges: string[]
     sampleRows: GridCell[][] | undefined
     pending: string
+    fixedWidths: (number | undefined)[] | undefined
+    rowWidths: (number | undefined)[] | undefined
+    columnOverrides: (ColumnOptions | undefined)[]
+    columnStyleIndexes: Map<number, number>[]
+    maxRowHeight: number
+    autoFilter: boolean
+    headerRows: number
+    columnCount: number
 }
 
 const xmlDeclaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -84,6 +167,17 @@ const worksheetContentType = 'application/vnd.openxmlformats-officedocument.spre
 
 function sheetTarget(sheetId: number): string {
     return `worksheets/sheet${sheetId}.xml`
+}
+
+function filterDefinedNames(tabs: SheetRecord[]): string {
+    let names = ''
+    for (let index = 0; index < tabs.length; index++) {
+        const tab = tabs[index]
+        if (!tab.filterRange) continue
+        const sheetName = `'${tab.name.replace(/'/g, "''")}'`
+        names += `<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">${escapeXml(sheetName)}!${tab.filterRange}</definedName>`
+    }
+    return names ? `<definedNames>${names}</definedNames>` : ''
 }
 
 function workbookParts(tabs: SheetRecord[]): [string, string][] {
@@ -99,6 +193,7 @@ function workbookParts(tabs: SheetRecord[]): [string, string][] {
         ['xl/workbook.xml', xmlDeclaration
             + `<workbook xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`
             + `<sheets>${sheetElements}</sheets>`
+            + filterDefinedNames(tabs)
             + '</workbook>'],
         ['xl/_rels/workbook.xml.rels', xmlDeclaration
             + `<Relationships xmlns="${packageRelationshipNamespace}">`
@@ -134,6 +229,14 @@ function cellText(value: string | number): string {
     return text.length > MAX_CELL_TEXT_LENGTH ? text.slice(0, MAX_CELL_TEXT_LENGTH) : text
 }
 
+function frozenPaneXml(rows: number): string {
+    const topLeftCell = `A${rows + 1}`
+    return '<sheetViews><sheetView workbookViewId="0">'
+        + `<pane ySplit="${rows}" topLeftCell="${topLeftCell}" activePane="bottomLeft" state="frozen"/>`
+        + `<selection pane="bottomLeft" activeCell="${topLeftCell}" sqref="${topLeftCell}"/>`
+        + '</sheetView></sheetViews>'
+}
+
 const INVALID_SHEET_NAME_CHARACTERS = /[[\]:*?/\\]/
 
 export function assertSheetName(name: string): void {
@@ -154,15 +257,51 @@ function assertSheetPosition(position: number): void {
     }
 }
 
-export function rowHeight(cells: GridCell[]): number {
+export function rowHeight(cells: GridCell[], maxRowHeight = MAX_ROW_HEIGHT): number {
     let height = MIN_ROW_HEIGHT
     for (const cell of cells) {
         const length = displayLength(cell)
         if (length === 0) continue
         const lineHeight = (cell.style?.fontSize ?? DEFAULT_FONT_SIZE) * LINE_HEIGHT_FACTOR
-        height = Math.max(height, lineHeight, Math.ceil(length / CHARACTERS_PER_LINE) * lineHeight)
+        const lines = cell.style?.wrapText === false ? 1 : Math.ceil(length / CHARACTERS_PER_LINE)
+        height = Math.max(height, lineHeight, lines * lineHeight)
     }
-    return Math.min(height, MAX_ROW_HEIGHT)
+    return Math.min(height, maxRowHeight)
+}
+
+function wrappedLineCount(text: string, charactersPerLine: number): number {
+    let lines = 0
+    let lineStart = 0
+    while (lineStart <= text.length) {
+        let lineEnd = text.indexOf('\n', lineStart)
+        if (lineEnd < 0) lineEnd = text.length
+        lines += Math.max(1, Math.ceil((lineEnd - lineStart) / charactersPerLine))
+        lineStart = lineEnd + 1
+    }
+    return lines
+}
+
+export function rowHeightForWidths(
+    cells: GridCell[],
+    widths: readonly (number | undefined)[],
+    columns: readonly (ColumnOptions | undefined)[],
+    maxRowHeight = MAX_ROW_HEIGHT
+): number {
+    let height = MIN_ROW_HEIGHT
+    for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
+        const cell = cells[columnIndex]
+        if (displayLength(cell) === 0) continue
+        const lineHeight = (cell.style?.fontSize ?? DEFAULT_FONT_SIZE) * LINE_HEIGHT_FACTOR
+        const wrap = cell.style?.wrapText ?? columns[columnIndex]?.wrap ?? true
+        let lines = 1
+        if (wrap && typeof cell.value === 'string') {
+            const charactersPerLine = Math.max(1, Math.floor(widths[columnIndex] ?? DEFAULT_COLUMN_WIDTH))
+            lines = wrappedLineCount(cell.value, charactersPerLine)
+        }
+        height = Math.max(height, lines * lineHeight)
+        if (height >= maxRowHeight) return maxRowHeight
+    }
+    return Math.min(height, maxRowHeight)
 }
 
 export function columnWidths(rows: GridCell[][]): number[] {
@@ -185,7 +324,7 @@ export class WorkbookStreamWriter {
     private readonly styles = new StyleRegistry()
     private readonly tabs: SheetRecord[] = []
     private readonly defaultSheetName: string
-    private readonly defaultColumnWidths: readonly number[] | undefined
+    private readonly defaultLayout: SheetLayoutOptions
     private readonly widthSampleRows: number
     private readonly maxRows: number
     private sheet: OpenSheet | undefined
@@ -196,8 +335,14 @@ export class WorkbookStreamWriter {
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
-        assertColumnWidths(options.columnWidths)
-        this.defaultColumnWidths = options.columnWidths
+        assertSheetLayout(options)
+        this.defaultLayout = {
+            columnWidths: options.columnWidths,
+            columns: options.columns,
+            freezeRows: options.freezeRows,
+            autoFilter: options.autoFilter,
+            maxRowHeight: options.maxRowHeight
+        }
         this.widthSampleRows = Math.max(1, options.widthSampleRows ?? DEFAULT_WIDTH_SAMPLE_ROWS)
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
 
@@ -240,7 +385,7 @@ export class WorkbookStreamWriter {
         }
         const position = options.position ?? this.tabs.length
         assertSheetPosition(position)
-        assertColumnWidths(options.columnWidths)
+        assertSheetLayout(options)
 
         this.closeSheet()
         this.createdSheets++
@@ -248,10 +393,32 @@ export class WorkbookStreamWriter {
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
         const entry = new ZipDeflate(`xl/${sheetTarget(record.sheetId)}`, { level: 6 })
         this.zip.add(entry)
-        const sheet: OpenSheet = { record, entry, merges: [], sampleRows: [], pending: '' }
+        const fixedWidths = fixedColumnWidths(options)
+        const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
+        const sheet: OpenSheet = {
+            record,
+            entry,
+            merges: [],
+            sampleRows: [],
+            pending: '',
+            fixedWidths,
+            rowWidths: usesColumnLayout ? [] : undefined,
+            columnOverrides: columnStyleOverrides(options.columns),
+            columnStyleIndexes: [],
+            maxRowHeight: options.maxRowHeight ?? MAX_ROW_HEIGHT,
+            autoFilter: options.autoFilter === true,
+            headerRows: 0,
+            columnCount: 0
+        }
         this.sheet = sheet
         this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
-        if (options.columnWidths) this.startSheetData(sheet, options.columnWidths)
+        if (options.freezeRows) this.append(frozenPaneXml(options.freezeRows))
+        if (fixedWidths) this.startSheetData(sheet)
+    }
+
+    markHeaderRows(): void {
+        const sheet = this.sheet
+        if (sheet) sheet.headerRows = sheet.record.rows
     }
 
     assertCanWrite(additionalRows: number): void {
@@ -312,7 +479,7 @@ export class WorkbookStreamWriter {
 
     private openSheet(): OpenSheet {
         this.assertOpen()
-        if (!this.sheet) this.startSheet(this.defaultSheetName, { columnWidths: this.defaultColumnWidths })
+        if (!this.sheet) this.startSheet(this.defaultSheetName, this.defaultLayout)
         return this.currentSheet()
     }
 
@@ -333,6 +500,12 @@ export class WorkbookStreamWriter {
         if (sheet.sampleRows) this.startSheetData(sheet)
 
         this.append('</sheetData>')
+        if (sheet.autoFilter && sheet.record.rows > 0 && sheet.columnCount > 0) {
+            const firstRow = Math.min(Math.max(sheet.headerRows, 1), sheet.record.rows)
+            const lastColumn = columnName(sheet.columnCount - 1)
+            this.append(`<autoFilter ref="A${firstRow}:${lastColumn}${sheet.record.rows}"/>`)
+            sheet.record.filterRange = `$A$${firstRow}:$${lastColumn}$${sheet.record.rows}`
+        }
         if (sheet.merges.length > 0) {
             this.append(`<mergeCells count="${sheet.merges.length}">`)
             for (const merge of sheet.merges) this.append(`<mergeCell ref="${merge}"/>`)
@@ -343,14 +516,20 @@ export class WorkbookStreamWriter {
         this.sheet = undefined
     }
 
-    private startSheetData(sheet: OpenSheet, fixedWidths?: readonly number[]): void {
+    private startSheetData(sheet: OpenSheet): void {
         const rows = sheet.sampleRows ?? []
         sheet.sampleRows = undefined
 
-        const widths = fixedWidths ?? columnWidths(rows)
-        if (widths.length > 0) {
+        const widths: (number | undefined)[] = sheet.fixedWidths ?? columnWidths(rows)
+        if (sheet.rowWidths) sheet.rowWidths = widths
+        let hasWidth = false
+        for (const width of widths) {
+            if (width !== undefined) hasWidth = true
+        }
+        if (hasWidth) {
             this.append('<cols>')
             for (let index = 0; index < widths.length; index++) {
+                if (widths[index] === undefined) continue
                 this.append(`<col min="${index + 1}" max="${index + 1}" width="${widths[index]}" customWidth="1"/>`)
             }
             this.append('</cols>')
@@ -360,11 +539,16 @@ export class WorkbookStreamWriter {
     }
 
     private appendRow(cells: GridCell[], rowIndex: number): void {
-        let xml = `<row r="${rowIndex + 1}" ht="${rowHeight(cells)}" customHeight="1">`
+        const sheet = this.currentSheet()
+        if (cells.length > sheet.columnCount) sheet.columnCount = cells.length
+        const height = sheet.rowWidths
+            ? rowHeightForWidths(cells, sheet.rowWidths, sheet.columnOverrides, sheet.maxRowHeight)
+            : rowHeight(cells, sheet.maxRowHeight)
+        let xml = `<row r="${rowIndex + 1}" ht="${height}" customHeight="1">`
         for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
             const cell = cells[columnIndex]
             const reference = cellReference(rowIndex, columnIndex)
-            const styleIndex = this.styles.indexOf(cell.style)
+            const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
             const value = cell.value
             if (value === null || value === '') {
                 xml += `<c r="${reference}" s="${styleIndex}"/>`
@@ -377,6 +561,26 @@ export class WorkbookStreamWriter {
             }
         }
         this.append(xml + '</row>')
+    }
+
+    private cellStyleIndex(sheet: OpenSheet, style: CellStyle | undefined, columnIndex: number): number {
+        const baseIndex = this.styles.indexOf(style)
+        const column = sheet.columnOverrides[columnIndex]
+        if (!column) return baseIndex
+        let indexes = sheet.columnStyleIndexes[columnIndex]
+        if (!indexes) {
+            indexes = new Map()
+            sheet.columnStyleIndexes[columnIndex] = indexes
+        }
+        const cached = indexes.get(baseIndex)
+        if (cached !== undefined) return cached
+        const index = this.styles.indexOf({
+            ...style,
+            wrapText: style?.wrapText ?? column.wrap,
+            verticalAlign: style?.verticalAlign ?? column.verticalAlign
+        })
+        indexes.set(baseIndex, index)
+        return index
     }
 
     private append(xml: string): void {

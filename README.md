@@ -115,6 +115,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 |---|---|---|
 | `sheetName` | `"Sheet1"` | The name of the first sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
 | `columnWidths` | none | The width of each column of the first sheet, in characters, from column A. For example `[8, 40]`. Each width is more than 0 and not more than 255. With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width. |
+| `columns`, `freezeRows`, `autoFilter`, `maxRowHeight` | none | See [Sheet layout](#sheet-layout). |
 | `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. |
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
@@ -129,6 +130,8 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `addSheet(name, options?)` | Completes the open sheet and starts a new sheet. See [More than one sheet](#more-than-one-sheet). |
 | `end()` | Completes the file. Returns `{ rows, sheets }`. `rows` is the number of rows in all sheets. `sheets` gives the name and the number of rows of each sheet, in tab order. |
 | `abort(error?)` | Stops the export. Removes the partial file, or destroys the stream with `error`. The reader of the stream gets the error, not a complete file. |
+
+**Note about streams:** `end()` waits until the reader takes all the data. If the reader stops, for example after an upload fails, `end()` does not resolve. Listen for the upload error and call `abort(error)`.
 | `rowCount` | The number of rows in the open sheet, with the header. |
 | `remainingRows` | The number of rows that the open sheet can still hold. |
 
@@ -155,7 +158,7 @@ await writer.end()
 | Option | Default | What it does |
 |---|---|---|
 | `position` | after the last tab | The tab position, from 0. `0` puts the tab first. |
-| `columnWidths` | calculated | The width of each column of this sheet, in characters, from column A. |
+| `columnWidths`, `columns`, `freezeRows`, `autoFilter`, `maxRowHeight` | none | The layout of this sheet. See [Sheet layout](#sheet-layout). |
 | `expectedRows` | none | The number of data rows that you expect in this sheet. If the rows do not fit, the export stops. |
 
 Rules:
@@ -168,6 +171,37 @@ Rules:
 - An error in `addSheet`, for example a name that is already used, stops the export and removes the partial file.
 
 To export more than 1,048,576 rows into one file, start a new sheet before the limit. Use `remainingRows`. See [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets).
+
+### Sheet layout
+
+Use these options in `createXlsxWriter` for the first sheet, and in `addSheet` for a new sheet. If you call `addSheet` before the first row, the first sheet keeps the options of `createXlsxWriter` that `addSheet` does not set.
+
+```ts
+const writer = createXlsxWriter(output, {
+    freezeRows: 1,
+    autoFilter: true,
+    maxRowHeight: 120,
+    columns: [
+        { width: 30, verticalAlign: 'top' },
+        { width: 40, wrap: false }
+    ]
+})
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `columns` | none | Settings for each column, from column A. `width` is the width in characters, from more than 0 to 255. `wrap: false` keeps the text on one line, and the text does not make the row higher. `verticalAlign` is `top`, `center` or `bottom`. Use `undefined` for a column without settings. |
+| `columnWidths` | none | The width of each column, from column A. A `width` in `columns` replaces the same entry. |
+| `freezeRows` | `0` | The number of top rows that stay on the screen when you scroll. Use the number of header rows. |
+| `autoFilter` | `false` | Adds filter buttons to the last header row. The filter covers all columns and all rows of the sheet. |
+| `maxRowHeight` | `409.5` | The maximum row height in points, from 15 to 409.5. |
+
+Row height:
+
+- Without `columns` and `columnWidths`, the row height is the same as in 0.9.0. The writer counts 30 characters for each line.
+- With `columns` or `columnWidths`, the writer uses the width of each column. A text of 100 characters in a column with a width of 20 gets 5 lines. Each line break in the text starts a new line. A column without a width uses the Excel default width of 8.43.
+- A cell with `wrap: false`, or with the CSS `white-space: nowrap`, has one line.
+- The CSS of a cell has priority over the settings of its column.
 
 ### `html` and `escapeHtml(value)`
 
@@ -287,6 +321,8 @@ Put CSS in the `style` attribute of `<td>`, `<th>` or `<tr>`. A style on `<tr>` 
 | `border` | For example `1px solid #333333` |
 | `border-color` | A color |
 | `border-style` | `thin`, `medium`, `thick`, `none`, `solid`, `hidden` |
+| `white-space` | `nowrap` and `pre` keep the text on one line. `normal`, `pre-wrap`, `pre-line` and `break-spaces` wrap the text. |
+| `vertical-align` | `top`, `middle`, `bottom` |
 
 Classes: `text-left`, `text-center`, `text-right`, `bold`, `font-bold`, `font-normal`, `border-none`.
 
@@ -335,6 +371,10 @@ cp node_modules/@faber-eng/xlsx-tools/skills/xlsx-tools/SKILL.md .claude/skills/
 ```
 
 Other agents can read the same file. It is a Markdown file.
+
+## Upgrade from 0.9
+
+No changes are necessary for most exports. If you use `columnWidths`, the row heights now come from the column widths. Text in a wide column gets fewer lines. Text in a narrow column gets more lines. To stop very high rows, set `maxRowHeight`.
 
 ## Upgrade from 0.7
 

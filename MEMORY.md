@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [Sheet layout options](memory/2026-12-13-sheet-layout-options.md) — `freezeRows`, `autoFilter`, `columns`, `maxRowHeight`. Width-aware row height only with column options.
 - [Fixed column widths and abort errors](memory/2026-12-13-fixed-widths-and-abort-errors.md) — `columnWidths` turns off the width sample. `abort` destroys the output with the error.
 - [The header declares the cell types](memory/2026-12-05-typed-cells-declared-in-header.md) — `data-type` on a `<th>` sets the column type. Values are text by default.
 - [The writer completes one sheet at a time](memory/2026-12-05-sheets-in-write-order.md) — `addSheet` completes the open sheet. `position` sets the tab order.

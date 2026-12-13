@@ -42,7 +42,7 @@
         "export",
         "nodejs"
     ],
-    "author": "",
+    "author": "Faber Engineering",
     "license": "MIT",
     "publishConfig": {
         "access": "public"

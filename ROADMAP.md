@@ -37,8 +37,8 @@ flowchart TB
 - Safe memory use for bad input and for slow outputs.
 - A Go version with the same output: [`xlsx-tools-go`](https://github.com/faber-eng/xlsx-tools-go).
 - Step 1: formulas, links, dropdown lists and `writeObjects`, in npm 0.14 and Go 0.5. Merged cells have a limit and use 12 bytes each.
-- Step 3: conversion between `.xlsx` and CSV or JSON with streams, and the command `xlsx-tools`, in npm 0.17. Each input buffer has a hard limit.
 - Step 2: a streaming `.xlsx` reader in npm 0.15 and Go 0.6 (`readRows`, `readObjects`, `openWorkbook`). It reads 1,000,000 rows in less than 8 seconds with flat memory. Each table in memory has a hard limit.
+- Step 3: conversion between `.xlsx` and CSV or JSON with streams, and the command `xlsx-tools`, in npm 0.17 and Go 0.7. Each input buffer has a hard limit. 1,000,000 rows convert in about 7 seconds in npm and 3 seconds in Go.
 
 ## Next steps
 

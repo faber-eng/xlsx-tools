@@ -129,7 +129,27 @@ await writer.writeChunk(summaryRowsHtml)
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`). To set each width, use `columnWidths: [8, 40]` in `createXlsxWriter` or `addSheet`. The unit is characters, as in Excel.
 - A row with no cells is not written. For an empty row, write one empty cell.
-- The library writes files. It does not read them. It does not add images or charts. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
+- The library writes and reads `.xlsx` files. It does not read `.xls` files. It does not add images or charts. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
+
+## Read files
+
+```ts
+import { readRows, readObjects, openWorkbook, XlsxReadError } from '@faber-eng/xlsx-tools'
+
+for await (const row of readRows('in.xlsx', { sheet: 'Orders' })) {
+    row.number   // the Excel row number, from 1
+    row.values   // string | number | boolean | Date | null, index 0 is column A
+}
+for await (const order of readObjects('in.xlsx')) { /* keys from the header row */ }
+```
+
+- `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. The reader copies a `Readable` to a temporary file. It removes the file at the end, on `break` and on error.
+- Always use `for await`. Do not collect all rows in an array: memory then grows with the file.
+- `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
+- Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
+- A formula cell gives its saved result. The reader gives no formula text.
+- A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
+- Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 16,384 cells in a row, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. The shared string table has its own size limit. The reader does not open `.xls` files or files with a password.
 
 ## More
 

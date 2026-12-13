@@ -1,11 +1,12 @@
 # @faber-eng/xlsx-tools
 
-Make Excel (`.xlsx`) files from HTML tables in Node.js.
+Make Excel (`.xlsx`) files from HTML tables in Node.js, and read large `.xlsx` files row by row.
 
 - **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
 - **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 8 seconds. Memory use does not grow with the number of rows.
 - **Numbers and dates.** Declare the type in the header. Excel can then calculate with the values.
 - **Formulas, links and dropdown lists.** Write `SUM` formulas, clickable links and Excel lists, from HTML or from objects.
+- **Read large files.** `for await (const row of readRows(file))` reads 1,000,000 rows with flat memory. See [Read files](#read-files).
 - **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
 - **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
@@ -303,6 +304,116 @@ import XlsxTools from '@faber-eng/xlsx-tools'
 await XlsxTools.convert(html, 'report.xlsx')
 ```
 
+## Read files
+
+The reader streams an `.xlsx` file. It gives one row at a time. Memory does not grow with the number of rows.
+
+```ts
+import { readRows, readObjects, openWorkbook } from '@faber-eng/xlsx-tools'
+
+for await (const row of readRows('in.xlsx', { sheet: 'Orders' })) {
+    row.number   // the Excel row number, from 1
+    row.values   // string | number | boolean | Date | null. Index 0 is column A.
+}
+
+for await (const order of readObjects('in.xlsx')) {
+    console.log(order.Name, order.Amount)   // the keys come from the header row
+}
+
+const workbook = await openWorkbook(buffer)
+try {
+    console.log(workbook.sheets)            // [{ name, index, state }]
+    for await (const row of workbook.rows('Orders')) { /* ... */ }
+} finally {
+    await workbook.close()
+}
+```
+
+The signatures:
+
+```ts
+readRows(source: XlsxSource, options?: ReadRowsOptions): AsyncGenerator<ReadRow>
+readObjects(source: XlsxSource, options?: ReadObjectsOptions): AsyncGenerator<ReadObject>
+openWorkbook(source: XlsxSource): Promise<XlsxWorkbook>
+```
+
+`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory.
+
+A `break`, a `return` or an error closes the file and all streams. Use `for await`. Do not put all rows into one array, because then memory grows with the file.
+
+### Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `sheet` | the first sheet | The sheet name or the sheet index from 0. An unknown sheet causes an error that lists the names. |
+| `dates` | `true` | A number with a date format becomes a `Date`. With `false`, you get the serial number. |
+| `dateTimeZone` | `'local'` | `'local'` or `'utc'`. The same meaning as in the writer, so write and read give the same `Date`. |
+| `blankRows` | `false` | With `true`, rows that are not in the file come as empty rows, so `row.number` has no gaps. |
+| `maxSharedStringBytes` | 268,435,456 | The limit for the shared string table. See below. |
+| `headerRow` | the first row with a value | `readObjects` only. The row number of the header. |
+
+### Values
+
+| In the file | You get |
+|---|---|
+| Text (shared, inline or formula text) | `string` |
+| Number | `number` |
+| Number with a date or time format | `Date` (or the number, with `dates: false`) |
+| `TRUE` or `FALSE` | `boolean` |
+| Error such as `#DIV/0!` | the error text as a `string` |
+| Formula | the result that the file saved. The reader gives no formula text. |
+| Empty cell | `null` |
+
+A row has no empty cells at its end. A time without a date gives a `Date` on 1899-12-30. The 1904 date system works. The reader decodes `_x000D_` escapes and the 5 XML names and numeric references. It does not accept a DTD or custom entities.
+
+`readObjects` uses the header row for the keys. An empty header gives the column letter, for example `C`. A duplicate header gives `name_2`, `name_3`. Cells after the last header are not in the object. The reader skips rows before the header and rows with no value.
+
+### Errors
+
+All errors are `XlsxReadError`. Its `code` is one of `NOT_ZIP`, `BAD_ZIP`, `ENCRYPTED`, `MISSING_PART`, `BAD_XML`, `BAD_VALUE`, `LIMIT`, `UNSUPPORTED`, `UNKNOWN_SHEET`, `CLOSED` and `IO`. An encrypted file or an old `.xls` file causes the message `The file is encrypted or is an .xls file`. The reader checks the CRC-32 of each part that it reads to the end. A damaged part causes `BAD_ZIP`. If your loop stops early, the reader does not check the rest of the part.
+
+### Memory of the reader
+
+The reader holds one block of 64 KiB of the sheet and the rows of that block. The reader takes the next block when your loop asks for the next row, so a slow loop does not make a queue. These parts stay in memory until the sheet or the file ends. Each has a size and a hard limit. Past a limit, the reader stops with an `XlsxReadError`.
+
+| What | Size | Limit |
+|---|---|---|
+| Shared strings, until `close()` (for `readRows`: until the loop ends) | 2 bytes for each character and 6 bytes for each string, counted. About 53 bytes for each string of 60 characters, measured | `maxSharedStringBytes`, 256 MiB |
+| Cell styles | 1 byte for each style | 1,000,000 styles, 65,536 number formats |
+| Zip directory | about 114 bytes for each entry (20,000 entries use 2.3 MB) | 20,000 entries |
+| Sheet list and relationships | small | 4,096 sheets, 8,192 relationships |
+| One XML token (text, attribute) | kept only when incomplete at the end of a block | 1,048,576 characters |
+| One row | the cells of the row | 16,384 cells |
+| One zip entry | none: inflated in blocks | stops when it inflates past its declared size |
+
+The packed shared string table is smaller than an array of strings. 1,000,000 different strings of about 60 characters use 50 MB, against 71 MB for an array of JS strings. Strings of 7 characters use 13 MB, against 33 MB. We measured both with `process.memoryUsage()` after a garbage collection. The limit counts 2 bytes for each character, so it is higher than the real use for text with Latin-1 characters only.
+
+A file with many different strings needs memory for them. Set `maxSharedStringBytes` higher only when you have the memory. The tests read 200,000 rows with a 48 MB heap limit, with a fast and with a slow loop. In the slow loop, memory does not grow.
+
+### Speed
+
+`bench/compare/read.js` reads a file with 1,000,000 rows and 5 columns. Each number is the median of 3 runs on Windows 10 with Node.js 26. Run it with `node bench/compare/read.js all`.
+
+Input from our writer (text in the cells, no shared strings):
+
+| Runner | 100,000 rows | Peak RSS | 1,000,000 rows | Peak RSS |
+|---|---|---|---|---|
+| `readRows` (this library) | 0.85 s | 70 MB | 7.79 s | 84 MB |
+| `exceljs` streaming reader | 3.17 s | 189 MB | 22.13 s | 189 MB |
+| `exceljs` `readFile` | 3.70 s | 577 MB | 27.10 s | 3,109 MB |
+| SheetJS `readFile` and `sheet_to_json` | 3.88 s | 343 MB | 36.59 s | 1,590 MB |
+
+Input from `exceljs` with shared strings. Each row has 2 different strings, so the file has about 2,000,000 different strings:
+
+| Runner | 100,000 rows | Peak RSS | 1,000,000 rows | Peak RSS |
+|---|---|---|---|---|
+| `readRows` (this library) | 0.96 s | 77 MB | 7.24 s | 184 MB |
+| `exceljs` streaming reader | 3.70 s | 268 MB | 19.22 s | 1,019 MB |
+| `exceljs` `readFile` | 4.32 s | 605 MB | 23.80 s | 2,774 MB |
+| SheetJS `readFile` and `sheet_to_json` | 3.78 s | 361 MB | 28.54 s | 2,131 MB |
+
+Without shared strings, the peak RSS of `readRows` goes from 70 MB to 84 MB for 10 times more rows. The small change is memory that Node.js frees late. The heap after a garbage collection does not grow: the memory test checks this. With shared strings, the table of different strings grows the peak RSS, as the table above shows. That growth stops at the limit `maxSharedStringBytes`.
+
 ## Numbers and dates
 
 By default, each value is text. To make numbers, dates and true/false values that Excel can calculate with, give the type in the header.
@@ -485,7 +596,7 @@ await writer.writeObjects(
 - **Number formats** have a maximum of 255 characters.
 - **1,048,576 merged cells in each sheet.** The writer keeps each merged cell until the end of the sheet, in 12 bytes. 1,000,000 merged cells use about 21 MB. More merged cells cause an error. Start a new sheet with `addSheet`, or use fewer `colspan` and `rowspan` cells.
 - **Formulas** have 8,192 characters at most. **Links** have 255 characters at most. **Dropdown lists** have 255 characters at most. See [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists).
-- **No images or charts.** The library writes files. It does not read them. It does not calculate formulas.
+- **No images or charts.** The reader reads `.xlsx` files only, not `.xls`. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
 
 ## Memory
 
@@ -532,7 +643,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Today the library writes `.xlsx` files. The next steps add reading and conversion, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
+Today the library writes and reads `.xlsx` files. The next steps add conversion and an `.xls` reader, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
 
 ```mermaid
 flowchart TB
@@ -542,7 +653,7 @@ flowchart TB
     end
     subgraph p2["Phase 2: read, write and convert"]
         direction LR
-        s2["2. Streaming<br/>.xlsx reader"] --> s3["3. CSV and JSON<br/>conversion, CLI"]
+        s2["2. Done: streaming<br/>.xlsx reader"] --> s3["3. CSV and JSON<br/>conversion, CLI"]
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
@@ -552,8 +663,8 @@ flowchart TB
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1 finished
-    class s2,s3,s4,s5,s6,s7 planned
+    class done,s1,s2 finished
+    class s3,s4,s5,s6,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2

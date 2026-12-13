@@ -9,6 +9,18 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.15.0 (2026-12-14)
+
+### Added
+
+- A streaming `.xlsx` reader. `readRows(source, options?)` gives one row at a time. `readObjects(source, options?)` uses a header row for the keys. `openWorkbook(source)` gives the sheet list, and `rows()` and `objects()` for each sheet. `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`.
+- Cell values: text, number, true/false, error text and the saved result of a formula. A number with a date format becomes a `Date`. The 1900 and 1904 date systems work.
+- `XlsxReadError` with a `code`, for a file that is not a zip file, an encrypted or `.xls` file, a missing part, bad XML, and each limit.
+- Options `dates`, `dateTimeZone`, `blankRows` and `maxSharedStringBytes`.
+- Hard limits for everything that stays in memory. These are the shared strings (256 MiB, option), 1,000,000 cell styles, 4,096 sheets and 20,000 zip entries. A token has 1,048,576 characters at most and a row has 16,384 cells at most. See the README.
+- The reader checks the CRC-32 of each part that it reads to the end. A damaged part causes an error, not wrong values. The check continues after the sheet data, so a full read of a sheet checks all of the sheet.
+- The example `examples/09-read-rows`.
+
 ## 0.14.2 (2026-12-14)
 
 ### Fixed

@@ -9,6 +9,37 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.18.0 (2026-12-14)
+
+### Added
+
+- An `.xls` reader for Excel 97-2003 files (BIFF8), with no new dependency. `openWorkbook`, `readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and the `xlsx-tools` command open `.xlsx` and `.xls` files. The reader finds the format from the first bytes, not from the file name, so a file with the wrong extension works. See [Read an .xls file](README.md#read-an-xls-file).
+- The reader does not load an `.xls` file. It reads the compound file with one file handle and keeps small tables in memory. Each table has a hard limit and a clear `XlsxReadError`. The limits are 65,536 FAT sectors, 65,536 directory entries, 8,224 bytes for a record, 1,024 pending rows and 16 nested substreams. The limits for strings, styles and sheets are the same as for `.xlsx`. A damaged file causes an error, not a hang or a crash. Examples are a chain loop, a sector outside the file, a record that is cut short and a size that is too large. The memory test reads 262,144 rows with a 48 MB heap, and the heap does not grow.
+- The reader walks each chain of the compound file one time. It keeps the FAT in memory when the FAT is 8 MiB or less (a file of 1 GiB or less with 512-byte sectors). It also keeps the sector list of the Workbook stream (4 bytes for each sector). A damaged file cannot make the reader walk a chain again for each sector, for each sheet or for each `rows()` call. The work is linear in the file size. A test file of 21.9 MB with a long, jumping chain took 94.7 s to open in a security review. It now opens in 50 ms.
+- The option `maxSourceBytes` for `openWorkbook`, `readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `xlsToXlsx`, and the command option `--max-source-bytes`. It limits the size of the source. For a `Readable`, the copy to the temporary file stops at the limit, the reader removes the temporary file and throws `XlsxReadError` with the code `LIMIT`. The default is no limit. Set it on a server that reads files from users.
+- `RowInput.skipRows` (row numbers to skip, with no XML) and `RowInput.sparse` (write only the cells that have a value, a style or a formula). `xlsToXlsx` uses them.
+- `XlsxWorkbook.format` (`'xlsx'` or `'xls'`) and the type `WorkbookFormat`.
+- The error code `BAD_XLS`, for a damaged compound file or a damaged BIFF record. A 0.x minor version can add a code. If you use a `switch` over `XlsxReadErrorCode` with a `never` check, add a case for it.
+- `xlsToXlsx(source, destination, options?)` and `xlsx-tools convert old.xls new.xlsx`. They copy the values of one sheet to a new `.xlsx` file. They copy no formulas, styles, merged cells or other sheets. A missing row and an empty cell have no XML in the new file. The size of the new file follows the number of cells in the source. A sheet with one cell in row 65,536 gave 65,535 padded rows (367 MB of XML for 256 columns) in a first version.
+- The command `xlsx-tools` reads `.xls` files, also from standard input with `--from xls`. It refuses `.xls` output: the library does not write `.xls` files.
+- A chart sheet or a macro sheet of an `.xls` file is in `sheets`, as in `.xlsx`. `rows()` of it causes `UNSUPPORTED`.
+
+### Fixed
+
+- The reader lost the 1904 date system when `workbook.xml` had a second `workbookPr` element in its extension list. Excel writes this element (`x15:workbookPr`) in each file that it saves. Dates in a 1904 workbook from Excel were 1,462 days too early. The reader now keeps the first `workbookPr`.
+- `xlsToXlsx` threw a plain `Error` when the source sheet name is not valid in an `.xlsx` file, for example an empty name in a damaged `.xls` file. It now throws `XlsxReadError` with the code `BAD_XLS` (`BAD_XML` for an `.xlsx` source). Set `sheetName` to give the new sheet a valid name.
+
+### Changed
+
+- An `.xls` file no longer causes `ENCRYPTED`. The reader opens it. A file with a password still causes `ENCRYPTED`, for `.xls` and for `.xlsx`, with a message that names the format.
+- A damaged compound file causes `BAD_XLS`, not `ENCRYPTED`.
+- An HTML or XML file with an `.xls` name causes `UNSUPPORTED`. The message names the real format (an HTML table or SpreadsheetML 2003) and says to save it as `.xlsx`. Before, it caused `NOT_ZIP`.
+- Excel 5.0, Excel 95 and Excel 2.x to 4.x files cause `UNSUPPORTED` with a message to save them as `.xlsx`.
+- The `NOT_ZIP` message says "or an .xls file".
+- A stream source for an `.xls` file goes to a temporary file on disk, as for `.xlsx`. The copy has no size limit, unless you set `maxSourceBytes`.
+- `close()` removes the temporary file of a stream source also when the close of the file handle fails (`.xls` and `.xlsx`).
+- A damaged chain in the Workbook stream causes `BAD_XLS` at the first read of a sheet. It does not wait for the damaged sector.
+
 ## 0.17.1 (2026-12-14)
 
 ### Fixed

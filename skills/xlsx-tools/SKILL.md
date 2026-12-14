@@ -129,7 +129,7 @@ await writer.writeChunk(summaryRowsHtml)
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`). To set each width, use `columnWidths: [8, 40]` in `createXlsxWriter` or `addSheet`. The unit is characters, as in Excel.
 - A row with no cells is not written. For an empty row, write one empty cell.
-- The library writes and reads `.xlsx` files. It does not read `.xls` files. It does not add images or charts. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
+- The library writes `.xlsx` files. It reads `.xlsx` files and Excel 97-2003 `.xls` files. It does not write `.xls` files. It does not add images or charts. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
 
 ## Read files
 
@@ -143,24 +143,30 @@ for await (const row of readRows('in.xlsx', { sheet: 'Orders' })) {
 for await (const order of readObjects('in.xlsx')) { /* keys from the header row */ }
 ```
 
-- `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. The reader copies a `Readable` to a temporary file. It removes the file at the end, on `break` and on error.
+- `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. The reader copies a `Readable` to a temporary file on disk, with no size limit unless you set `maxSourceBytes`. It removes the file at the end, on `break` and on error.
+- The reader finds `.xlsx` or `.xls` from the first bytes, not from the file name. `openWorkbook(source).format` is `'xlsx'` or `'xls'`.
 - Always use `for await`. Do not collect all rows in an array: memory then grows with the file.
 - `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
 - Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
-- Set `maxUncompressedBytes` for files from users. It limits the inflated bytes of all zip entries together. The default is no limit.
+- Set `maxSourceBytes` and `maxUncompressedBytes` for files from users. `maxSourceBytes` limits the size of the source. A `Readable` goes to a temporary file, and the copy stops at the limit with `LIMIT`. The default is no limit.
+- `maxUncompressedBytes` limits the inflated bytes of all zip entries together. For `.xls` it limits the bytes that the reader takes from the file streams. The default is no limit.
 - A formula cell gives its saved result. The reader gives no formula text.
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
-- Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open `.xls` files or files with a password.
+- Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open files with a password (`ENCRYPTED`).
+- `.xls` files are BIFF8 only (Excel 97-2003). A sheet has 65,536 rows and 256 columns at most. A damaged file causes `BAD_XLS`.
+- Excel 5.0 and 95 files, Excel 2.x to 4.x files, and HTML or XML files with an `.xls` name cause `UNSUPPORTED`. Tell the user to save the file as `.xlsx`.
+- A chart sheet or a macro sheet is in `sheets`, but `rows()` of it causes `UNSUPPORTED`. A cell for a row that the reader already gave causes `UNSUPPORTED`. The reader sorts a window of 1,024 rows.
 
 ## Convert files
 
 ```ts
-import { xlsxToCsv, xlsxToJson, csvToXlsx, jsonToXlsx, ConvertError } from '@faber-eng/xlsx-tools'
+import { xlsxToCsv, xlsxToJson, csvToXlsx, jsonToXlsx, xlsToXlsx, ConvertError } from '@faber-eng/xlsx-tools'
 
 await xlsxToCsv('in.xlsx', 'out.csv', { sheet: 'Orders', bom: true })   // returns { rows, sheet }
 await xlsxToJson('in.xlsx', response, { format: 'ndjson' })              // or 'json', rows: 'arrays'
 await csvToXlsx(request, 'out.xlsx', { sheetOverflow: 'newSheet' })      // returns the writer result
 await jsonToXlsx('in.ndjson', 'out.xlsx')
+await xlsToXlsx('old.xls', 'new.xlsx')                                   // values of one sheet only
 ```
 
 - `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. Give a path or a stream. Do not read the input into one string first.
@@ -169,7 +175,8 @@ await jsonToXlsx('in.ndjson', 'out.xlsx')
 - JSON to `.xlsx`: an array of objects or NDJSON (`format: 'auto'`). The columns come from the first object, in text order. A later object with a new key causes `UNKNOWN_KEY`. Use `objectColumns` or `extraKeys: 'ignore'` when the objects differ. `types` is false by default.
 - `.xlsx` to CSV: `delimiter`, `eol`, `bom`, `escapeFormulas` (use it when people open the CSV in a spreadsheet program and the text comes from users), and the reader options. Each row has its own number of fields. A date is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`.
 - Limits throw `ConvertError` (`error.code`, `error.record`): 32,767 characters in a CSV field, 16,384 fields in a record, 16 MiB for a JSON object (`maxRecordBytes`), 64 levels of JSON nesting. A full sheet throws `SheetRowLimitError`, or with `sheetOverflow: 'newSheet'` the output continues on `Sheet1 (2)`.
-- Command line: `xlsx-tools convert in.xlsx out.csv`, `xlsx-tools convert big.xlsx - --to ndjson`, `xlsx-tools sheets in.xlsx`. Exit codes: 0 done, 1 conversion error, 2 usage error.
+- `.xls` to `.xlsx`: `xlsToXlsx` copies the values of one sheet (`sheet`, `sheetName`, `header`, `sheetOverflow`). It copies no formulas, styles or other sheets. `xlsxToCsv` and `xlsxToJson` also read `.xls` files.
+- Command line: `xlsx-tools convert in.xlsx out.csv`, `xlsx-tools convert old.xls new.xlsx`, `xlsx-tools convert big.xlsx - --to ndjson`, `xlsx-tools sheets in.xlsx`. Exit codes: 0 done, 1 conversion error, 2 usage error.
 
 ## More
 

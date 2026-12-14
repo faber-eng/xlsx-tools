@@ -1,21 +1,21 @@
-import * as fs from 'fs'
-import * as os from 'os'
-import * as path from 'path'
-import { Readable, pipeline } from 'stream'
+import { Readable } from 'stream'
 import { StringDecoder } from 'string_decoder'
 import { CellValue, DateTimeZone } from './cell-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
 import { RowConversion, SheetRowsHandler } from './sheet-rows'
+import { detectFormat, DETECT_BYTES, openSource, removeTemporaryDirectory } from './workbook-source'
+import { XlsWorkbookReader } from './xls-reader'
 import { XlsxReadError } from './xlsx-read-error'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { columnName } from './xml'
-import { BufferByteSource, FileByteSource, StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
+import { BufferByteSource, ByteSource, FileByteSource, StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 
 export const MAX_SHEETS = 4096
 export const MAX_RELATIONSHIPS = 8192
 const MAX_LISTED_SHEET_NAMES = 50
-const TEMP_PREFIX = 'xlsx-tools-read-'
+
+export type WorkbookFormat = 'xlsx' | 'xls'
 
 export type SheetState = 'visible' | 'hidden' | 'veryHidden'
 
@@ -40,6 +40,12 @@ export interface ReadOptions {
 export interface OpenWorkbookOptions {
     /** A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers. Use it for files from users. The default is no limit. */
     maxUncompressedBytes?: number
+    /**
+     * A limit for the size of the source in bytes. A `Readable` source goes to a temporary file on disk, and the copy stops with
+     * an `XlsxReadError` with the code `LIMIT` when it passes the limit. The limit applies to a file path and a `Buffer` too.
+     * The default is no limit. Set it on a server that reads files from users.
+     */
+    maxSourceBytes?: number
 }
 
 export interface ReadRowsOptions extends ReadOptions, OpenWorkbookOptions {
@@ -64,6 +70,8 @@ export type ReadObject = Record<string, CellValue>
 export type XlsxSource = string | Buffer | Uint8Array | Readable
 
 export interface XlsxWorkbook {
+    /** The file format that the reader found from the first bytes of the file. */
+    readonly format: WorkbookFormat
     readonly sheets: readonly SheetInfo[]
     rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined>
     objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): AsyncGenerator<ReadObject, void, undefined>
@@ -92,7 +100,7 @@ class WorkbookHandler implements XmlHandler {
             })
         } else if (name === 'workbookPr') {
             const value = attributes.get('date1904')
-            this.date1904 = value === '1' || value === 'true'
+            if (value !== undefined) this.date1904 = value === '1' || value === 'true'
         }
     }
 
@@ -142,25 +150,24 @@ function relationshipsPartOf(part: string): string {
     return `${part.substring(0, slash + 1)}_rels/${part.substring(slash + 1)}.rels`
 }
 
-function removeTemporaryDirectory(directory: string): Promise<void> {
-    return fs.promises.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
+export function resolveSheetIndex(sheets: readonly SheetInfo[], sheet: string | number | undefined): number {
+    if (sheets.length === 0) throw new XlsxReadError('UNKNOWN_SHEET', 'The workbook has no sheets')
+    if (sheet === undefined) return 0
+    if (typeof sheet === 'number') {
+        if (Number.isInteger(sheet) && sheet >= 0 && sheet < sheets.length) return sheet
+        throw new XlsxReadError('UNKNOWN_SHEET', `The sheet index ${sheet} does not exist. The workbook has ${sheets.length} sheets, index 0 to ${sheets.length - 1}.`)
+    }
+    for (let index = 0; index < sheets.length; index++) {
+        if (sheets[index].name === sheet) return index
+    }
+    let names = ''
+    const listed = Math.min(sheets.length, MAX_LISTED_SHEET_NAMES)
+    for (let index = 0; index < listed; index++) names += (index > 0 ? ', ' : '') + `"${sheets[index].name}"`
+    if (sheets.length > listed) names += `, and ${sheets.length - listed} more`
+    throw new XlsxReadError('UNKNOWN_SHEET', `The sheet "${sheet}" does not exist. The sheets are: ${names}.`)
 }
 
-function copyToTemporaryFile(readable: Readable, directory: string): Promise<string> {
-    const file = path.join(directory, 'source.xlsx')
-    return new Promise((resolve, reject) => {
-        pipeline(readable, fs.createWriteStream(file), error => {
-            if (error) reject(new XlsxReadError('IO', `Cannot copy the input stream to a temporary file: ${error.message}`, error))
-            else resolve(file)
-        })
-    })
-}
-
-function isReadable(source: unknown): source is Readable {
-    return typeof source === 'object' && source !== null && typeof (source as Readable).pipe === 'function'
-}
-
-function validateOptions(options: ReadOptions): number {
+export function validateReadOptions(options: ReadOptions): number {
     const limit = options.maxSharedStringBytes ?? DEFAULT_MAX_SHARED_STRING_BYTES
     if (!Number.isFinite(limit) || limit < 0) throw new TypeError('maxSharedStringBytes must be a number of bytes, 0 or more')
     if (options.dateTimeZone !== undefined && options.dateTimeZone !== 'local' && options.dateTimeZone !== 'utc') {
@@ -170,6 +177,7 @@ function validateOptions(options: ReadOptions): number {
 }
 
 class WorkbookReader implements XlsxWorkbook {
+    readonly format = 'xlsx' as const
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
     private sharedStrings: Promise<SharedStringTable | undefined> | undefined
     private styles: Promise<StylesHandler | undefined> | undefined
@@ -184,29 +192,10 @@ class WorkbookReader implements XlsxWorkbook {
         private readonly temporaryDirectory: string | undefined
     ) {}
 
-    static async open(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<WorkbookReader> {
-        const budget = options.maxUncompressedBytes
-        if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
-        let temporaryDirectory: string | undefined
-        try {
-            let byteSource
-            if (typeof source === 'string') {
-                byteSource = await FileByteSource.open(source)
-            } else if (isReadable(source)) {
-                temporaryDirectory = await fs.promises.mkdtemp(path.join(os.tmpdir(), TEMP_PREFIX))
-                byteSource = await FileByteSource.open(await copyToTemporaryFile(source, temporaryDirectory))
-            } else if (source instanceof Uint8Array) {
-                byteSource = new BufferByteSource(Buffer.isBuffer(source) ? source : Buffer.from(source.buffer, source.byteOffset, source.byteLength))
-            } else {
-                throw new TypeError('The source must be a file path, a Buffer, a Uint8Array or a Readable stream')
-            }
-            const archive = await ZipArchive.open(byteSource)
-            if (budget !== undefined) archive.limitInflatedBytes(budget)
-            return await WorkbookReader.load(archive, temporaryDirectory)
-        } catch (error) {
-            if (temporaryDirectory !== undefined) await removeTemporaryDirectory(temporaryDirectory)
-            throw error
-        }
+    static async fromByteSource(byteSource: ByteSource, budget: number | undefined, temporaryDirectory: string | undefined): Promise<WorkbookReader> {
+        const archive = await ZipArchive.open(byteSource)
+        if (budget !== undefined) archive.limitInflatedBytes(budget)
+        return WorkbookReader.load(archive, temporaryDirectory)
     }
 
     private static async load(archive: ZipArchive, temporaryDirectory: string | undefined): Promise<WorkbookReader> {
@@ -252,23 +241,6 @@ class WorkbookReader implements XlsxWorkbook {
         return new WorkbookReader(archive, sheets, sheetParts, sharedStringsPart, stylesPart, workbookHandler.date1904, temporaryDirectory)
     }
 
-    private resolveSheet(sheet: string | number | undefined): number {
-        if (this.sheets.length === 0) throw new XlsxReadError('UNKNOWN_SHEET', 'The workbook has no sheets')
-        if (sheet === undefined) return 0
-        if (typeof sheet === 'number') {
-            if (Number.isInteger(sheet) && sheet >= 0 && sheet < this.sheets.length) return sheet
-            throw new XlsxReadError('UNKNOWN_SHEET', `The sheet index ${sheet} does not exist. The workbook has ${this.sheets.length} sheets, index 0 to ${this.sheets.length - 1}.`)
-        }
-        for (let index = 0; index < this.sheets.length; index++) {
-            if (this.sheets[index].name === sheet) return index
-        }
-        let names = ''
-        const listed = Math.min(this.sheets.length, MAX_LISTED_SHEET_NAMES)
-        for (let index = 0; index < listed; index++) names += (index > 0 ? ', ' : '') + `"${this.sheets[index].name}"`
-        if (this.sheets.length > listed) names += `, and ${this.sheets.length - listed} more`
-        throw new XlsxReadError('UNKNOWN_SHEET', `The sheet "${sheet}" does not exist. The sheets are: ${names}.`)
-    }
-
     private loadSharedStrings(limit: number): Promise<SharedStringTable | undefined> {
         if (this.sharedStrings === undefined) {
             this.sharedStrings = (async () => {
@@ -302,8 +274,8 @@ class WorkbookReader implements XlsxWorkbook {
 
     async *rows(sheet?: string | number, options: ReadOptions = {}): AsyncGenerator<ReadRow, void, undefined> {
         if (this.registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
-        const limit = validateOptions(options)
-        const index = this.resolveSheet(sheet)
+        const limit = validateReadOptions(options)
+        const index = resolveSheetIndex(this.sheets, sheet)
         const part = this.sheetParts[index]
         if (part === undefined) {
             throw new XlsxReadError('UNSUPPORTED', `The sheet "${this.sheets[index].name}" is not a worksheet (it can be a chart sheet)`)
@@ -376,10 +348,13 @@ class WorkbookReader implements XlsxWorkbook {
             }))
             stream.destroy()
         }
-        await Promise.all(open)
-        this.sharedStrings = undefined
-        this.styles = undefined
-        if (this.temporaryDirectory !== undefined) await removeTemporaryDirectory(this.temporaryDirectory)
+        try {
+            await Promise.all(open)
+        } finally {
+            this.sharedStrings = undefined
+            this.styles = undefined
+            if (this.temporaryDirectory !== undefined) await removeTemporaryDirectory(this.temporaryDirectory)
+        }
     }
 }
 
@@ -446,7 +421,7 @@ function headerKeys(values: CellValue[]): string[] {
     return keys
 }
 
-function objectOf(keys: string[], values: CellValue[]): ReadObject {
+export function objectOf(keys: string[], values: CellValue[]): ReadObject {
     const object: ReadObject = {}
     for (let index = 0; index < keys.length; index++) {
         const value = index < values.length ? values[index] : null
@@ -483,9 +458,24 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
     return handler.relationships
 }
 
-/** Opens an .xlsx file. Call `close()` when you finish. It removes the temporary file of a stream source. */
-export function openWorkbook(source: XlsxSource, options?: OpenWorkbookOptions): Promise<XlsxWorkbook> {
-    return WorkbookReader.open(source, options)
+/**
+ * Opens an .xlsx file or an Excel 97-2003 .xls file (BIFF8). The reader finds the format from the first bytes, not from the file name.
+ * Call `close()` when you finish. It removes the temporary file of a stream source.
+ */
+export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<XlsxWorkbook> {
+    const budget = options.maxUncompressedBytes
+    if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
+    const maxSourceBytes = options.maxSourceBytes
+    if (maxSourceBytes !== undefined && (!Number.isFinite(maxSourceBytes) || maxSourceBytes < 0)) throw new TypeError('maxSourceBytes must be a number of bytes, 0 or more')
+    const opened = await openSource(source, maxSourceBytes)
+    try {
+        if (detectFormat(await opened.head(DETECT_BYTES)) === 'xls') return await XlsWorkbookReader.open(opened, budget)
+        const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
+        return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory)
+    } catch (error) {
+        await opened.dispose()
+        throw error
+    }
 }
 
 /** Streams the rows of one sheet. The file closes when the loop ends, breaks or fails. */

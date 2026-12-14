@@ -206,3 +206,48 @@ test('a closed reader (EPIPE) ends the command with exit code 0 and no error tex
         assert.equal(stderr, '')
     }
 })
+
+const xlsFile = path.join(__dirname, 'fixtures', 'read', 'sheetjs.xls')
+
+test('convert reads an .xls file to CSV', () => {
+    const out = temporaryPath('from-xls.csv')
+    const result = run(['convert', xlsFile, out, '--utc'])
+    assert.equal(result.status, 0, result.stderr.toString())
+    const lines = fs.readFileSync(out, 'utf8').split('\r\n')
+    assert.equal(lines[0], 'ID,Name,Amount,Paid,Date')
+    assert.equal(lines[1], '1,Customer 1,13.37,FALSE,2021-01-01')
+    assert.equal(lines.length, 43)
+    const renamed = temporaryPath('legacy.xlsx')
+    fs.copyFileSync(xlsFile, renamed)
+    assert.equal(run(['convert', renamed, '-', '--to', 'csv']).stdout.toString().split('\r\n')[0], 'ID,Name,Amount,Paid,Date')
+})
+
+test('convert reads an .xls file from standard input with --from xls', () => {
+    const result = run(['convert', '-', '-', '--from', 'xls', '--to', 'ndjson', '--utc'], fs.readFileSync(xlsFile))
+    assert.equal(result.status, 0, result.stderr.toString())
+    assert.equal(result.stdout.toString().split('\n')[0], '{"ID":1,"Name":"Customer 1","Amount":13.37,"Paid":false,"Date":"2021-01-01"}')
+})
+
+test('convert refuses .xls output', () => {
+    const result = run(['convert', sample, temporaryPath('out.xls')])
+    assert.equal(result.status, 2)
+    assert.match(result.stderr.toString(), /The tool does not write \.xls files\. Use \.xlsx for the output\./)
+    assert.equal(run(['convert', 'in.csv', '-', '--to', 'xls']).status, 2)
+})
+
+test('convert xls to xlsx writes the values of one sheet', async () => {
+    const out = temporaryPath('from-xls.xlsx')
+    const result = run(['convert', xlsFile, out, '--utc'])
+    assert.equal(result.status, 0, result.stderr.toString())
+    const rows = await rowValues(out, { dateTimeZone: 'utc' })
+    assert.equal(rows.length, 42)
+    assert.deepEqual(rows[0], ['ID', 'Name', 'Amount', 'Paid', 'Date'])
+    assert.deepEqual(rows[1], [1, 'Customer 1', 13.37, false, new Date(Date.UTC(2021, 0, 1))])
+    assert.equal(run(['convert', sample, temporaryPath('again.xlsx')]).status, 2)
+})
+
+test('sheets lists the sheets of an .xls file', () => {
+    const result = run(['sheets', path.join(__dirname, 'fixtures', 'read', 'excel.xls')])
+    assert.equal(result.status, 0)
+    assert.equal(result.stdout.toString(), '0\tData\tvisible\n1\tMany\tvisible\n2\tHidden\thidden\n3\tChartSheet\tvisible\n4\tVeryHidden\tveryHidden\n')
+})

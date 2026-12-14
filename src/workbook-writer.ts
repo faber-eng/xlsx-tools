@@ -25,6 +25,8 @@ export interface GridCell {
     formula?: string
     listFormula?: string
     listLastRow?: number
+    /** The writer writes no `<c>` element for this cell. */
+    omitted?: boolean
 }
 
 export interface ColumnOptions {
@@ -153,6 +155,7 @@ interface OpenSheet {
     entry: NativeZipDeflate
     merges: MergeList
     sampleRows: GridCell[][] | undefined
+    sampleRowIndexes: number[]
     pending: string
     fixedWidths: (number | undefined)[] | undefined
     rowWidths: (number | undefined)[] | undefined
@@ -446,6 +449,7 @@ export class WorkbookStreamWriter {
             entry,
             merges: new MergeList(),
             sampleRows: [],
+            sampleRowIndexes: [],
             pending: '',
             fixedWidths,
             rowWidths: usesColumnLayout ? [] : undefined,
@@ -481,10 +485,18 @@ export class WorkbookStreamWriter {
 
         if (sheet.sampleRows) {
             sheet.sampleRows.push(cells)
+            sheet.sampleRowIndexes.push(sheet.record.rows - 1)
             if (sheet.sampleRows.length >= this.widthSampleRows) this.startSheetData(sheet)
             return
         }
         this.appendRow(cells, sheet.record.rows - 1)
+    }
+
+    skipRows(count: number): void {
+        const sheet = this.openSheet()
+        this.assertCanWrite(count)
+        sheet.record.rows += count
+        this.totalRows += count
     }
 
     addMerge(firstRow: number, firstColumn: number, lastRow: number, lastColumn: number): void {
@@ -583,7 +595,9 @@ export class WorkbookStreamWriter {
             this.append('</cols>')
         }
         this.append('<sheetData>')
-        for (let index = 0; index < rows.length; index++) this.appendRow(rows[index], index)
+        const rowIndexes = sheet.sampleRowIndexes
+        sheet.sampleRowIndexes = []
+        for (let index = 0; index < rows.length; index++) this.appendRow(rows[index], rowIndexes[index])
     }
 
     private appendRow(cells: GridCell[], rowIndex: number): void {
@@ -595,6 +609,7 @@ export class WorkbookStreamWriter {
         let xml = `<row r="${rowIndex + 1}" ht="${height}" customHeight="1">`
         for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
             const cell = cells[columnIndex]
+            if (cell.omitted === true) continue
             const reference = cellReference(rowIndex, columnIndex)
             const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
             const value = cell.value

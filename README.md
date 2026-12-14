@@ -1,13 +1,13 @@
 # @faber-eng/xlsx-tools
 
-Make Excel (`.xlsx`) files from HTML tables in Node.js, and read large `.xlsx` files row by row.
+Make Excel (`.xlsx`) files from HTML tables in Node.js, and read large `.xlsx` and `.xls` files row by row.
 
 - **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
 - **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 8 seconds. Memory use does not grow with the number of rows.
 - **Numbers and dates.** Declare the type in the header. Excel can then calculate with the values.
 - **Formulas, links and dropdown lists.** Write `SUM` formulas, clickable links and Excel lists, from HTML or from objects.
-- **Read large files.** `for await (const row of readRows(file))` reads 1,000,000 rows with flat memory. See [Read files](#read-files).
-- **Convert files.** `.xlsx` to and from CSV and JSON with streams, and the `xlsx-tools` command. See [Convert files](#convert-files).
+- **Read large files.** `for await (const row of readRows(file))` reads 1,000,000 rows with flat memory. It opens `.xlsx` files and Excel 97-2003 `.xls` files. See [Read files](#read-files).
+- **Convert files.** `.xlsx` to and from CSV and JSON with streams, `.xls` to CSV, JSON and `.xlsx`, and the `xlsx-tools` command. See [Convert files](#convert-files).
 - **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
 - **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
@@ -308,7 +308,7 @@ await XlsxTools.convert(html, 'report.xlsx')
 
 ## Read files
 
-The reader streams an `.xlsx` file. It gives one row at a time. Memory does not grow with the number of rows.
+The reader streams an `.xlsx` file or an `.xls` file. It gives one row at a time. Memory does not grow with the number of rows.
 
 ```ts
 import { readRows, readObjects, openWorkbook } from '@faber-eng/xlsx-tools'
@@ -336,10 +336,12 @@ The signatures:
 ```ts
 readRows(source: XlsxSource, options?: ReadRowsOptions): AsyncGenerator<ReadRow>
 readObjects(source: XlsxSource, options?: ReadObjectsOptions): AsyncGenerator<ReadObject>
-openWorkbook(source: XlsxSource): Promise<XlsxWorkbook>
+openWorkbook(source: XlsxSource, options?: OpenWorkbookOptions): Promise<XlsxWorkbook>
 ```
 
-`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory.
+`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. It has no size limit, for `.xlsx` and for `.xls`, unless you set `maxSourceBytes`. On a server, set `maxSourceBytes` for files from users. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
+
+The reader finds the format from the first bytes of the file, not from its name. A file with the wrong extension works. `workbook.format` is `'xlsx'` or `'xls'`. `.xls` means Excel 97-2003 (BIFF8). See [Read an .xls file](#read-an-xls-file).
 
 A `break`, a `return` or an error closes the file and all streams. Use `for await`. Do not put all rows into one array, because then memory grows with the file.
 
@@ -352,7 +354,8 @@ A `break`, a `return` or an error closes the file and all streams. Use `for awai
 | `dateTimeZone` | `'local'` | `'local'` or `'utc'`. The same meaning as in the writer, so write and read give the same `Date`. |
 | `blankRows` | `false` | With `true`, rows that are not in the file come as empty rows, so `row.number` has no gaps. |
 | `maxSharedStringBytes` | 268,435,456 | The limit for the shared string table. See below. |
-| `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
+| `maxSourceBytes` | no limit | The limit for the size of the source in bytes. A `Readable` goes to a temporary file, and the copy stops at the limit with an `XlsxReadError` with the code `LIMIT`. The reader removes the temporary file. A file path and a `Buffer` above the limit also cause `LIMIT`. Set it on a server that reads files from users. |
+| `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. For an `.xls` file, it limits the bytes that the reader takes from the file streams. It counts all passes and all sheets of one open workbook. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
 | `headerRow` | the first row with a value | `readObjects` only. The row number of the header. |
 
 ### Values
@@ -367,13 +370,25 @@ A `break`, a `return` or an error closes the file and all streams. Use `for awai
 | Formula | the result that the file saved. The reader gives no formula text. |
 | Empty cell | `null` |
 
-A row has no empty cells at its end. A time without a date gives a `Date` on 1899-12-30. The 1904 date system works. The reader decodes `_x000D_` escapes and the 5 XML names and numeric references. It does not accept a DTD or custom entities.
+An `.xls` file gives the same values as the same workbook saved as `.xlsx`. A row has no empty cells at its end. A time without a date gives a `Date` on 1899-12-30. The 1904 date system works. The reader decodes `_x000D_` escapes and the 5 XML names and numeric references. It does not accept a DTD or custom entities.
 
 `readObjects` uses the header row for the keys. An empty header gives the column letter, for example `C`. A duplicate header gives `name_2`, `name_3`. Cells after the last header are not in the object. The reader skips rows before the header and rows with no value.
 
+### Read an .xls file
+
+The reader opens Excel 97-2003 files (BIFF8). These rules apply:
+
+- **Format.** An `.xls` sheet has 65,536 rows and 256 columns at most. A cell in column 257 or higher causes `BAD_XLS`.
+- **Not supported.** Excel 5.0 and 95 files (BIFF5), and Excel 2.x to 4.x files, cause `UNSUPPORTED`. Open the file in Excel and save it as `.xlsx`.
+- **Passwords.** An `.xls` file with a password, and an `.xlsx` file with a password, cause `ENCRYPTED`. The reader does not decrypt files.
+- **HTML and XML with an `.xls` name.** Some programs save an HTML table or a SpreadsheetML 2003 file with an `.xls` name. These are not Excel files. The reader stops with `UNSUPPORTED`, names the real format, and says to save the file as `.xlsx`.
+- **Sheets.** `sheets` lists worksheets, chart sheets and macro sheets in tab order, as for the same workbook in `.xlsx`. `rows()` of a chart sheet or a macro sheet causes `UNSUPPORTED`. A VBA module is not a sheet and is not listed.
+- **Row order.** Excel writes the cells of a row together. Other programs can write them in another order. The reader sorts a window of 1,024 rows at most. A cell for a row that the reader already gave causes `UNSUPPORTED`. Open the file in Excel and save it again to fix this.
+- **Not read.** Formula text, styles, merged cells, rich text runs, phonetic text, charts and macros.
+
 ### Errors
 
-All errors are `XlsxReadError`. Its `code` is one of `NOT_ZIP`, `BAD_ZIP`, `ENCRYPTED`, `MISSING_PART`, `BAD_XML`, `BAD_VALUE`, `LIMIT`, `UNSUPPORTED`, `UNKNOWN_SHEET`, `CLOSED` and `IO`. An encrypted file or an old `.xls` file causes the message `The file is encrypted or is an .xls file`. The reader checks the CRC-32 of each part that it reads to the end. A damaged part causes `BAD_ZIP`. If your loop stops early, the reader does not check the rest of the part.
+All errors are `XlsxReadError`. Its `code` is one of `NOT_ZIP`, `BAD_ZIP`, `BAD_XLS`, `ENCRYPTED`, `MISSING_PART`, `BAD_XML`, `BAD_VALUE`, `LIMIT`, `UNSUPPORTED`, `UNKNOWN_SHEET`, `CLOSED` and `IO`. `BAD_XLS` means a damaged compound file or a damaged BIFF record. A damaged `.xls` file never causes a hang or a crash. These cases cause `BAD_XLS` or `LIMIT`: a chain loop, a sector outside the file, and a size that the file cannot hold. A record that is too long or cut short also causes `BAD_XLS`. A file that is not a workbook causes `NOT_ZIP`. The reader checks the CRC-32 of each part that it reads to the end. A damaged part causes `BAD_ZIP`. If your loop stops early, the reader does not check the rest of the part.
 
 ### Memory of the reader
 
@@ -388,6 +403,33 @@ The reader holds one block of 64 KiB of the sheet and the rows of that block. Th
 | One XML token (text, attribute) | kept only when incomplete at the end of a block | 1,048,576 characters |
 | One row | the cells of the row | 16,384 cells and 33,554,432 characters of text (64 MiB) |
 | One zip entry | none: inflated in blocks | stops when it inflates past its declared size |
+
+### Memory of the reader for .xls files
+
+An `.xls` file is a compound file. The reader does not load it. It keeps one file handle open and reads the sectors that it needs. These parts stay in memory. Each has a size and a hard limit.
+
+| What | Size | Limit |
+|---|---|---|
+| Compound file header | 512 bytes | fixed |
+| List of FAT sectors | 4 bytes for each FAT sector | 65,536 FAT sectors (256 KiB) |
+| FAT | the whole FAT when it is 8 MiB or less (a file of 1 GiB or less with 512-byte sectors). Else one cached sector: 512 or 4,096 bytes | 8 MiB, or one sector |
+| Sector list of the Workbook stream | 4 bytes for each sector of the stream | the file size divided by 128 (512-byte sectors) |
+| Read buffer | 64 KiB, one for each stream that is open | fixed |
+| Visited sectors of one chain | 1 bit for each sector of the file, only while the reader builds one chain | the file size |
+| Directory table, only while the file opens | 26 bytes for each entry | 65,536 entries |
+| One record | one copy of 8,228 bytes at most, for a record that crosses a block | 8,224 bytes for each record |
+| Shared strings | the packed table of `.xlsx` | `maxSharedStringBytes`, 256 MiB |
+| Cell styles | 1 byte for each XF record (2 bytes while the reader loads them) | 1,000,000 styles, 65,536 number formats |
+| Sheet list | small | 4,096 sheets |
+| Row presence | 8 KiB | fixed |
+| Sort window | 1,024 rows at most, with 256 cells each | 1,024 rows and 33,554,432 characters of text |
+| Nested substreams | one counter | 16 levels |
+| Bytes taken from the streams | one counter | `maxUncompressedBytes` |
+| Copy of a `Readable` | on disk | no limit, or `maxSourceBytes` |
+
+The reader walks each chain of the compound file one time: the directory, the Workbook stream, the MiniFAT and the mini stream. The work for a whole workbook is linear in the file size. This is true also for a damaged file with a chain that jumps between FAT sectors. A test file of 21.9 MB with such a chain opens in 50 ms.
+
+The memory test reads 262,144 rows (4 sheets of 65,536 rows) with a 48 MB heap limit, with a fast and with a slow loop. With text in the cells, the heap after a garbage collection stays at 7.2 MB from the first sample to the last. With 65,536 shared strings it stays at 9.9 MB.
 
 The packed shared string table is smaller than an array of strings. 1,000,000 different strings of about 60 characters use 50 MB, against 71 MB for an array of JS strings. Strings of 7 characters use 13 MB, against 33 MB. We measured both with `process.memoryUsage()` after a garbage collection. The limit counts 2 bytes for each character, so it is higher than the real use for text with Latin-1 characters only.
 
@@ -417,17 +459,32 @@ Input from `exceljs` with shared strings. Each row has 2 different strings, so t
 
 Without shared strings, the peak RSS of `readRows` goes from 70 MB to 84 MB for 10 times more rows. The small change is memory that Node.js frees late. The heap after a garbage collection does not grow: the memory test checks this. With shared strings, the table of different strings grows the peak RSS, as the table above shows. That growth stops at the limit `maxSharedStringBytes`.
 
+### Speed for .xls files
+
+`bench/compare/read-xls.js` makes the input with SheetJS (`bookType: 'biff8'`) and reads it with each runner. An `.xls` sheet has 65,536 rows, so the large case has 16 sheets (1,048,576 rows, 161.6 MB). Each number is the median of 3 runs on Windows 10 with Node.js 26. Run it with `node bench/compare/read-xls.js all`. It needs `dist/`.
+
+Text in the cells (LABEL records):
+
+| Runner | 1 sheet, 65,536 rows | Peak RSS | 16 sheets, 1,048,576 rows | Peak RSS |
+|---|---|---|---|---|
+| `openWorkbook` and `rows` (this library) | 0.22 s | 58 MB | 2.94 s | 100 MB |
+| SheetJS `readFile` and `sheet_to_json` | 1.15 s | 352 MB | 16.64 s | 3,569 MB |
+| SheetJS with `dense: true` | 0.83 s | 320 MB | 11.62 s | 3,442 MB |
+
+Shared strings (one sheet): this library 0.26 s and 64 MB, SheetJS 2.55 s and 369 MB, SheetJS dense 2.21 s and 331 MB. SheetJS did not finish writing the input for 16 sheets with shared strings in a reasonable time, so there is no number for it. `exceljs` does not read `.xls` files.
+
 ## Convert files
 
-Four functions convert between `.xlsx` and CSV or JSON. They stream. Memory does not grow with the number of rows, each input buffer has a hard limit, and a slow destination slows the source.
+Four functions convert between `.xlsx` and CSV or JSON, and a fifth converts an `.xls` file to `.xlsx`. They stream. Memory does not grow with the number of rows, each input buffer has a hard limit, and a slow destination slows the source.
 
 ```ts
-import { xlsxToCsv, xlsxToJson, csvToXlsx, jsonToXlsx } from '@faber-eng/xlsx-tools'
+import { xlsxToCsv, xlsxToJson, csvToXlsx, jsonToXlsx, xlsToXlsx } from '@faber-eng/xlsx-tools'
 
 await xlsxToCsv('orders.xlsx', 'orders.csv', { sheet: 'Orders', bom: true })
 await xlsxToJson('orders.xlsx', response, { format: 'ndjson' })
 await csvToXlsx(request, 'orders.xlsx', { sheetOverflow: 'newSheet' })
 await jsonToXlsx('orders.json', 'orders.xlsx')
+await xlsToXlsx('old-orders.xls', 'orders.xlsx')
 ```
 
 The signatures:
@@ -437,13 +494,16 @@ xlsxToCsv(source: XlsxSource, destination: string | Writable, options?: XlsxToCs
 xlsxToJson(source: XlsxSource, destination: string | Writable, options?: XlsxToJsonOptions): Promise<{ rows: number, sheet: string }>
 csvToXlsx(source: XlsxSource, destination: string | Writable, options?: CsvToXlsxOptions): Promise<XlsxWriteResult>
 jsonToXlsx(source: XlsxSource, destination: string | Writable, options?: JsonToXlsxOptions): Promise<XlsxWriteResult>
+xlsToXlsx(source: XlsxSource, destination: string | Writable, options?: XlsToXlsxOptions): Promise<XlsxWriteResult>
 ```
+
+`xlsxToCsv` and `xlsxToJson` also read `.xls` files. The reader finds the format from the first bytes.
 
 `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. With a `Writable`, the functions wait for `drain` and then end the stream. On an error, they remove the partial file or destroy the stream with the error. The output opens at the first row. A missing or bad input does not replace an existing output file.
 
 ### From .xlsx to CSV
 
-Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `maxSharedStringBytes`, `maxUncompressedBytes`) and these:
+Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`) and these:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -504,6 +564,18 @@ Options: all writer options (but not `detectNumbers`) and these:
 - A nested object or array becomes JSON text in its cell. A text that starts with `=` is always text.
 - The header row is bold and frozen, as for CSV.
 
+### From .xls to .xlsx
+
+`xlsToXlsx` copies the values of one sheet to a new `.xlsx` file. Use it to upgrade old files. It takes the read options `sheet`, `dates`, `dateTimeZone`, `maxSharedStringBytes`, `maxUncompressedBytes` and `maxSourceBytes`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
+
+- The function copies text, numbers, true/false and dates. It copies no formulas, styles, merged cells, charts or other sheets. A formula gives its saved result.
+- An error value such as `#DIV/0!` becomes text.
+- A row that is missing in the source stays missing. The row numbers do not change. The new file has no XML for a missing row or an empty cell, so its size follows the number of cells in the source.
+- A date before 1900-03-01, and a time without a date, become text such as `1899-12-30 12:00:00`. The writer cannot store them as a date.
+- The new sheet has the name of the source sheet, unless you set `sheetName`.
+- The first row is the header row. It is bold and frozen. Set `header: false` to turn this off.
+- `sheetOverflow: 'newSheet'` works as in `csvToXlsx`. An `.xls` sheet has 65,536 rows, so a sheet is full only when you set a smaller `maxRows`.
+
 ### Errors
 
 The functions throw `ConvertError` for bad CSV or JSON, a bad option or an input limit. `error.code` is one of `BAD_OPTION`, `BAD_CSV`, `BAD_JSON`, `BAD_VALUE`, `FIELD_TOO_LONG`, `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` and `TOO_DEEP`. `error.record` is the number of the CSV record or JSON object. Reading an `.xlsx` file can throw `XlsxReadError`. A full sheet throws `SheetRowLimitError`.
@@ -547,25 +619,27 @@ The package has a command, `xlsx-tools`. It needs Node.js 18.3 or later. It has 
 npx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
 xlsx-tools convert orders.csv orders.xlsx
 xlsx-tools convert big.xlsx - --to ndjson | head
+xlsx-tools convert old.xls new.xlsx
 xlsx-tools sheets orders.xlsx
 ```
 
-- `convert <input> <output>` takes the formats from the extensions: `.xlsx`, `.csv`, `.tsv` (the delimiter is a tab), `.json`, `.ndjson` and `.jsonl`. `-` is standard input or output. Then you must set `--from` or `--to`. You can convert `.xlsx` to CSV or JSON, and CSV or JSON to `.xlsx`. CSV to JSON is not supported: convert to `.xlsx` first.
+- `convert <input> <output>` takes the formats from the extensions: `.xlsx`, `.xls`, `.csv`, `.tsv` (the delimiter is a tab), `.json`, `.ndjson` and `.jsonl`. `-` is standard input or output. Then you must set `--from` or `--to`. You can convert `.xlsx` or `.xls` to CSV or JSON, CSV or JSON to `.xlsx`, and `.xls` to `.xlsx`. The tool finds an `.xlsx` or `.xls` file from its first bytes, so `--from xlsx` also works for an `.xls` file. The tool does not write `.xls` files. CSV to JSON is not supported: convert to `.xlsx` first.
 - `sheets <input>` prints one line for each sheet: the index, the name and the state, separated by tabs.
 - `--help` and `--version`.
 
 | Option | Meaning |
 |---|---|
-| `--from <format>`, `--to <format>` | `xlsx`, `csv`, `tsv`, `json` or `ndjson`. They replace the extension. |
-| `--sheet <name or index>` | The sheet to read. A value of only digits is the name of a sheet that has this name, and an index when there is none. For `.xlsx` output, it is the name of the sheet. |
+| `--from <format>`, `--to <format>` | `xlsx`, `xls`, `csv`, `tsv`, `json` or `ndjson`. They replace the extension. `xls` is for input only. |
+| `--sheet <name or index>` | The sheet to read. A value of only digits is the name of a sheet that has this name, and an index when there is none. For `.xlsx` output from CSV or JSON, it is the name of the sheet. For `.xls` to `.xlsx`, it is the sheet to read, and the new sheet has the same name. |
 | `--delimiter <character>` | Also `tab`, `comma`, `semicolon`, `pipe`, and `auto` for CSV input. |
 | `--bom`, `--eol <lf\|crlf>`, `--escape-formulas` | CSV output. |
 | `--format <json\|ndjson>`, `--arrays`, `--header-row <number>` | JSON output. |
-| `--no-header`, `--no-types`, `--encoding <name>` | CSV input. |
+| `--no-header`, `--no-types`, `--encoding <name>` | CSV input. `--no-header` also turns off the header style for `.xls` to `.xlsx`. |
 | `--types` | JSON input: type the text. |
 | `--utc`, `--serial-dates` | Dates in UTC. The serial number of a date cell. |
 | `--sheet-overflow <error\|new-sheet>` | `.xlsx` output with a full sheet. |
-| `--max-uncompressed-bytes <number>` | The limit for the bytes that the reader inflates. Use it for files from users. |
+| `--max-uncompressed-bytes <number>` | The limit for the bytes that the reader inflates from an `.xlsx` file, or takes from an `.xls` file. Use it for files from users. |
+| `--max-source-bytes <number>` | The limit for the size of the input, also for standard input. Use it for files from users. |
 
 Exit codes: 0 done, 1 conversion error, 2 usage error. The command prints the message and the code to standard error, for example `xlsx-tools: error: ... [BAD_CSV]`. It prints no stack trace. When the reader of standard output closes early (`| head`), the command stops and exits with 0.
 
@@ -753,7 +827,7 @@ await writer.writeObjects(
 - **Number formats** have a maximum of 255 characters.
 - **1,048,576 merged cells in each sheet.** The writer keeps each merged cell until the end of the sheet, in 12 bytes. 1,000,000 merged cells use about 21 MB. More merged cells cause an error. Start a new sheet with `addSheet`, or use fewer `colspan` and `rowspan` cells.
 - **Formulas** have 8,192 characters at most. **Links** have 255 characters at most. **Dropdown lists** have 255 characters at most. See [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists).
-- **No images or charts.** The reader reads `.xlsx` files only, not `.xls`. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
+- **No images or charts.** The reader reads `.xlsx` files and Excel 97-2003 `.xls` files (BIFF8). It does not read older `.xls` files, `.xlsb` files or files with a password. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
 
 ## Memory
 
@@ -800,7 +874,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Today the library writes and reads `.xlsx` files, and converts them to and from CSV and JSON. The next steps add an `.xls` reader, images and charts, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
+Today the library writes `.xlsx` files, reads `.xlsx` and `.xls` files, and converts them to and from CSV and JSON. The next steps add images and charts, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
 
 ```mermaid
 flowchart TB
@@ -814,20 +888,24 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. .xls reader"] --> s5["5. Images"] --> s6["6. Charts"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s5["5. Images"] --> s6["6. Charts"] --> s7["7. Fill templates"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3 finished
-    class s4,s5,s6,s7 planned
+    class done,s1,s2,s3,s4 finished
+    class s5,s6,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
 ```
 
 Not planned: `.xlsb` and other old formats, writing `.xls`, chart types other than bar, line and pie, pivot tables, a formula calculation engine, and the browser.
+
+## Upgrade from 0.17
+
+The reader now opens `.xls` files, so an `.xls` file no longer causes `ENCRYPTED`. A damaged compound file causes the new code `BAD_XLS`. An HTML or XML file with an `.xls` name causes `UNSUPPORTED`, not `NOT_ZIP`. If you use a `switch` over `XlsxReadErrorCode` with a `never` check, add a case for `BAD_XLS`. `XlsxWorkbook` has a new property, `format`. If you implement this interface yourself, add it.
 
 ## Upgrade from 0.16
 

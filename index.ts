@@ -17,7 +17,7 @@ export { EXCEL_MAX_ROWS, SheetRowLimitError } from './src/workbook-writer'
 export type { CellInput, RowInput } from './src/table-layout'
 export type { BorderStyle, CellStyle, VerticalAlign } from './src/style-registry'
 export { openWorkbook, readObjects, readRows } from './src/xlsx-reader'
-export type { OpenWorkbookOptions, ReadObject, ReadObjectsOptions, ReadOptions, ReadRow, ReadRowsOptions, SheetInfo, SheetState, XlsxSource, XlsxWorkbook } from './src/xlsx-reader'
+export type { OpenWorkbookOptions, ReadObject, ReadObjectsOptions, ReadOptions, ReadRow, ReadRowsOptions, SheetInfo, SheetState, WorkbookFormat, XlsxSource, XlsxWorkbook } from './src/xlsx-reader'
 export { XlsxReadError } from './src/xlsx-read-error'
 export { ConvertError } from './src/convert-error'
 export type { ConvertErrorCode } from './src/convert-error'
@@ -27,6 +27,8 @@ export { csvToXlsx } from './src/csv-to-xlsx'
 export type { CsvToXlsxOptions } from './src/csv-to-xlsx'
 export { jsonToXlsx } from './src/json-to-xlsx'
 export type { JsonToXlsxOptions } from './src/json-to-xlsx'
+export { xlsToXlsx } from './src/xls-to-xlsx'
+export type { XlsToXlsxOptions } from './src/xls-to-xlsx'
 export type { SheetOverflow } from './src/xlsx-target'
 export type { XlsxReadErrorCode } from './src/xlsx-read-error'
 export type { CellType, CellTypingOptions, CellValue, DateTimeZone } from './src/cell-values'
@@ -68,7 +70,7 @@ export interface TableStreamProcessor {
     getProcessedRows: () => number
 }
 
-const measuringTarget: LayoutTarget = { writeRow: () => {}, addMerge: () => {} }
+const measuringTarget: LayoutTarget = { writeRow: () => {}, skipRows: () => {}, addMerge: () => {} }
 
 function tableWidth(rows: RowInput[]): number {
     const layout = new TableLayout(measuringTarget)

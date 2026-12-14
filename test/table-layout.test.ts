@@ -20,6 +20,8 @@ class RecordingTarget implements LayoutTarget {
         this.rows.push(cells)
     }
 
+    skipRows(): void {}
+
     addMerge(...merge: Merge): void {
         this.merges.push(merge)
     }

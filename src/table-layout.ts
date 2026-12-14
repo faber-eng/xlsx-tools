@@ -26,6 +26,10 @@ export interface RowInput {
     cells: CellInput[]
     /** A header row sets the type and the number format of its columns. Its own values stay as they are. */
     header?: boolean
+    /** The number of row numbers to skip before this row. The writer writes no XML for them, so the file stays small. */
+    skipRows?: number
+    /** Writes only the cells that have a value, a style or a formula. The writer does not fill the row to the table width. */
+    sparse?: boolean
 }
 
 export interface TableLayoutOptions extends CellTypingOptions {
@@ -34,6 +38,7 @@ export interface TableLayoutOptions extends CellTypingOptions {
 
 export interface LayoutTarget {
     writeRow(cells: GridCell[]): void
+    skipRows(count: number): void
     addMerge(firstRow: number, firstColumn: number, lastRow: number, lastColumn: number): void
 }
 
@@ -55,6 +60,16 @@ export function asHeaderRows(rows: RowInput[]): RowInput[] {
     const headerRows: RowInput[] = new Array(rows.length)
     for (let index = 0; index < rows.length; index++) headerRows[index] = { ...rows[index], header: true }
     return headerRows
+}
+
+function sparseCells(cells: (GridCell | undefined)[]): GridCell[] {
+    const result: GridCell[] = new Array(cells.length)
+    for (let index = 0; index < cells.length; index++) {
+        const cell = cells[index]
+        const empty = cell === undefined || ((cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined)
+        result[index] = empty ? { value: null, omitted: true } : cell
+    }
+    return result
 }
 
 export class TableLayout {
@@ -81,6 +96,7 @@ export class TableLayout {
     }
 
     addRow(row: RowInput): void {
+        if (row.skipRows !== undefined && row.skipRows > 0) this.skipRows(row.skipRows)
         if (row.cells.length === 0 && !this.hasOpenRowspans) return
         if (row.header && this.bodyRowWritten) this.columnFormats = []
         this.bodyRowWritten = row.header !== true
@@ -132,11 +148,20 @@ export class TableLayout {
         }
 
         this.width = Math.max(this.width, cells.length)
-        const filledCells: GridCell[] = Array.from({ length: this.width }, (_, index) => cells[index] ?? { value: '' })
+        const filledCells = row.sparse === true ? sparseCells(cells) : Array.from({ length: this.width }, (_, index) => cells[index] ?? { value: '' })
 
         this.target.writeRow(filledCells)
         this.nextRow++
         this.closeFinishedRowspans()
+    }
+
+    private skipRows(count: number): void {
+        if (this.hasOpenRowspans) {
+            for (let index = 0; index < count; index++) this.addRow({ cells: [] })
+            return
+        }
+        this.target.skipRows(count)
+        this.nextRow += count
     }
 
     finish(): void {

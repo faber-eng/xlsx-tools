@@ -11,7 +11,13 @@ Each version has these sections when they apply:
 
 ## 0.18.1 (2026-12-14)
 
+### Added
+
+- The option `maxTextBytes` for `openWorkbook`, `readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `xlsToXlsx`, and the command option `--max-text-bytes`. It limits the total text that the workbook gives out. The reader counts the `length` of each text cell each time a row gives it out. A text cell is a shared string or inline text. The unit is the UTF-16 code unit. The count covers all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT`. The default is no limit. Set it with `maxSourceBytes` and `maxUncompressedBytes` on a server that reads files from users. Before, a file of 1 MB had one string of 32,767 characters and 64,000 cells that point to it. The reader gave out 2.1 billion characters. `xlsToXlsx` then spent about 33 s to escape and deflate them. `xlsxToCsv` and `xlsxToJson` wrote an output of gigabytes. The same worked for an `.xlsx` file. `maxUncompressedBytes` did not stop it, because it counts stream bytes only.
+
 ### Fixed
+
+- `xlsToXlsx` with `sheetOverflow: 'newSheet'` and a small `maxRows` counted the rows that it skipped for a gap against the capacity of the sheet. A file of 5.6 KB with cells in row 1 and row 65,536 and `maxRows: 2` made about 65,535 empty sheets. Now the gap ends at a sheet break. The next row goes to the top of the new sheet. That file gives 2 sheets.
 
 - The `.xls` reader gave each sheet a start offset but no end. A damaged or hostile file could give many sheets (4,096 at most) the same offset, or offsets that overlap. A server that read all sheets then read the same data again for each sheet. A test file of 8 MB made the reader read 266 MB. Now each sheet has a range. The range ends at the start of the next sheet in offset order, or at the end of the Workbook stream. A read of all sheets reads each byte of the Workbook stream one time at most.
 - A damaged file now fails at open with `BAD_XLS` in three cases. Two sheets start at the same byte. A sheet starts outside the Workbook stream. A sheet starts inside the workbook globals. A sheet that runs past the start of the next sheet fails with `BAD_XLS` when you read it. Files that Excel and SheetJS write are not affected, because their offsets are distinct and in order.

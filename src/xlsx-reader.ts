@@ -3,7 +3,7 @@ import { StringDecoder } from 'string_decoder'
 import { CellValue, DateTimeZone } from './cell-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
-import { RowConversion, SheetRowsHandler } from './sheet-rows'
+import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
 import { detectFormat, DETECT_BYTES, openSource, removeTemporaryDirectory } from './workbook-source'
 import { XlsWorkbookReader } from './xls-reader'
 import { XlsxReadError } from './xlsx-read-error'
@@ -46,6 +46,13 @@ export interface OpenWorkbookOptions {
      * The default is no limit. Set it on a server that reads files from users.
      */
     maxSourceBytes?: number
+    /**
+     * A limit for the total text that the workbook gives out, counted in UTF-16 code units (the `length` of the JavaScript strings).
+     * It counts each text cell, from a shared string or from inline text, each time a row gives it out, across all `rows()` calls of the workbook.
+     * Text from a shared string that many cells use counts once for each cell. Past the limit, the reader throws an `XlsxReadError` with the code `LIMIT`.
+     * The default is no limit. Set it on a server that reads files from users.
+     */
+    maxTextBytes?: number
 }
 
 export interface ReadRowsOptions extends ReadOptions, OpenWorkbookOptions {
@@ -189,16 +196,17 @@ class WorkbookReader implements XlsxWorkbook {
         private readonly sharedStringsPart: string | undefined,
         private readonly stylesPart: string | undefined,
         private readonly date1904: boolean,
-        private readonly temporaryDirectory: string | undefined
+        private readonly temporaryDirectory: string | undefined,
+        private readonly text: TextBudget | undefined
     ) {}
 
-    static async fromByteSource(byteSource: ByteSource, budget: number | undefined, temporaryDirectory: string | undefined): Promise<WorkbookReader> {
+    static async fromByteSource(byteSource: ByteSource, budget: number | undefined, temporaryDirectory: string | undefined, text: TextBudget | undefined): Promise<WorkbookReader> {
         const archive = await ZipArchive.open(byteSource)
         if (budget !== undefined) archive.limitInflatedBytes(budget)
-        return WorkbookReader.load(archive, temporaryDirectory)
+        return WorkbookReader.load(archive, temporaryDirectory, text)
     }
 
-    private static async load(archive: ZipArchive, temporaryDirectory: string | undefined): Promise<WorkbookReader> {
+    private static async load(archive: ZipArchive, temporaryDirectory: string | undefined, text: TextBudget | undefined): Promise<WorkbookReader> {
         const registry: StreamRegistry = { streams: new Set(), closed: false }
         const rootRelationships = await parseRelationships(archive, registry, '_rels/.rels', false)
         let workbookPart: string | undefined
@@ -238,7 +246,7 @@ class WorkbookReader implements XlsxWorkbook {
                 stylesPart = resolveTarget(baseDirectory, relationship.target)
             }
         }
-        return new WorkbookReader(archive, sheets, sheetParts, sharedStringsPart, stylesPart, workbookHandler.date1904, temporaryDirectory)
+        return new WorkbookReader(archive, sheets, sheetParts, sharedStringsPart, stylesPart, workbookHandler.date1904, temporaryDirectory, text)
     }
 
     private loadSharedStrings(limit: number): Promise<SharedStringTable | undefined> {
@@ -290,6 +298,7 @@ class WorkbookReader implements XlsxWorkbook {
         }
         const styles = options.dates === false ? undefined : await this.loadStyles()
         const conversion: RowConversion = {
+            text: this.text,
             strings,
             dateStyles: styles?.dateStyles,
             date1904: this.date1904,
@@ -467,11 +476,14 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
     const maxSourceBytes = options.maxSourceBytes
     if (maxSourceBytes !== undefined && (!Number.isFinite(maxSourceBytes) || maxSourceBytes < 0)) throw new TypeError('maxSourceBytes must be a number of bytes, 0 or more')
+    const maxTextBytes = options.maxTextBytes
+    if (maxTextBytes !== undefined && (!Number.isFinite(maxTextBytes) || maxTextBytes < 0)) throw new TypeError('maxTextBytes must be a number of characters, 0 or more')
+    const text: TextBudget | undefined = maxTextBytes === undefined ? undefined : { limit: maxTextBytes, used: 0 }
     const opened = await openSource(source, maxSourceBytes)
     try {
-        if (detectFormat(await opened.head(DETECT_BYTES)) === 'xls') return await XlsWorkbookReader.open(opened, budget)
+        if (detectFormat(await opened.head(DETECT_BYTES)) === 'xls') return await XlsWorkbookReader.open(opened, budget, text)
         const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
-        return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory)
+        return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory, text)
     } catch (error) {
         await opened.dispose()
         throw error

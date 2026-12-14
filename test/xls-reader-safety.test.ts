@@ -268,7 +268,7 @@ test('a cell for a row after the sort window fails with UNSUPPORTED', async () =
 })
 
 function conversion(): ConstructorParameters<typeof XlsSheetRows>[0] {
-    return { strings: undefined, dateStyles: undefined, date1904: false, dateTimeZone: 'utc', blankRows: false }
+    return { text: undefined, strings: undefined, dateStyles: undefined, date1904: false, dateTimeZone: 'utc', blankRows: false }
 }
 
 function feed(handler: XlsSheetRows, record: Buffer, offset: number): number {

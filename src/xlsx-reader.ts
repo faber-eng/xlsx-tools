@@ -3,6 +3,7 @@ import { StringDecoder } from 'string_decoder'
 import { CellValue, DateTimeZone } from './cell-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
+import { RowQueue, yieldQueued } from './row-queue'
 import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
 import { detectFormat, DETECT_BYTES, openSource, removeTemporaryDirectory } from './workbook-source'
 import { XlsWorkbookReader } from './xls-reader'
@@ -313,23 +314,12 @@ class WorkbookReader implements XlsxWorkbook {
             for await (const chunk of chunks) {
                 if (handler.finished) continue
                 scanner.write(decoder.write(chunk))
-                const count = handler.queueNumbers.length
-                if (count > 0) {
-                    let previous = handler.queueNumbers[0] - handler.queueGaps[0] - 1
-                    for (let position = 0; position < count; position++) {
-                        const number = handler.queueNumbers[position]
-                        const gap = handler.queueGaps[position]
-                        if (gap > 0) {
-                            for (let missing = previous + 1; missing < number; missing++) yield { number: missing, values: [] }
-                        }
-                        yield { number, values: handler.queueValues[position] }
-                        previous = number
-                    }
-                    handler.drain()
-                }
+                yield* settle(scanner, handler.queue)
             }
             if (handler.finished) return
             scanner.write(decoder.end())
+            yield* settle(scanner, handler.queue)
+            if (handler.finished) return
             scanner.end()
             if (!handler.finished) throw new XlsxReadError('BAD_XML', `${part} ends before the end of the sheet data`)
         } finally {
@@ -364,6 +354,15 @@ class WorkbookReader implements XlsxWorkbook {
             this.styles = undefined
             if (this.temporaryDirectory !== undefined) await removeTemporaryDirectory(this.temporaryDirectory)
         }
+    }
+}
+
+async function* settle(scanner: XmlScanner, queue: RowQueue): AsyncGenerator<ReadRow, void, undefined> {
+    for (;;) {
+        yield* yieldQueued(queue)
+        queue.drain()
+        if (!scanner.paused) return
+        scanner.resume()
     }
 }
 

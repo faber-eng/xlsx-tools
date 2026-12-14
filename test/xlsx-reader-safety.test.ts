@@ -312,6 +312,21 @@ for (const mode of ['fast', 'slow'] as const) {
     }
 }
 
+test('a sheet of far-right cells keeps the row queue under the cell budget', () => {
+    const farRightRows = 20000
+    let rows = ''
+    for (let index = 1; index <= farRightRows; index++) rows += `<row r="${index}"><c r="XFD${index}"><v>1</v></c></row>`
+    const file = temporaryPath('far-right.xlsx')
+    fs.writeFileSync(file, buildXlsx(sheetXml(rows)))
+    const child = spawnSync(process.execPath, [
+        `--max-old-space-size=${heapLimitMB}`, '--expose-gc',
+        path.join(compiledDirectory, 'bench', 'read-memory.js'), file, 'fast'
+    ], { encoding: 'utf8', timeout: 180000 })
+    assert.equal(child.status, 0, child.stderr.slice(0, 600))
+    const result = JSON.parse(child.stdout.trim().split('\n').pop() as string)
+    assert.equal(result.rows, farRightRows)
+})
+
 test('a damaged entry fails its CRC-32 check, also after the end of the sheet data', async () => {
     const file = buildXlsx(sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>'))
     for (const part of ['xl/worksheets/sheet1.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml']) {

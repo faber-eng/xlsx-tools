@@ -32,11 +32,11 @@ test('a file that is not a zip file fails with a clear error', async () => {
     assert.equal((await failure(Buffer.concat([Buffer.from('PK'), Buffer.alloc(100)]))).code, 'NOT_ZIP')
 })
 
-test('an .xls or encrypted file fails with a clear error', async () => {
+test('a damaged compound file header fails with BAD_XLS', async () => {
     const header = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(600)])
     const error = await failure(header)
-    assert.equal(error.code, 'ENCRYPTED')
-    assert.match(error.message, /The file is encrypted or is an \.xls file/)
+    assert.equal(error.code, 'BAD_XLS')
+    assert.match(error.message, /compound file header is not valid/)
 })
 
 test('a missing file fails with an XlsxReadError', async () => {

@@ -13,7 +13,6 @@ const ZIP64_EOCD_SIGNATURE = 0x06064b50
 const CENTRAL_SIGNATURE = 0x02014b50
 const LOCAL_SIGNATURE = 0x04034b50
 const MAX_EOCD_SEARCH = 22 + 65535
-const COMPOUND_FILE_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
 const NOT_ZIP_MESSAGE = 'The file is not a zip file. An .xlsx file is a zip file.'
 
 export interface ZipEntry {
@@ -181,9 +180,6 @@ export class ZipArchive {
     static async open(source: ByteSource): Promise<ZipArchive> {
         if (source.size < 22) throw new XlsxReadError('NOT_ZIP', NOT_ZIP_MESSAGE)
         const head = await source.read(0, 8)
-        if (head.equals(COMPOUND_FILE_MAGIC)) {
-            throw new XlsxReadError('ENCRYPTED', 'The file is encrypted or is an .xls file. The reader opens only .xlsx files without a password.')
-        }
         if (head[0] !== 0x50 || head[1] !== 0x4b) throw new XlsxReadError('NOT_ZIP', NOT_ZIP_MESSAGE)
 
         const location = await locateDirectory(source)

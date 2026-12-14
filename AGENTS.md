@@ -11,6 +11,7 @@ npm run examples:check   # type check of examples/
 npm run build            # compile to dist/
 npm run bench -- 100000 writer
 node bench/compare/read.js all   # reader benchmark, needs bench/compare/node_modules
+node bench/compare/read-xls.js all   # .xls reader benchmark, needs dist/ and bench/compare/node_modules
 node bench/compare/convert.js all 1000000   # conversion benchmark, needs dist/ and bench/compare/node_modules
 ```
 
@@ -29,7 +30,15 @@ Run `npm test` and `npm run examples:check` before each commit.
 | `src/css-style.ts` | Reads the `style` and `class` attributes. |
 | `src/html-template.ts` | The `html` template function and `escapeHtml`. |
 | `src/byte-sink.ts` | Outputs: file, `Writable`, buffer. |
-| `src/xlsx-reader.ts` | The reader API: `readRows`, `readObjects`, `openWorkbook`. Finds the parts through the relationships. Makes the temporary file for a `Readable`. |
+| `src/xlsx-reader.ts` | The reader API: `readRows`, `readObjects`, `openWorkbook`. Finds the format from the first bytes. Finds the `.xlsx` parts through the relationships. |
+| `src/workbook-source.ts` | `openSource` (makes the temporary file for a `Readable`) and `detectFormat`. |
+| `src/random-access.ts` | `RandomAccess` with one file handle (`FileRandomAccess`) or a buffer (`BufferRandomAccess`). |
+| `src/cfb-reader.ts` | `CompoundFile`: the header, the FAT, the directory and the stream chunks of an `.xls` container. Every table has a limit. |
+| `src/biff-records.ts` | The BIFF record reader, the string assembler for CONTINUE records, `decodeRk`. |
+| `src/xls-globals.ts` | The `.xls` workbook globals: sheet list, date system, shared strings, styles. |
+| `src/xls-sheet-rows.ts` | Turns `.xls` cell records into rows with a sort window of 1,024 rows. |
+| `src/xls-reader.ts` | `XlsWorkbookReader`: the `.xls` side of `openWorkbook`. |
+| `src/xls-to-xlsx.ts` | `xlsToXlsx`: the values of one `.xls` sheet to a new `.xlsx` file. |
 | `src/zip-reader.ts` | Reads the zip directory (with Zip64) and streams one entry. Stops an entry that inflates past its declared size. |
 | `src/xml-scanner.ts` | The small XML scanner. Keeps only an incomplete token (1,048,576 characters at most). No DTD. |
 | `src/sheet-rows.ts` | Turns `sheetData` events into rows and cell values. |
@@ -63,8 +72,9 @@ Run `npm test` and `npm run examples:check` before each commit.
 
 - `test/golden/*.json` holds the output of version 0.5.0 for the fixtures in `test/fixtures/tables.ts`. Do not change these files.
 - `test/support/read-xlsx.ts` reads an `.xlsx` file back for the tests of the writer.
+- `test/support/build-xls.ts` builds `.xls` files (BIFF8 records and a compound file writer) for the tests. `test/fixtures/read/make-xls-fixtures.ps1` makes the Excel fixtures. It needs Excel. The repository has the files `excel*.xls`, `excel*.xlsx` and `sheetjs.xls`.
 - `test/support/build-xlsx.ts` builds small `.xlsx` files for the tests of the reader. `test/fixtures/read/` has files from openpyxl, exceljs and SheetJS, and files that a script made by hand (prefixes, stored entries, Zip64, data descriptors).
-- `test/xlsx-reader-safety.test.ts` has the bad input tests and the 48 MB memory tests of the reader.
+- `test/xlsx-reader-safety.test.ts` has the bad input tests and the 48 MB memory tests of the reader. `test/xls-reader-safety.test.ts` does the same for `.xls`. `test/xls-parity.test.ts` compares `.xls` with `.xlsx` files that Excel saved.
 - `test/convert-*.test.ts` test the conversions. `convert-memory.test.ts` runs 200,000 rows each way with a 48 MB heap. It also stops the destination for 400 ms. `convert-cli.test.ts` compiles `cli.ts` and runs it, also with a closed reader (EPIPE).
 - The layout test splits the same rows into batches of different sizes. The output must be the same for all sizes.
 

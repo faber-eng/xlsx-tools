@@ -1,0 +1,91 @@
+import { Writable } from 'stream'
+import { CellValue, dateToSerial } from './cell-values'
+import { assertDestination } from './text-output'
+import { CellInput, RowInput } from './table-layout'
+import { dateText } from './value-text'
+import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
+import { OpenWorkbookOptions, ReadOptions, openWorkbook, resolveSheetIndex } from './xlsx-reader'
+import { XlsxSource } from './xlsx-reader'
+import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
+
+export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers'>, Omit<ReadOptions, 'blankRows'>, OpenWorkbookOptions {
+    /** The sheet to read: its name or its zero-based index. The default is the first sheet. */
+    sheet?: string | number
+    /** The first row is the header row. It is bold and it stays on the screen when you scroll, unless you set `freezeRows`. The default is true. */
+    header?: boolean
+    /** `'error'` throws `SheetRowLimitError` when a sheet is full. `'newSheet'` continues on a new sheet and repeats the header row. The default is `'error'`. */
+    sheetOverflow?: SheetOverflow
+}
+
+const ROWS_PER_BATCH = 256
+
+function cellOf(value: CellValue, timeZone: 'local' | 'utc'): CellInput {
+    if (value instanceof Date && dateToSerial(value, timeZone) === undefined) return { value: dateText(value, timeZone) }
+    return { value }
+}
+
+function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: boolean): RowInput {
+    if (values.length === 0) return { cells: [{ value: null }] }
+    const cells: CellInput[] = new Array(values.length)
+    for (let index = 0; index < values.length; index++) {
+        const cell = cellOf(values[index], timeZone)
+        if (header) cell.style = BOLD_HEADER
+        cells[index] = cell
+    }
+    return { cells }
+}
+
+/**
+ * Converts one sheet of an .xls file (or an .xlsx file) to a new .xlsx file, row by row. Memory use does not increase with the number of rows.
+ * The function copies values only: text, numbers, true/false and dates. It copies no formulas, styles, merged cells, charts or other sheets.
+ * A formula gives its saved result. An error value such as `#DIV/0!` becomes text. A row that is missing in the source stays an empty row,
+ * so the row numbers do not change. A date before 1900-03-01, and a time without a date, become text, because the writer cannot store them as a date.
+ * The name of the new sheet is the name of the source sheet, unless you set `sheetName`.
+ * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
+ * @param destination A file path or a `Writable`.
+ */
+export async function xlsToXlsx(source: XlsxSource, destination: string | Writable, options: XlsToXlsxOptions = {}): Promise<XlsxWriteResult> {
+    assertDestination(destination)
+    const overflow = assertSheetOverflow(options.sheetOverflow)
+    const hasHeader = options.header !== false
+    const timeZone = options.dateTimeZone ?? 'local'
+    const writerOptions: XlsxWriterOptions = { ...options, detectNumbers: false, freezeRows: options.freezeRows ?? (hasHeader ? 1 : undefined) }
+    const target = new XlsxTarget(destination, writerOptions, overflow)
+    const workbook = await openWorkbook(source, options).catch(async error => {
+        await target.abort(error as Error).catch(() => {})
+        throw error
+    })
+    try {
+        const index = resolveSheetIndex(workbook.sheets, options.sheet)
+        writerOptions.sheetName = options.sheetName ?? workbook.sheets[index].name
+        let batch: RowInput[] = []
+        let header: RowInput | undefined
+        const flush = async (): Promise<void> => {
+            if (batch.length === 0) return
+            const rows = batch
+            batch = []
+            await target.current.writeRows(rows)
+        }
+        const rows = workbook.rows(index, { dates: options.dates, dateTimeZone: options.dateTimeZone, maxSharedStringBytes: options.maxSharedStringBytes, blankRows: true })
+        for await (const row of rows) {
+            if (hasHeader && header === undefined && row.number === 1) {
+                header = rowOf(row.values, timeZone, true)
+                await target.current.writeHeader([header])
+                continue
+            }
+            if (target.needsNextSheet(batch.length)) {
+                await flush()
+                await target.nextSheet(header)
+            }
+            batch.push(rowOf(row.values, timeZone, false))
+            if (batch.length >= ROWS_PER_BATCH) await flush()
+        }
+        await flush()
+        return await target.end()
+    } catch (error) {
+        await target.abort(error as Error).catch(() => {})
+        throw error
+    } finally {
+        await workbook.close()
+    }
+}

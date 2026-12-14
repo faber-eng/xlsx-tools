@@ -36,3 +36,4 @@ logs
 .env.production.local
 
 !test/fixtures/**/*.xlsx
+!test/fixtures/**/*.xls

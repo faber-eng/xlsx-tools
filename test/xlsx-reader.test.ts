@@ -133,6 +133,16 @@ test('the 1904 date system and styles decide dates', async () => {
     assert.deepEqual(rows[0].values, [1, new Date(Date.UTC(1904, 0, 1)), 1, new Date(Date.UTC(1904, 0, 2, 12))])
 })
 
+test('a workbookPr element in the extension list does not reset the 1904 date system', async () => {
+    const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    const workbook = `<?xml version="1.0"?><workbook xmlns="${main}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:x15="urn:x15"><workbookPr date1904="1"/>`
+        + '<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets><extLst><ext uri="{1}"><x15:workbookPr chartTrackingRefBase="1"/></ext></extLst></workbook>'
+    const styles = `<styleSheet xmlns="${main}"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>`
+    const sheet = sheetXml('<row r="1"><c r="A1" s="1"><v>0</v></c></row>')
+    const rows = await collect(buildXlsx(sheet, { styles, extraParts: { 'xl/workbook.xml': workbook } }), { dateTimeZone: 'utc' })
+    assert.deepEqual(rows[0].values, [new Date(Date.UTC(1904, 0, 1))])
+})
+
 test('date format detection', () => {
     for (const code of ['yyyy-mm-dd', 'h:mm', 'd/m/yy', '[h]:mm:ss', '[mm]:ss', 'dd"th"', 'mmm d, yyyy', '[$-409]d mmmm']) {
         assert.equal(isDateFormatCode(code), true, code)

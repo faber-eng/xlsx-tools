@@ -1,7 +1,7 @@
 {
     "name": "@faber-eng/xlsx-tools",
-    "version": "0.17.1",
-    "description": "Convert HTML tables to styled Excel files, read .xlsx files, and convert to and from CSV and JSON, with streaming and flat memory",
+    "version": "0.18.0",
+    "description": "Convert HTML tables to styled Excel files, read .xlsx and .xls files, and convert to and from CSV and JSON, with streaming and flat memory",
     "main": "dist/index.js",
     "bin": {
         "xlsx-tools": "dist/cli.js"
@@ -42,6 +42,7 @@
         "html",
         "excel",
         "xlsx",
+        "xls",
         "table",
         "reader",
         "converter",

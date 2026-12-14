@@ -225,6 +225,46 @@ function spanOf(text: string | undefined, maximum: number): number {
 }
 
 /**
+ * The last row that each column is covered to by a `rowspan`, in a tree of minimums. `firstFree` finds the next free column in
+ * 14 steps, so a row with an empty cell does not walk over 16,384 covered columns.
+ */
+class CoveredColumns {
+    private readonly tree = new Int32Array(2 * MAX_ROW_CELLS)
+
+    firstFree(start: number, row: number): number {
+        if (start >= MAX_ROW_CELLS) return MAX_ROW_CELLS
+        const tree = this.tree
+        let node = start + MAX_ROW_CELLS
+        while (tree[node] >= row) {
+            while ((node & 1) === 1) node >>= 1
+            if (node === 0) return MAX_ROW_CELLS
+            node++
+        }
+        while (node < MAX_ROW_CELLS) {
+            node <<= 1
+            if (tree[node] >= row) node++
+        }
+        return node - MAX_ROW_CELLS
+    }
+
+    cover(start: number, end: number, lastRow: number): void {
+        const tree = this.tree
+        tree.fill(lastRow, start + MAX_ROW_CELLS, end + MAX_ROW_CELLS)
+        let low = (start + MAX_ROW_CELLS) >> 1
+        let high = (end - 1 + MAX_ROW_CELLS) >> 1
+        while (low >= 1) {
+            for (let node = low; node <= high; node++) {
+                const left = tree[2 * node]
+                const right = tree[2 * node + 1]
+                tree[node] = left < right ? left : right
+            }
+            low >>= 1
+            high >>= 1
+        }
+    }
+}
+
+/**
  * Builds the rows of the first table of a range. A nested table gives no rows and no text to the outer cell. Each `tr` is the next row.
  * The queue asks the tokenizer to pause when it holds 1,048,576 slots.
  */
@@ -237,7 +277,7 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
     private values: CellValue[] = []
     private column = 0
     private rowTextChars = 0
-    private coveredUntil: Int32Array | undefined
+    private coveredUntil: CoveredColumns | undefined
     private inCell = false
     private cellIsCaption = false
     private cellColumnSpan = 1
@@ -348,9 +388,7 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
     private placeCell(): void {
         const covered = this.coveredUntil
         let column = this.column
-        if (covered !== undefined) {
-            while (column < MAX_ROW_CELLS && covered[column] >= this.rowNumber) column++
-        }
+        if (covered !== undefined) column = covered.firstFree(column, this.rowNumber)
         if (column >= MAX_ROW_CELLS) {
             throw new XlsxReadError('LIMIT', `Row ${this.rowNumber} has more than ${MAX_ROW_CELLS} cells`)
         }
@@ -367,13 +405,15 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
                 throw new XlsxReadError('LIMIT', `Row ${this.rowNumber} has more than ${MAX_ROW_TEXT_CHARS} characters of text`)
             }
         }
-        const values = this.values
-        while (values.length < column) values.push(null)
-        values.push(value)
+        if (value !== null) {
+            const values = this.values
+            while (values.length < column) values.push(null)
+            values.push(value)
+        }
         const end = Math.min(column + this.cellColumnSpan, MAX_ROW_CELLS)
         if (this.cellRowSpan > 1) {
-            if (covered === undefined) this.coveredUntil = new Int32Array(MAX_ROW_CELLS)
-            ;(this.coveredUntil as Int32Array).fill(this.rowNumber + this.cellRowSpan - 1, column, end)
+            if (covered === undefined) this.coveredUntil = new CoveredColumns()
+            ;(this.coveredUntil as CoveredColumns).cover(column, end, this.rowNumber + this.cellRowSpan - 1)
         }
         this.column = end
         this.cellColumnSpan = 1

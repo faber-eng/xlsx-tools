@@ -168,7 +168,7 @@ test('a conversion error exits with 1, prints the message and the code, and no s
     assert.equal(fs.existsSync(output), false)
 
     const notZip = temporaryPath('plain.xlsx')
-    fs.writeFileSync(notZip, 'this is text, not a zip file at all')
+    fs.writeFileSync(notZip, 'this is plain text with no separator at all')
     const readError = run(['convert', notZip, temporaryPath('x.csv')])
     assert.equal(readError.status, 1)
     assert.match(readError.stderr.toString(), /\[NOT_ZIP\]/)

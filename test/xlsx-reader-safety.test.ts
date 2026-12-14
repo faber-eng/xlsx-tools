@@ -25,9 +25,9 @@ async function failure(source: Parameters<typeof readRows>[0], options: Paramete
 const simpleSheet = sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>')
 
 test('a file that is not a zip file fails with a clear error', async () => {
-    const error = await failure(Buffer.from('this is plain text, not a zip file at all'))
+    const error = await failure(Buffer.from('this is plain text with no separator at all'))
     assert.equal(error.code, 'NOT_ZIP')
-    assert.match(error.message, /not a zip file/)
+    assert.match(error.message, /not a workbook/)
     assert.equal((await failure(Buffer.alloc(0))).code, 'NOT_ZIP')
     assert.equal((await failure(Buffer.concat([Buffer.from('PK'), Buffer.alloc(100)]))).code, 'NOT_ZIP')
 })
@@ -311,6 +311,37 @@ for (const mode of ['fast', 'slow'] as const) {
         })
     }
 }
+
+test('a sheet of far-right cells keeps the row queue under the cell budget', () => {
+    const farRightRows = 20000
+    let rows = ''
+    for (let index = 1; index <= farRightRows; index++) rows += `<row r="${index}"><c r="XFD${index}"><v>1</v></c></row>`
+    const file = temporaryPath('far-right.xlsx')
+    fs.writeFileSync(file, buildXlsx(sheetXml(rows)))
+    const child = spawnSync(process.execPath, [
+        `--max-old-space-size=${heapLimitMB}`, '--expose-gc',
+        path.join(compiledDirectory, 'bench', 'read-memory.js'), file, 'fast'
+    ], { encoding: 'utf8', timeout: 180000 })
+    assert.equal(child.status, 0, child.stderr.slice(0, 600))
+    const result = JSON.parse(child.stdout.trim().split('\n').pop() as string)
+    assert.equal(result.rows, farRightRows)
+})
+
+test('a sheet name past 1,024 characters fails with LIMIT', async () => {
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const workbook = `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><sheets><sheet name="${'x'.repeat(2000)}" sheetId="1" r:id="rId1"/></sheets></workbook>`
+    const error = await failure(buildXlsx(simpleSheet, { extraParts: { 'xl/workbook.xml': workbook } }))
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /sheet name is longer than 1024 characters/)
+})
+
+test('a relationship attribute past 4,096 characters fails with LIMIT', async () => {
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const rels = `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/worksheet" Target="${'a'.repeat(5000)}"/></Relationships>`
+    const error = await failure(buildXlsx(simpleSheet, { extraParts: { 'xl/_rels/workbook.xml.rels': rels } }))
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /attribute longer than 4096 characters/)
+})
 
 test('a damaged entry fails its CRC-32 check, also after the end of the sheet data', async () => {
     const file = buildXlsx(sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>'))

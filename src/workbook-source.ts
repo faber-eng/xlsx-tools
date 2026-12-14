@@ -3,12 +3,23 @@ import * as os from 'os'
 import * as path from 'path'
 import { Readable, Transform, pipeline } from 'stream'
 import type { XlsxSource } from './xlsx-reader'
+import { decodeUtf16, encodingError, isValidUtf8Prefix, labelEncoding, TextEncoding, utf32Error } from './text-encoding'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const TEMP_PREFIX = 'xlsx-tools-read-'
 export const DETECT_BYTES = 512
+export const TEXT_DETECT_BYTES = 4096
+export const ENCODING_SNIFF_BYTES = 65536
 
-export type DetectedFormat = 'xlsx' | 'xls'
+export type DetectedFormat = 'xlsx' | 'xls' | 'html' | 'spreadsheetml' | 'tsv'
+
+export interface DetectedSource {
+    readonly format: DetectedFormat
+    /** Undefined for xlsx and xls. */
+    readonly encoding: TextEncoding | undefined
+    /** 0, 2 or 3. The readers start after the byte order mark. */
+    readonly bomLength: number
+}
 
 export interface OpenedSource {
     /** The file path, or the temporary file of a stream. Undefined for a Buffer. */
@@ -27,7 +38,10 @@ const COMPOUND_FILE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
 const OLD_BIFF_IDS = [0x0009, 0x0209, 0x0409, 0x0809]
 const FIX_IT = 'Open the file in Excel and save it as .xlsx.'
 
-export const NOT_WORKBOOK_MESSAGE = 'The file is not a zip file or an .xls file. An .xlsx file is a zip file.'
+export const NOT_WORKBOOK_MESSAGE =
+    'The file is not a workbook. The reader opens .xlsx files, .xls files (Excel 97-2003), HTML tables, SpreadsheetML 2003 files and tab-separated text.'
+export const XML_NOT_SPREADSHEETML_MESSAGE = `The file is an XML file, but not a SpreadsheetML 2003 workbook. ${FIX_IT}`
+export const CSV_MESSAGE = 'The file is comma-separated or semicolon-separated text, not a workbook. Use csvToXlsx, or the command convert with --from csv.'
 
 export function removeTemporaryDirectory(directory: string): Promise<void> {
     return fs.promises.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
@@ -160,37 +174,194 @@ function startsWithOldBiff(head: Buffer): boolean {
     return OLD_BIFF_IDS.includes(head.readUInt16LE(0)) && length >= 4 && length <= 20
 }
 
-function textKind(head: Buffer): 'html' | 'spreadsheetml' | 'xml' | undefined {
-    let index = 0
-    if (head.length >= 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) index = 3
-    while (index < head.length && (head[index] === 0x20 || head[index] === 0x09 || head[index] === 0x0a || head[index] === 0x0d)) index++
-    if (index >= head.length || head[index] !== 0x3c) return undefined
-    const text = head.toString('latin1').toLowerCase()
-    if (text.includes('urn:schemas-microsoft-com:office:spreadsheet') || text.includes('<workbook') || text.includes('mso-application')) return 'spreadsheetml'
-    if (text.includes('<html') || text.includes('<!doctype html') || text.includes('<table') || text.includes('<body') || text.includes('<head')) return 'html'
-    return 'xml'
+const HTML_ELEMENTS: ReadonlySet<string> = new Set([
+    'html', 'head', 'body', 'table', 'meta', 'title', 'style', 'link', 'script', 'div', 'p', 'span', 'font', 'center', 'b', 'br',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr', 'td'
+])
+
+interface FirstElement {
+    name: string
+    doctype: string | undefined
+}
+
+function isTextSpace(code: number): boolean {
+    return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c
+}
+
+function firstElement(text: string): FirstElement | undefined {
+    let doctype: string | undefined
+    let position = 0
+    const length = text.length
+    for (;;) {
+        position = text.indexOf('<', position)
+        if (position === -1 || position + 1 >= length) return undefined
+        const kind = text.charCodeAt(position + 1)
+        if (kind === 63) {
+            const end = text.indexOf('?>', position + 2)
+            if (end === -1) return undefined
+            position = end + 2
+        } else if (kind === 33) {
+            if (text.startsWith('<!--', position)) {
+                const end = text.indexOf('-->', position + 4)
+                if (end === -1) return undefined
+                position = end + 3
+            } else {
+                const end = text.indexOf('>', position + 2)
+                if (end === -1) return undefined
+                if (text.substr(position + 2, 7).toLowerCase() === 'doctype') {
+                    doctype = text.substring(position + 9, end).trim().split(/\s+/, 1)[0].toLowerCase()
+                }
+                position = end + 1
+            }
+        } else {
+            let end = position + 1
+            while (end < length) {
+                const code = text.charCodeAt(end)
+                if (code === 62 || code === 47 || isTextSpace(code)) break
+                end++
+            }
+            if (end >= length) return undefined
+            const name = text.substring(position + 1, end)
+            const colon = name.indexOf(':')
+            return { name: (colon === -1 ? name : name.substring(colon + 1)).toLowerCase(), doctype }
+        }
+    }
+}
+
+function headText(head: Buffer, encoding: TextEncoding | undefined, bomLength: number): string {
+    const bytes = head.subarray(bomLength)
+    if (encoding === 'utf16le' || encoding === 'utf16be') return decodeUtf16(bytes, encoding)
+    return bytes.toString('latin1')
+}
+
+function utf16WithoutBom(head: Buffer): 'utf16le' | 'utf16be' | undefined {
+    for (let index = 0; index + 1 < head.length; index += 2) {
+        const low = head[index]
+        const high = head[index + 1]
+        if (low === 0x3c && high === 0) return 'utf16le'
+        if (low === 0 && high === 0x3c) return 'utf16be'
+        const spaceLittle = high === 0 && isTextSpace(low)
+        const spaceBig = low === 0 && isTextSpace(high)
+        if (!spaceLittle && !spaceBig) return undefined
+    }
+    return undefined
+}
+
+function declaredEncoding(label: string): TextEncoding {
+    const encoding = labelEncoding(label)
+    if (encoding === undefined) throw encodingError(label)
+    return encoding === 'utf16le' || encoding === 'utf16be' ? 'utf8' : encoding
+}
+
+function xmlDeclaredLabel(text: string): string | undefined {
+    if (!text.startsWith('<?xml')) return undefined
+    const end = text.indexOf('?>')
+    const declaration = end === -1 ? text : text.substring(0, end)
+    const match = /\sencoding\s*=\s*["']([^"']*)["']/i.exec(declaration)
+    return match === null ? undefined : match[1]
+}
+
+function metaDeclaredLabel(text: string): string | undefined {
+    const tagPattern = /<meta\b[^>]*>/gi
+    for (let match = tagPattern.exec(text); match !== null; match = tagPattern.exec(text)) {
+        const charset = /charset\s*=\s*["']?\s*([^\s"';>\/]+)/i.exec(match[0])
+        if (charset !== null) return charset[1]
+    }
+    return undefined
+}
+
+function sniffedEncoding(head: Buffer, bomLength: number): TextEncoding {
+    return isValidUtf8Prefix(head.subarray(bomLength, Math.min(head.length, ENCODING_SNIFF_BYTES))) ? 'utf8' : 'windows-1252'
+}
+
+function hasControlCharacters(line: string): boolean {
+    for (let index = 0; index < line.length; index++) {
+        const code = line.charCodeAt(index)
+        if (code < 32 && code !== 9 && code !== 10 && code !== 13) return true
+    }
+    return false
+}
+
+function isUtf32Mark(head: Buffer): boolean {
+    if (head.length < 4) return false
+    return (head[0] === 0xff && head[1] === 0xfe && head[2] === 0 && head[3] === 0) ||
+        (head[0] === 0 && head[1] === 0 && head[2] === 0xfe && head[3] === 0xff)
+}
+
+function textSource(head: Buffer): DetectedSource {
+    if (isUtf32Mark(head)) throw utf32Error()
+    let encoding: TextEncoding | undefined
+    let bomLength = 0
+    if (head.length >= 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) {
+        encoding = 'utf8'
+        bomLength = 3
+    } else if (head.length >= 2 && head[0] === 0xff && head[1] === 0xfe) {
+        encoding = 'utf16le'
+        bomLength = 2
+    } else if (head.length >= 2 && head[0] === 0xfe && head[1] === 0xff) {
+        encoding = 'utf16be'
+        bomLength = 2
+    }
+    let hasMark = encoding !== undefined
+    if (encoding === undefined) {
+        encoding = utf16WithoutBom(head)
+        hasMark = encoding !== undefined
+    }
+    const text = headText(head, encoding, bomLength)
+    let start = 0
+    while (start < text.length && isTextSpace(text.charCodeAt(start))) start++
+    const window = text.substring(start, start + TEXT_DETECT_BYTES)
+    const lower = window.toLowerCase()
+    let format: DetectedFormat | undefined
+    if (window.charCodeAt(0) === 0x3c) {
+        const element = firstElement(window)
+        if (element !== undefined) {
+            if (element.name === 'workbook') format = 'spreadsheetml'
+            else if (HTML_ELEMENTS.has(element.name) || element.doctype === 'html') format = 'html'
+        } else if (lower.includes('urn:schemas-microsoft-com:office:spreadsheet')) {
+            format = 'spreadsheetml'
+        } else if (lower.includes('<table') || lower.includes('<html')) {
+            format = 'html'
+        }
+        if (format === undefined) throw new XlsxReadError('UNSUPPORTED', XML_NOT_SPREADSHEETML_MESSAGE)
+    } else if (lower.includes('<table') || lower.includes('<html')) {
+        format = 'html'
+    }
+    if (format !== undefined) {
+        if (!hasMark) {
+            const label = format === 'spreadsheetml' ? xmlDeclaredLabel(window) : metaDeclaredLabel(window)
+            if (label !== undefined) encoding = declaredEncoding(label)
+            else encoding = format === 'spreadsheetml' ? 'utf8' : sniffedEncoding(head, 0)
+        }
+        return { format, encoding, bomLength }
+    }
+    const sniffed = text.length > ENCODING_SNIFF_BYTES ? text.substring(0, ENCODING_SNIFF_BYTES) : text
+    const lineEnd = sniffed.indexOf('\n')
+    const line = lineEnd === -1 ? sniffed : sniffed.substring(0, lineEnd)
+    if (line.indexOf('\t') !== -1 && sniffed.indexOf('\u0000') === -1) {
+        return { format: 'tsv', encoding: encoding ?? sniffedEncoding(head, 0), bomLength }
+    }
+    if ((line.indexOf(',') !== -1 || line.indexOf(';') !== -1) && !hasControlCharacters(line)) {
+        throw new XlsxReadError('UNSUPPORTED', CSV_MESSAGE)
+    }
+    throw new XlsxReadError('NOT_ZIP', NOT_WORKBOOK_MESSAGE)
 }
 
 /**
- * Finds the file format from the first bytes, not from the file name. Throws an `XlsxReadError`
- * for each file that is not an .xlsx file and not an Excel 97-2003 .xls file.
+ * Finds the file format and the text encoding from the first bytes, not from the file name. `head` is the first
+ * min(65,536, size) bytes. Throws an `XlsxReadError` for each file that the reader cannot open.
  */
-export function detectFormat(head: Buffer): DetectedFormat {
-    if (head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b) return 'xlsx'
-    if (startsWithCompoundMagic(head)) return 'xls'
+export function detectSource(head: Buffer): DetectedSource {
+    if (head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b) return { format: 'xlsx', encoding: undefined, bomLength: 0 }
+    if (startsWithCompoundMagic(head)) return { format: 'xls', encoding: undefined, bomLength: 0 }
     if (startsWithOldBiff(head)) {
         throw new XlsxReadError('UNSUPPORTED',
             `The file is an Excel 2.x, 3.x or 4.x workbook. The reader opens .xlsx files and Excel 97-2003 .xls files (BIFF8). ${FIX_IT}`)
     }
-    const kind = textKind(head)
-    if (kind === 'html') {
-        throw new XlsxReadError('UNSUPPORTED', `The file is an HTML table, not an Excel file. Some programs save HTML with an .xls name. ${FIX_IT}`)
-    }
-    if (kind === 'spreadsheetml') {
-        throw new XlsxReadError('UNSUPPORTED', `The file is a SpreadsheetML 2003 file (XML), not an Excel file. Some programs save it with an .xls name. ${FIX_IT}`)
-    }
-    if (kind === 'xml') {
-        throw new XlsxReadError('UNSUPPORTED', `The file is an HTML or XML file, not an Excel file. Some programs save HTML or XML with an .xls name. ${FIX_IT}`)
-    }
-    throw new XlsxReadError('NOT_ZIP', NOT_WORKBOOK_MESSAGE)
+    return textSource(head)
+}
+
+/** The format part of `detectSource`. */
+export function detectFormat(head: Buffer): DetectedFormat {
+    return detectSource(head).format
 }

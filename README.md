@@ -1,13 +1,13 @@
 # @faber-eng/xlsx-tools
 
-Make Excel (`.xlsx`) files from HTML tables in Node.js, and read large `.xlsx` and `.xls` files row by row.
+Make Excel (`.xlsx`) files from HTML tables in Node.js, and read large `.xlsx` and `.xls` files row by row. The reader also opens the HTML, XML and text files that programs save with an `.xls` name.
 
 - **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
 - **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 8 seconds. Memory use does not grow with the number of rows.
 - **Numbers and dates.** Declare the type in the header. Excel can then calculate with the values.
 - **Formulas, links and dropdown lists.** Write `SUM` formulas, clickable links and Excel lists, from HTML or from objects.
-- **Read large files.** `for await (const row of readRows(file))` reads 1,000,000 rows with flat memory. It opens `.xlsx` files and Excel 97-2003 `.xls` files. See [Read files](#read-files).
-- **Convert files.** `.xlsx` to and from CSV and JSON with streams, `.xls` to CSV, JSON and `.xlsx`, and the `xlsx-tools` command. See [Convert files](#convert-files).
+- **Read large files.** `for await (const row of readRows(file))` reads 1,000,000 rows with flat memory. It opens `.xlsx` files, Excel 97-2003 `.xls` files, and HTML tables, SpreadsheetML 2003 files and tab-separated text with an `.xls` name. See [Read files](#read-files).
+- **Convert files.** `.xlsx` to and from CSV and JSON with streams, `.xls` (and HTML, XML and text with an `.xls` name) to CSV, JSON and `.xlsx`, and the `xlsx-tools` command. See [Convert files](#convert-files).
 - **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
 - **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
@@ -308,7 +308,7 @@ await XlsxTools.convert(html, 'report.xlsx')
 
 ## Read files
 
-The reader streams an `.xlsx` file or an `.xls` file. It gives one row at a time. Memory does not grow with the number of rows.
+The reader streams an `.xlsx` file, an `.xls` file, an HTML table file, a SpreadsheetML 2003 file or a tab-separated text file. It gives one row at a time. Memory does not grow with the number of rows.
 
 ```ts
 import { readRows, readObjects, openWorkbook } from '@faber-eng/xlsx-tools'
@@ -339,9 +339,9 @@ readObjects(source: XlsxSource, options?: ReadObjectsOptions): AsyncGenerator<Re
 openWorkbook(source: XlsxSource, options?: OpenWorkbookOptions): Promise<XlsxWorkbook>
 ```
 
-`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. It has no size limit, for `.xlsx` and for `.xls`, unless you set `maxSourceBytes`. On a server, set `maxSourceBytes`, `maxUncompressedBytes` and `maxTextChars` together for files from users, for example `{ maxSourceBytes: 50_000_000, maxUncompressedBytes: 500_000_000, maxTextChars: 200_000_000 }`. Choose values for your largest valid file. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
+`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. It has no size limit, for `.xlsx` and for `.xls`, unless you set `maxSourceBytes`. On a server, set `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars` and `maxCells` together for files from users, for example `{ maxSourceBytes: 50_000_000, maxUncompressedBytes: 500_000_000, maxTextChars: 200_000_000, maxCells: 200_000_000 }`. Choose values for your largest valid file. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
 
-The reader finds the format from the first bytes of the file, not from its name. A file with the wrong extension works. `workbook.format` is `'xlsx'` or `'xls'`. `.xls` means Excel 97-2003 (BIFF8). See [Read an .xls file](#read-an-xls-file).
+The reader finds the format from the first bytes of the file, not from its name. A file with the wrong extension works. `workbook.format` is `'xlsx'`, `'xls'`, `'html'`, `'spreadsheetml'` or `'tsv'`. `'xls'` means Excel 97-2003 (BIFF8). See [Read an .xls file](#read-an-xls-file) and [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text).
 
 A `break`, a `return` or an error closes the file and all streams. Use `for await`. Do not put all rows into one array, because then memory grows with the file.
 
@@ -353,10 +353,12 @@ A `break`, a `return` or an error closes the file and all streams. Use `for awai
 | `dates` | `true` | A number with a date format becomes a `Date`. With `false`, you get the serial number. |
 | `dateTimeZone` | `'local'` | `'local'` or `'utc'`. The same meaning as in the writer, so write and read give the same `Date`. |
 | `blankRows` | `false` | With `true`, rows that are not in the file come as empty rows, so `row.number` has no gaps. |
+| `types` | `true` | HTML tables and tab-separated text have no cell types. With `true`, the reader gives numbers, `TRUE` and `FALSE`, and ISO dates, and it uses the Excel hints. With `false`, each cell is text. Other formats ignore it. See [the typing rules](#typing-of-html-and-tab-separated-cells). |
 | `maxSharedStringBytes` | 268,435,456 | The limit for the shared string table. See below. |
 | `maxSourceBytes` | no limit | The limit for the size of the source in bytes. A `Readable` goes to a temporary file, and the copy stops at the limit with an `XlsxReadError` with the code `LIMIT`. The reader removes the temporary file. A file path and a `Buffer` above the limit also cause `LIMIT`. Set it on a server that reads files from users. |
 | `maxTextChars` | no limit | The limit for the total text that the workbook gives out, in UTF-16 code units (the `length` of the strings). The reader adds the length of each text cell, from a shared string or from inline text, each time a row gives it out. It counts across all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxTextChars`. It stops a small file that repeats one long string in many cells. Set it on a server that reads files from users. |
-| `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. For an `.xls` file, it limits the bytes that the reader takes from the file streams. It counts all passes and all sheets of one open workbook. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
+| `maxCells` | no limit | The limit for the cell slots that the workbook gives out. A row has one slot for each column up to its last cell, with the empty cells before it. A cell in column XFD is 16,384 slots. The reader adds the slots of each row each time a row gives it out. It counts across all `rows()` calls of one open workbook, for all formats. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxCells`. It stops a small file that makes many slots. One example is an HTML table with a `rowspan` of 65,534 on 16,384 columns, and then many short rows. Set it on a server that reads files from users. |
+| `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. For an `.xls` file, it limits the bytes that the reader takes from the file streams. It counts all passes and all sheets of one open workbook. For an HTML, SpreadsheetML or tab-separated file, it limits the bytes that the reader reads from the file. It counts all passes: the pre-pass, the conversion of UTF-16 text and each `rows()` call. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
 | `headerRow` | the first row with a value | `readObjects` only. The row number of the header. |
 
 ### Values
@@ -382,14 +384,115 @@ The reader opens Excel 97-2003 files (BIFF8). These rules apply:
 - **Format.** An `.xls` sheet has 65,536 rows and 256 columns at most. A cell in column 257 or higher causes `BAD_XLS`.
 - **Not supported.** Excel 5.0 and 95 files (BIFF5), and Excel 2.x to 4.x files, cause `UNSUPPORTED`. Open the file in Excel and save it as `.xlsx`.
 - **Passwords.** An `.xls` file with a password, and an `.xlsx` file with a password, cause `ENCRYPTED`. The reader does not decrypt files.
-- **HTML and XML with an `.xls` name.** Some programs save an HTML table or a SpreadsheetML 2003 file with an `.xls` name. These are not Excel files. The reader stops with `UNSUPPORTED`, names the real format, and says to save the file as `.xlsx`.
+- **HTML, XML and text with an `.xls` name.** Some programs save an HTML table, a SpreadsheetML 2003 file or tab-separated text with an `.xls` name. The reader opens them. See [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text).
 - **Sheets.** `sheets` lists worksheets, chart sheets and macro sheets in tab order, as for the same workbook in `.xlsx`. `rows()` of a chart sheet or a macro sheet causes `UNSUPPORTED`. A VBA module is not a sheet and is not listed.
 - **Row order.** Excel writes the cells of a row together. Other programs can write them in another order. The reader sorts a window of 1,024 rows at most. A cell for a row that the reader already gave causes `UNSUPPORTED`. Open the file in Excel and save it again to fix this.
 - **Not read.** Formula text, styles, merged cells, rich text runs, phonetic text, charts and macros.
 
+### Read HTML tables, SpreadsheetML and tab-separated text
+
+Many bank and ERP programs, and SAP, save a report with the name `.xls`. The file is not an Excel file. It is an HTML table, an XML file or tab-separated text. The reader finds the real format from the first bytes and reads it with the same functions and the same flat memory. `workbook.format` tells you what it found.
+
+| Format | `workbook.format` | Sheets |
+|---|---|---|
+| HTML with a `<table>` | `'html'` | One sheet for each `<table>`, named `Table1`, `Table2`, and so on, in the order of the start tags. The state is `'visible'`. |
+| SpreadsheetML 2003 (Excel "XML Spreadsheet 2003") | `'spreadsheetml'` | One sheet for each `Worksheet`, with its name and state. |
+| Tab-separated text (Excel "Unicode Text" and "Text (Tab delimited)", SAP) | `'tsv'` | One sheet, `Sheet1`. |
+
+**How the reader finds the format.** `PK` is `.xlsx`. The compound file signature is `.xls`. Then the reader looks at the first 4,096 bytes. A first element `Workbook` is SpreadsheetML. A first element such as `html`, `table`, `body`, `div` or `meta` is HTML. Text with `<table` or `<html` in the first 4,096 bytes is HTML. Text with a tab in its first line is tab-separated text. Text with a comma or a semicolon in its first line causes `UNSUPPORTED` with the hint to use `csvToXlsx`. Another XML file causes `UNSUPPORTED`.
+
+**Encodings.** The reader reads UTF-8, UTF-16 (little-endian and big-endian, with or without a byte order mark) and windows-1252. A byte order mark wins over every declaration. Without one, the reader uses the `<meta charset>` of HTML or the `encoding` of the XML declaration. The labels `iso-8859-1`, `latin1` and `us-ascii` mean windows-1252, as in browsers. Another encoding, for example `shift_jis`, and UTF-32 cause `UNSUPPORTED` with the name of the encoding. Without a declaration, XML is UTF-8, and HTML is UTF-8 when the first 65,536 bytes are valid UTF-8, else windows-1252. An invalid UTF-8 byte becomes U+FFFD. A NUL in HTML or tab-separated text becomes U+FFFD. A NUL in SpreadsheetML causes `BAD_XML`.
+
+**HTML rules.**
+
+- The reader is not a browser. It reads `<table>`, `<tr>`, `<td>`, `<th>`, `<thead>`, `<tbody>`, `<tfoot>` and `<caption>`. An unclosed `<td>` or `<tr>` ends at the next one. A `<td>` outside a row makes a row. A table in a table, with no cell between, is a sibling, as in a browser. A table in a cell is its own sheet. The text of the outer cell does not contain the text of the inner table. At most 16 tables are open at one time.
+- Text in `<script>`, `<style>`, `<textarea>`, `<title>` and in comments never makes a table or a cell. If the file ends inside a comment, a declaration, a `<script>` or `<style>` element, a `<plaintext>` element or a quoted attribute value, the reader fails with `BAD_XML`. It does not drop the rest of the file in silence. An unclosed `<td>`, `<tr>` or `<table>` at the end of the file is not an error.
+- Excel adds a hidden last row to a "Web Page" save, under `<![if supportMisalignedColumns]>`. It is a `<tr>` with `height=0` and `style='display:none'`, and all its cells are empty. The reader does not give this row out. Other hidden rows stay.
+- A cell with `colspan` has its value in the first column. The other columns are `null`. A cell with `rowspan` covers the same column in the next rows. `colspan` stops at 1,000 and `rowspan` stops at 65,534. A span past column 16,384 stops at the last column.
+- White space and `&nbsp;` in a cell become one space, and the reader removes spaces at the start and the end. `<br>` is a line feed in the same cell. A `<p>`, `<div>` or `<li>` start tag in a cell also starts a new line. A cell with no text is `null`.
+- References: the 5 XML names, the 96 Latin-1 names of HTML 4 (`&nbsp;`, `&eacute;`) and 42 more (`&euro;`, `&hellip;`), `&#65;` and `&#x41;`. An unknown name, such as `&lol9;`, stays as text. The reader expands each reference one time. There are no user entities.
+- The reader never loads a file. A link, an image, a style sheet, a script and a frame stay unused. The reader uses a `<style>` element for `mso-number-format`. It does not use an external style sheet. The page of an Excel "Web Page" save has frames, and the data is in a file in the folder next to it. The reader fails with `UNSUPPORTED` and names `sheet001.htm`. Open that file. Its cells hold the text that Excel shows, for example `15/03/2021`.
+
+#### Typing of HTML and tab-separated cells
+
+These formats have no cell types, so the reader gives types with these rules, in this order. The first rule that matches wins. With `types: false`, each cell with text is a `string`.
+
+1. `x:str` gives the text (the attribute value, or the cell text when the value is empty). `x:err` gives the error text.
+2. `x:bool` gives `true` for `TRUE`, `true` and `1`, and `false` for `FALSE`, `false` and `0`.
+3. `x:num` gives a number. A date format (`mso-number-format`) and `dates: true` give a `Date`.
+4. The format `@` in `mso-number-format` gives the text. The inline `style` wins over the class, and the class wins over the `td` and `th` rule. The property `vnd.ms-excel.numberformat` works too.
+5. `TRUE` and `FALSE` (exactly) give a `boolean`.
+6. Plain numbers (`12`, `-0.5`, `1,234.56`) with 11 digits at most give a `number`. These stay text: `007`, `00.5`, `0012345678901234`, a number with 12 or more digits, `1.234,56`, `(1,234.56)`, `Rp 1.000`, `12%` and `1.2346E+12`.
+7. `yyyy-mm-dd` and `yyyy-mm-dd hh:mm[:ss[.fff]]` give a `Date` (see `dateTimeZone`). `dd/mm/yyyy` stays text, because it is not clear.
+8. Else the text.
+
+**SpreadsheetML rules.** The reader gives the same rows as the same workbook saved as `.xlsx`. The types come from the file: `Number`, `String`, `Boolean`, `DateTime` and `Error`. A `DateTime` is a `Date`, or the serial number with `dates: false`. A `Number` with a date format in its style is a `Date`. The reader follows `ss:Parent` for 16 steps at most. `ss:Index` and `ss:Span` make gaps (`blankRows: true` shows them). `ss:MergeAcross` moves the next cell. A `Cell` with a formula gives its saved value. `Comment` and `PhoneticText` are not read. A DOCTYPE or an entity declaration causes `BAD_XML`.
+
+**Tab-separated text.** The reader uses the rules of CSV with the tab as delimiter and no empty-line skip. A line feed in a quoted field stays in the field. Each line is a row, also an empty one.
+
+**Safety.** The reader never opens any other file and never opens a network connection. It has no DTD and no entity table. A billion laughs file and an XXE file with `file://` or `http://` end with `BAD_XML`. 100,000 nested `<div>` tags, a 50 MB `data:` URI and 1,000,000 tiny cells read with flat memory. The tests and the limits are in [Memory of the reader for text formats](#memory-of-the-reader-for-html-spreadsheetml-and-tab-separated-text). A fuzz test (`test/text-fuzz.test.ts`) mutates the fixtures with a fixed seed. Set `TEXT_FUZZ_ITERATIONS` for a longer run.
+
+### Memory of the reader for HTML, SpreadsheetML and tab-separated text
+
+These readers keep a few small tables and one block of text. Each has a size and a hard limit. A file with a bad value never makes the memory grow past a limit. It ends with an `XlsxReadError`.
+
+| What | Size | Limit |
+|---|---|---|
+| Head for the format, the encoding and the byte order mark | 64 KiB, at open | fixed (4,096 bytes for the format, 65,536 bytes for UTF-8 detection) |
+| Sheet ranges (the start and the end of each table or worksheet) | 16 bytes for each sheet | 4,096 sheets (64 KiB) |
+| Sheet names (SpreadsheetML) | the names | 4,096 sheets of 1,024 characters |
+| Date styles (SpreadsheetML) | one short text for each style that shows dates | 65,536 styles, with an id of 64 characters at most |
+| CSS classes (HTML) | one entry for each class that has a number format | 4,096 classes, 1,048,576 characters of `<style>` text for the file |
+| Covered columns of a `rowspan` | 64 KiB, made when the first `rowspan` above 1 comes | fixed |
+| One block of input and the tag that is not complete at its end | 64 KiB, and a tag of up to 1 MiB | 1,048,576 characters for a tag with attributes (`<td>`, `<th>`, `<meta>`), 256 characters for a name |
+| Text that waits for a reference or a UTF-8 character at the end of a block | 32 characters at most | fixed |
+| Text of one cell | the text | 1,048,576 characters |
+| One row | the cells of the row | 16,384 cells and 33,554,432 characters of text |
+| Row queue | the rows that one block makes, and a pause when the rows hold 1,048,576 cell slots (8 MiB) | 1,048,576 slots |
+| Open tables | 16 small flags | 16 levels |
+| XML nesting | one counter | 256 levels |
+| Attributes of one tag | the attributes | 1,024 (XML) and 256 (HTML) |
+| UTF-16 text | a temporary UTF-8 file on disk | the disk, and `maxSourceBytes` |
+| Bytes read | one counter | no limit, or `maxUncompressedBytes` |
+| Text that the workbook gives out | one counter | no limit, or `maxTextChars` |
+| Cell slots that the workbook gives out | one counter | no limit, or `maxCells` |
+
+The pre-pass reads the file one time at open. It finds the sheets and, for SpreadsheetML, the styles. For SpreadsheetML it skips the content of each `Table` with a fast search, so the pass is cheap. `rows()` reads only the bytes of one sheet. Reading all sheets of a SpreadsheetML file reads each byte two times. An HTML file can have nested tables. The nesting has 16 levels at most. So reading all tables reads each byte 17 times at most. A UTF-16 file needs one more pass to make the temporary UTF-8 file.
+
+A row with a value in the last column has 16,384 slots. The time to give out a row follows the number of slots, not the size of the input. The queue pause keeps the memory flat, and a caller that needs a hard cap counts the cells in its loop.
+
+The memory tests read 262,144 rows of HTML and of SpreadsheetML with a 48 MB heap limit, with a fast and with a slow loop. The heap after a garbage collection does not grow from the first sample to the last. Other tests use a 32 MB heap limit. They read 100,000 rows with 10 cells each (1,000,000 tiny cells). They read a 50 MB `data:` URI. They read an unclosed comment, `<script>` and `<style>` of 40 MB. They read 100,000 nested `<div>` tags.
+
+### Speed for HTML, SpreadsheetML and tab-separated text
+
+`bench/compare/read-text.js` makes a file with 1,048,576 rows of 10 cells (text, numbers, a date and a boolean) as SpreadsheetML and as HTML. Then it reads the file with each runner. Each number is the median of 3 runs on Windows 10 with Node.js 26. Run it with `node bench/compare/read-text.js all`. It needs `dist/` and `bench/compare/node_modules`.
+
+1,048,576 rows of 10 cells:
+
+| Format | Runner | Seconds | Peak RSS |
+|---|---|---|---|
+| SpreadsheetML (596.6 MB file) | `readRows` (this library) | 13.87 s | 101 MB |
+| SpreadsheetML (596.6 MB file) | SheetJS `readFile` and SheetJS with `dense: true` | failed | `Cannot create a string longer than 0x1fffffe8 characters` |
+| HTML (217.2 MB file) | `readRows` (this library) | 12.61 s | 73 MB |
+| HTML (217.2 MB file) | SheetJS `readFile` | failed | `Too many properties to enumerate` |
+| HTML (217.2 MB file) | SheetJS with `dense: true` | 29.79 s | 2,283 MB |
+
+262,144 rows of 10 cells, where SheetJS can read the file:
+
+| Format | Runner | Seconds | Peak RSS |
+|---|---|---|---|
+| SpreadsheetML (148.6 MB file) | `readRows` (this library) | 3.59 s | 73 MB |
+| SpreadsheetML (148.6 MB file) | SheetJS `readFile` | 11.43 s | 913 MB |
+| SpreadsheetML (148.6 MB file) | SheetJS with `dense: true` | 7.06 s | 753 MB |
+| HTML (53.7 MB file) | `readRows` (this library) | 3.27 s | 73 MB |
+| HTML (53.7 MB file) | SheetJS `readFile` | 11.30 s | 812 MB |
+| HTML (53.7 MB file) | SheetJS with `dense: true` | 7.48 s | 648 MB |
+
+SheetJS reads the whole file into one JavaScript string. V8 does not make a string of more than about 512 MB, so SheetJS cannot read a SpreadsheetML file of 596 MB at all. The peak RSS of `readRows` is the same for 262,144 and for 1,048,576 rows. The pre-pass at open costs 13% of a full read for SpreadsheetML and 26% for HTML (262,144 rows). `exceljs` does not read these formats.
+
 ### Errors
 
-All errors are `XlsxReadError`. Its `code` is one of `NOT_ZIP`, `BAD_ZIP`, `BAD_XLS`, `ENCRYPTED`, `MISSING_PART`, `BAD_XML`, `BAD_VALUE`, `LIMIT`, `UNSUPPORTED`, `UNKNOWN_SHEET`, `CLOSED` and `IO`. `BAD_XLS` means a damaged compound file or a damaged BIFF record. A damaged `.xls` file never causes a hang or a crash. These cases cause `BAD_XLS` or `LIMIT`: a chain loop, a sector outside the file, and a size that the file cannot hold. A record that is too long or cut short also causes `BAD_XLS`. A file that is not a workbook causes `NOT_ZIP`. The reader checks the CRC-32 of each part that it reads to the end. A damaged part causes `BAD_ZIP`. If your loop stops early, the reader does not check the rest of the part.
+All errors are `XlsxReadError`. Its `code` is one of `NOT_ZIP`, `BAD_ZIP`, `BAD_XLS`, `ENCRYPTED`, `MISSING_PART`, `BAD_XML`, `BAD_VALUE`, `LIMIT`, `UNSUPPORTED`, `UNKNOWN_SHEET`, `CLOSED` and `IO`. `BAD_XLS` means a damaged compound file or a damaged BIFF record. A damaged `.xls` file never causes a hang or a crash. These cases cause `BAD_XLS` or `LIMIT`: a chain loop, a sector outside the file, and a size that the file cannot hold. A record that is too long or cut short also causes `BAD_XLS`. A file that is not a workbook causes `NOT_ZIP`. The message names the formats that the reader opens. `UNSUPPORTED` has these causes. The file is an XML file that is not SpreadsheetML. The file is an HTML page with no table. The file is the main page of an Excel web page with frames. The file has UTF-32 text, or an encoding that the reader does not know. The file has comma-separated text. The reader checks the CRC-32 of each part that it reads to the end. A damaged part causes `BAD_ZIP`. If your loop stops early, the reader does not check the rest of the part.
 
 ### Memory of the reader
 
@@ -403,6 +506,7 @@ The reader holds one block of 64 KiB of the sheet and the rows of that block. Th
 | Sheet list and relationships | small | 4,096 sheets, 8,192 relationships |
 | One XML token (text, attribute) | kept only when incomplete at the end of a block | 1,048,576 characters |
 | One row | the cells of the row | 16,384 cells and 33,554,432 characters of text (64 MiB) |
+| Row queue | the rows of one block. The reader pauses the parser when the rows hold 1,048,576 cell slots (8 MiB). A row with a cell in the last column cannot fill the memory | 1,048,576 slots |
 | One zip entry | none: inflated in blocks | stops when it inflates past its declared size |
 
 ### Memory of the reader for .xls files
@@ -428,6 +532,7 @@ An `.xls` file is a compound file. The reader does not load it. It keeps one fil
 | Bytes taken from the streams | one counter | `maxUncompressedBytes` |
 | Copy of a `Readable` | on disk | no limit, or `maxSourceBytes` |
 | Text that the workbook gives out | one counter | no limit, or `maxTextChars` |
+| Cell slots that the workbook gives out | one counter | no limit, or `maxCells` |
 
 The reader walks each chain of the compound file one time: the directory, the Workbook stream, the MiniFAT and the mini stream. The work for a whole workbook is linear in the file size. This is true also for a damaged file with a chain that jumps between FAT sectors. A test file of 21.9 MB with such a chain opens in 50 ms.
 
@@ -477,7 +582,7 @@ Shared strings (one sheet): this library 0.26 s and 64 MB, SheetJS 2.55 s and 36
 
 ## Convert files
 
-Four functions convert between `.xlsx` and CSV or JSON, and a fifth converts an `.xls` file to `.xlsx`. They stream. Memory does not grow with the number of rows, each input buffer has a hard limit, and a slow destination slows the source.
+Four functions convert between `.xlsx` and CSV or JSON, and a fifth converts an `.xls` file, or any other file that the reader opens, to `.xlsx`. They stream. Memory does not grow with the number of rows, each input buffer has a hard limit, and a slow destination slows the source.
 
 ```ts
 import { xlsxToCsv, xlsxToJson, csvToXlsx, jsonToXlsx, xlsToXlsx } from '@faber-eng/xlsx-tools'
@@ -499,13 +604,13 @@ jsonToXlsx(source: XlsxSource, destination: string | Writable, options?: JsonToX
 xlsToXlsx(source: XlsxSource, destination: string | Writable, options?: XlsToXlsxOptions): Promise<XlsxWriteResult>
 ```
 
-`xlsxToCsv` and `xlsxToJson` also read `.xls` files. The reader finds the format from the first bytes.
+`xlsxToCsv` and `xlsxToJson` also read `.xls` files, HTML tables, SpreadsheetML 2003 files and tab-separated text. The reader finds the format from the first bytes. They take the read option `types`.
 
 `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. With a `Writable`, the functions wait for `drain` and then end the stream. On an error, they remove the partial file or destroy the stream with the error. The output opens at the first row. A missing or bad input does not replace an existing output file.
 
 ### From .xlsx to CSV
 
-Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars`) and these:
+Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars`, `maxCells`) and these:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -568,13 +673,13 @@ Options: all writer options (but not `detectNumbers`) and these:
 
 ### From .xls to .xlsx
 
-`xlsToXlsx` copies the values of one sheet to a new `.xlsx` file. Use it to upgrade old files. It takes the read options `sheet`, `dates`, `dateTimeZone`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes` and `maxTextChars`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
+`xlsToXlsx` copies the values of one sheet to a new `.xlsx` file. Use it to upgrade old files, and to turn the HTML, XML and text files with an `.xls` name into real `.xlsx` files. It reads every format that `openWorkbook` reads. It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars` and `maxCells`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
 
 - The function copies text, numbers, true/false and dates. It copies no formulas, styles, merged cells, charts or other sheets. A formula gives its saved result.
 - An error value such as `#DIV/0!` becomes text.
 - A row that is missing in the source stays missing. The row numbers do not change. The new file has no XML for a missing row or an empty cell, so its size follows the number of cells in the source.
 - A date before 1900-03-01, and a time without a date, become text such as `1899-12-30 12:00:00`. The writer cannot store them as a date.
-- The new sheet has the name of the source sheet, unless you set `sheetName`.
+- The new sheet has the name of the source sheet, unless you set `sheetName`. A sheet of an HTML file is `Table1`, `Table2` and so on. A sheet name that `.xlsx` cannot hold causes `BAD_XLS` (for `.xls`) or `BAD_XML` (for SpreadsheetML). Set `sheetName` to fix it.
 - The first row is the header row. It is bold and frozen. Set `header: false` to turn this off.
 - `sheetOverflow: 'newSheet'` works as in `csvToXlsx`. An `.xls` sheet has 65,536 rows, so a sheet is full only when you set a smaller `maxRows`.
 
@@ -622,27 +727,29 @@ npx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
 xlsx-tools convert orders.csv orders.xlsx
 xlsx-tools convert big.xlsx - --to ndjson | head
 xlsx-tools convert old.xls new.xlsx
+xlsx-tools convert bank-statement.xls bank.csv --sheet Table2
 xlsx-tools sheets orders.xlsx
 ```
 
-- `convert <input> <output>` takes the formats from the extensions: `.xlsx`, `.xls`, `.csv`, `.tsv` (the delimiter is a tab), `.json`, `.ndjson` and `.jsonl`. `-` is standard input or output. Then you must set `--from` or `--to`. You can convert `.xlsx` or `.xls` to CSV or JSON, CSV or JSON to `.xlsx`, and `.xls` to `.xlsx`. The tool finds an `.xlsx` or `.xls` file from its first bytes, so `--from xlsx` also works for an `.xls` file. The tool does not write `.xls` files. CSV to JSON is not supported: convert to `.xlsx` first.
+- `convert <input> <output>` takes the formats from the extensions: `.xlsx`, `.xls`, `.htm`, `.html`, `.xml`, `.csv`, `.tsv` (the delimiter is a tab), `.json`, `.ndjson` and `.jsonl`. The tool does not take `.txt`, because it is not clear: use `--from xls` for a tab-separated `.txt` file. `-` is standard input or output. Then you must set `--from` or `--to`. You can convert a workbook file (`.xlsx`, `.xls`, HTML, SpreadsheetML or tab-separated text) to CSV or JSON, CSV or JSON to `.xlsx`, and a workbook file to `.xlsx`. The tool finds the format of a workbook file from its first bytes, so `--from xlsx` also works for an `.xls` file. The tool does not write `.xls`, HTML or XML files. CSV to JSON is not supported: convert to `.xlsx` first.
 - `sheets <input>` prints one line for each sheet: the index, the name and the state, separated by tabs.
 - `--help` and `--version`.
 
 | Option | Meaning |
 |---|---|
-| `--from <format>`, `--to <format>` | `xlsx`, `xls`, `csv`, `tsv`, `json` or `ndjson`. They replace the extension. `xls` is for input only. |
+| `--from <format>`, `--to <format>` | `xlsx`, `xls`, `html`, `xml`, `spreadsheetml`, `csv`, `tsv`, `json` or `ndjson`. They replace the extension. `xls`, `html`, `xml` and `spreadsheetml` all mean a workbook file, and they are for input only. `--to html` and `--to xml` cause a usage error. |
 | `--sheet <name or index>` | The sheet to read. A value of only digits is the name of a sheet that has this name, and an index when there is none. For `.xlsx` output from CSV or JSON, it is the name of the sheet. For `.xls` to `.xlsx`, it is the sheet to read, and the new sheet has the same name. |
 | `--delimiter <character>` | Also `tab`, `comma`, `semicolon`, `pipe`, and `auto` for CSV input. |
 | `--bom`, `--eol <lf\|crlf>`, `--escape-formulas` | CSV output. |
 | `--format <json\|ndjson>`, `--arrays`, `--header-row <number>` | JSON output. |
-| `--no-header`, `--no-types`, `--encoding <name>` | CSV input. `--no-header` also turns off the header style for `.xls` to `.xlsx`. |
+| `--no-header`, `--no-types`, `--encoding <name>` | CSV input. `--no-header` also turns off the header style for a workbook file to `.xlsx`. `--no-types` also gives text cells for HTML and tab-separated input. |
 | `--types` | JSON input: type the text. |
 | `--utc`, `--serial-dates` | Dates in UTC. The serial number of a date cell. |
 | `--sheet-overflow <error\|new-sheet>` | `.xlsx` output with a full sheet. |
-| `--max-uncompressed-bytes <number>` | The limit for the bytes that the reader inflates from an `.xlsx` file, or takes from an `.xls` file. Use it for files from users. |
+| `--max-uncompressed-bytes <number>` | The limit for the bytes that the reader inflates from an `.xlsx` file, or takes from an `.xls`, HTML, SpreadsheetML or tab-separated file. Use it for files from users. |
 | `--max-source-bytes <number>` | The limit for the size of the input, also for standard input. Use it for files from users. |
 | `--max-text-chars <number>` | The limit for the total text that the reader gives out, in UTF-16 characters. Use it for files from users. |
+| `--max-cells <number>` | The limit for the cell slots that the reader gives out. A row has one slot for each column up to its last cell. Use it for files from users. |
 
 Exit codes: 0 done, 1 conversion error, 2 usage error. The command prints the message and the code to standard error, for example `xlsx-tools: error: ... [BAD_CSV]`. It prints no stack trace. When the reader of standard output closes early (`| head`), the command stops and exits with 0.
 
@@ -830,7 +937,7 @@ await writer.writeObjects(
 - **Number formats** have a maximum of 255 characters.
 - **1,048,576 merged cells in each sheet.** The writer keeps each merged cell until the end of the sheet, in 12 bytes. 1,000,000 merged cells use about 21 MB. More merged cells cause an error. Start a new sheet with `addSheet`, or use fewer `colspan` and `rowspan` cells.
 - **Formulas** have 8,192 characters at most. **Links** have 255 characters at most. **Dropdown lists** have 255 characters at most. See [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists).
-- **No images or charts.** The reader reads `.xlsx` files and Excel 97-2003 `.xls` files (BIFF8). It does not read older `.xls` files, `.xlsb` files or files with a password. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
+- **No images or charts.** The reader reads `.xlsx` files, Excel 97-2003 `.xls` files (BIFF8), HTML tables, SpreadsheetML 2003 files and tab-separated text. It does not read older `.xls` files, `.xlsb` files, files with a password, or text in an encoding other than UTF-8, UTF-16 and windows-1252. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
 
 ## Memory
 
@@ -877,7 +984,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Today the library writes `.xlsx` files, reads `.xlsx` and `.xls` files, and converts them to and from CSV and JSON. The next steps add images and charts, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
+Today the library writes `.xlsx` files and reads `.xlsx` and `.xls` files and the HTML, XML and text files with an `.xls` name. It also converts them to and from CSV and JSON. The next steps add images and charts, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
 
 ```mermaid
 flowchart TB
@@ -891,20 +998,24 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. HTML and XML<br/>files named .xls"] --> s5["5. Images"] --> s6["6. Charts"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Images"] --> s6["6. Charts"] --> s7["7. Fill templates"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4 finished
-    class s4b,s5,s6,s7 planned
+    class done,s1,s2,s3,s4,s4b finished
+    class s5,s6,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
 ```
 
 Not planned: `.xlsb` and other old formats, writing `.xls`, chart types other than bar, line and pie, pivot tables, a formula calculation engine, and the browser.
+
+## Upgrade from 0.18
+
+The reader now opens HTML tables, SpreadsheetML 2003 files and tab-separated text with an `.xls` name. Before, these files caused `UNSUPPORTED`. `WorkbookFormat` has three more values: `'html'`, `'spreadsheetml'` and `'tsv'`. If you use a `switch` over it with a `never` check, add the cases. `ReadOptions` has a new option, `types`. The message of the `NOT_ZIP` error changed to `The file is not a workbook. ...`, and comma-separated text now causes `UNSUPPORTED` with a hint for `csvToXlsx`. If you compare the messages, change your code. The XML scanner of the `.xlsx` reader now refuses a lone numeric reference to a surrogate (`&#xD800;`). A high and a low reference together (`&#xD83D;&#xDE00;`) make one character. It also refuses a nesting of more than 256 levels, and an end tag with no start tag. A sheet name of more than 1,024 characters causes `LIMIT`. A relationship attribute of more than 4,096 characters causes `LIMIT`. No real file has these. The `.xlsx` reader now pauses when 1,048,576 cell slots wait in its queue. This fixes a memory problem for rows with a cell in the last column. The new option `maxCells` limits the cell slots. An HTML file that ends inside a comment, a script or a quoted attribute value now fails with `BAD_XML`. Before, the reader dropped the rest of the file. The hidden last row of an Excel "Web Page" save is no longer a row.
 
 ## Upgrade from 0.17
 

@@ -1,4 +1,5 @@
 import { CellValue, DateTimeZone } from './cell-values'
+import { RowQueue } from './row-queue'
 import { DateStyleFlags } from './read-styles'
 import { decodeEscapes, parseIsoDate, serialToDate } from './read-values'
 import { SharedStringTable } from './shared-strings'
@@ -49,16 +50,14 @@ function columnOfReference(reference: string): number {
 }
 
 /**
- * Builds rows from `sheetData` events. The rows of one input block wait in the queue until the
- * caller drains it, so the queue holds at most the rows of one 64 KiB block. A gap of missing rows
- * is a count, never a list of empty rows.
+ * Builds rows from `sheetData` events. The rows wait in the queue until the caller drains it. The queue
+ * asks the scanner to pause when it holds 1,048,576 slots, so far-right cells cannot fill the memory.
+ * A gap of missing rows is a count, never a list of empty rows.
  */
 export class SheetRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
-    readonly queueNumbers: number[] = []
-    readonly queueValues: CellValue[][] = []
-    readonly queueGaps: number[] = []
+    readonly queue = new RowQueue()
 
     private lastRow = 0
     private rowNumber = 0
@@ -78,10 +77,8 @@ export class SheetRowsHandler implements XmlHandler {
 
     constructor(private readonly conversion: RowConversion) {}
 
-    drain(): void {
-        this.queueNumbers.length = 0
-        this.queueValues.length = 0
-        this.queueGaps.length = 0
+    get pauseRequested(): boolean {
+        return this.queue.pauseRequested
     }
 
     open(name: string, attributes: XmlAttributes): void {
@@ -153,9 +150,7 @@ export class SheetRowsHandler implements XmlHandler {
         let length = values.length
         while (length > 0 && values[length - 1] === null) length--
         values.length = length
-        this.queueNumbers.push(this.rowNumber)
-        this.queueValues.push(values)
-        this.queueGaps.push(this.conversion.blankRows ? this.rowNumber - this.lastRow - 1 : 0)
+        this.queue.push(this.rowNumber, values, this.conversion.blankRows ? this.rowNumber - this.lastRow - 1 : 0)
         this.lastRow = this.rowNumber
         this.values = []
     }

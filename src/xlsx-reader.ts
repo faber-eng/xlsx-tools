@@ -3,8 +3,12 @@ import { StringDecoder } from 'string_decoder'
 import { CellValue, DateTimeZone } from './cell-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
+import { RowQueue, yieldQueued } from './row-queue'
 import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
-import { detectFormat, DETECT_BYTES, openSource, removeTemporaryDirectory } from './workbook-source'
+import { detectSource, ENCODING_SNIFF_BYTES, OpenedSource, openSource, removeTemporaryDirectory } from './workbook-source'
+import { TsvWorkbookReader } from './tsv-reader'
+import { HtmlWorkbookReader } from './html-reader'
+import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
 import { XlsWorkbookReader } from './xls-reader'
 import { XlsxReadError } from './xlsx-read-error'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
@@ -14,8 +18,10 @@ import { BufferByteSource, ByteSource, FileByteSource, StreamRegistry, ZipArchiv
 export const MAX_SHEETS = 4096
 export const MAX_RELATIONSHIPS = 8192
 const MAX_LISTED_SHEET_NAMES = 50
+export const MAX_SHEET_NAME_CHARS = 1024
+export const MAX_RELATIONSHIP_ATTRIBUTE_CHARS = 4096
 
-export type WorkbookFormat = 'xlsx' | 'xls'
+export type WorkbookFormat = 'xlsx' | 'xls' | 'html' | 'spreadsheetml' | 'tsv'
 
 export type SheetState = 'visible' | 'hidden' | 'veryHidden'
 
@@ -32,13 +38,21 @@ export interface ReadOptions {
     dateTimeZone?: DateTimeZone
     /** Yields rows that are missing in the file as empty rows, so `row.number` has no gaps. The default is false. */
     blankRows?: boolean
+    /**
+     * HTML tables and tab-separated text have no cell types. With true, the reader gives numbers, TRUE and FALSE, and ISO dates by the rules
+     * in the README, and uses the Excel hints x:num, x:str and mso-number-format. With false, each cell is text. Other formats ignore it. The default is true.
+     */
+    types?: boolean
     /** The memory limit for the shared string table, in bytes. The default is 268,435,456 (256 MiB). */
     maxSharedStringBytes?: number
 }
 
 /** Options for opening a workbook. */
 export interface OpenWorkbookOptions {
-    /** A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers. Use it for files from users. The default is no limit. */
+    /**
+     * A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers.
+     * For an HTML, SpreadsheetML or tab-separated file it counts the bytes that the reader reads from the file, in all passes. Use it for files from users. The default is no limit.
+     */
     maxUncompressedBytes?: number
     /**
      * A limit for the size of the source in bytes. A `Readable` source goes to a temporary file on disk, and the copy stops with
@@ -53,6 +67,13 @@ export interface OpenWorkbookOptions {
      * The default is no limit. Set it on a server that reads files from users.
      */
     maxTextChars?: number
+    /**
+     * A limit for the cell slots that the workbook gives out. A row hands out one slot for each column up to its last cell,
+     * including the empty cells before it, so one cell in column XFD is 16,384 slots. The reader counts the slots of each row each time
+     * a row gives it out, across all `rows()` calls of the workbook, for all formats. Past the limit, the reader throws an `XlsxReadError`
+     * with the code `LIMIT`. The default is no limit. Set it on a server that reads files from users.
+     */
+    maxCells?: number
 }
 
 export interface ReadRowsOptions extends ReadOptions, OpenWorkbookOptions {
@@ -100,8 +121,10 @@ class WorkbookHandler implements XmlHandler {
         if (name === 'sheet') {
             if (this.sheets.length >= MAX_SHEETS) throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_SHEETS} sheets`)
             const state = attributes.get('state')
+            const name = attributes.get('name') ?? ''
+            if (name.length > MAX_SHEET_NAME_CHARS) throw new XlsxReadError('LIMIT', `A sheet name is longer than ${MAX_SHEET_NAME_CHARS} characters`)
             this.sheets.push({
-                name: attributes.get('name') ?? '',
+                name,
                 state: state === 'hidden' || state === 'veryHidden' ? state : 'visible',
                 relationshipId: attributes.get('id') ?? ''
             })
@@ -124,11 +147,13 @@ class RelationshipsHandler implements XmlHandler {
         if (this.relationships.size >= MAX_RELATIONSHIPS) {
             throw new XlsxReadError('LIMIT', `A relationships part has more than ${MAX_RELATIONSHIPS} relationships`)
         }
-        this.relationships.set(attributes.get('Id') ?? '', {
-            type: attributes.get('Type') ?? '',
-            target: attributes.get('Target') ?? '',
-            external: attributes.get('TargetMode') === 'External'
-        })
+        const id = attributes.get('Id') ?? ''
+        const type = attributes.get('Type') ?? ''
+        const target = attributes.get('Target') ?? ''
+        if (id.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS || type.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS || target.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS) {
+            throw new XlsxReadError('LIMIT', `A relationship has an attribute longer than ${MAX_RELATIONSHIP_ATTRIBUTE_CHARS} characters`)
+        }
+        this.relationships.set(id, { type, target, external: attributes.get('TargetMode') === 'External' })
     }
 
     text(_text: string): void {}
@@ -313,23 +338,12 @@ class WorkbookReader implements XlsxWorkbook {
             for await (const chunk of chunks) {
                 if (handler.finished) continue
                 scanner.write(decoder.write(chunk))
-                const count = handler.queueNumbers.length
-                if (count > 0) {
-                    let previous = handler.queueNumbers[0] - handler.queueGaps[0] - 1
-                    for (let position = 0; position < count; position++) {
-                        const number = handler.queueNumbers[position]
-                        const gap = handler.queueGaps[position]
-                        if (gap > 0) {
-                            for (let missing = previous + 1; missing < number; missing++) yield { number: missing, values: [] }
-                        }
-                        yield { number, values: handler.queueValues[position] }
-                        previous = number
-                    }
-                    handler.drain()
-                }
+                yield* settle(scanner, handler.queue)
             }
             if (handler.finished) return
             scanner.write(decoder.end())
+            yield* settle(scanner, handler.queue)
+            if (handler.finished) return
             scanner.end()
             if (!handler.finished) throw new XlsxReadError('BAD_XML', `${part} ends before the end of the sheet data`)
         } finally {
@@ -364,6 +378,15 @@ class WorkbookReader implements XlsxWorkbook {
             this.styles = undefined
             if (this.temporaryDirectory !== undefined) await removeTemporaryDirectory(this.temporaryDirectory)
         }
+    }
+}
+
+async function* settle(scanner: XmlScanner, queue: RowQueue): AsyncGenerator<ReadRow, void, undefined> {
+    for (;;) {
+        yield* yieldQueued(queue)
+        queue.drain()
+        if (!scanner.paused) return
+        scanner.resume()
     }
 }
 
@@ -468,7 +491,8 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
 }
 
 /**
- * Opens an .xlsx file or an Excel 97-2003 .xls file (BIFF8). The reader finds the format from the first bytes, not from the file name.
+ * Opens an .xlsx file, an Excel 97-2003 .xls file (BIFF8), an HTML table file, a SpreadsheetML 2003 file or a tab-separated text file.
+ * The reader finds the format from the first bytes, not from the file name. An HTML file has one sheet for each table.
  * Call `close()` when you finish. It removes the temporary file of a stream source.
  */
 export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<XlsxWorkbook> {
@@ -478,15 +502,70 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     if (maxSourceBytes !== undefined && (!Number.isFinite(maxSourceBytes) || maxSourceBytes < 0)) throw new TypeError('maxSourceBytes must be a number of bytes, 0 or more')
     const maxTextChars = options.maxTextChars
     if (maxTextChars !== undefined && (!Number.isFinite(maxTextChars) || maxTextChars < 0)) throw new TypeError('maxTextChars must be a number of characters, 0 or more')
+    const maxCells = options.maxCells
+    if (maxCells !== undefined && (!Number.isFinite(maxCells) || maxCells < 0)) throw new TypeError('maxCells must be a number of cells, 0 or more')
     const text: TextBudget | undefined = maxTextChars === undefined ? undefined : { limit: maxTextChars, used: 0 }
     const opened = await openSource(source, maxSourceBytes)
     try {
-        if (detectFormat(await opened.head(DETECT_BYTES)) === 'xls') return await XlsWorkbookReader.open(opened, budget, text)
-        const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
-        return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory, text)
+        const workbook = await openFormat(opened, budget, text)
+        return maxCells === undefined ? workbook : new CellLimitedWorkbook(workbook, maxCells)
     } catch (error) {
         await opened.dispose()
         throw error
+    }
+}
+
+async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined): Promise<XlsxWorkbook> {
+    const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES))
+    switch (detected.format) {
+        case 'xls': return await XlsWorkbookReader.open(opened, budget, text)
+        case 'spreadsheetml': return await SpreadsheetMlWorkbookReader.open(opened, detected, budget, text)
+        case 'html': return await HtmlWorkbookReader.open(opened, detected, budget, text)
+        case 'tsv': return await TsvWorkbookReader.open(opened, detected, budget, text)
+    }
+    const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
+    return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory, text)
+}
+
+class CellLimitedWorkbook implements XlsxWorkbook {
+    private used = 0
+
+    constructor(private readonly inner: XlsxWorkbook, private readonly limit: number) {}
+
+    get format(): WorkbookFormat {
+        return this.inner.format
+    }
+
+    get sheets(): readonly SheetInfo[] {
+        return this.inner.sheets
+    }
+
+    async *rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined> {
+        const rows = this.inner.rows(sheet, options)
+        try {
+            for await (const row of rows) {
+                this.used += row.values.length
+                if (this.used > this.limit) {
+                    throw new XlsxReadError('LIMIT', `The workbook gave more than ${this.limit} cell slots. This is the maxCells limit.`)
+                }
+                yield row
+            }
+        } finally {
+            await rows.return(undefined)
+        }
+    }
+
+    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } = {}): AsyncGenerator<ReadObject, void, undefined> {
+        const keyed = keyedRows(this.rows(sheet, options), options.headerRow)
+        try {
+            for await (const row of keyed) yield objectOf(row.keys, row.values)
+        } finally {
+            await keyed.return(undefined)
+        }
+    }
+
+    close(): Promise<void> {
+        return this.inner.close()
     }
 }
 

@@ -23,7 +23,7 @@ const MILLISECONDS_PER_DAY = 86400000
 const EXCEL_EPOCH_OFFSET_DAYS = 25569
 const FIRST_SAFE_EXCEL_DATE = Date.UTC(1900, 2, 1)
 const MAX_EXACT_DIGITS = 15
-const MAX_DETECTED_DIGITS = 11
+export const MAX_DETECTED_DIGITS = 11
 
 const plainNumberPattern = /^-?(0|[1-9]\d*)(\.\d+)?$/
 const groupedNumberPattern = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/
@@ -35,7 +35,7 @@ export function isCellType(value: string | undefined): value is CellType {
     return value !== undefined && cellTypes.has(value)
 }
 
-function digitCount(text: string): number {
+export function digitCount(text: string): number {
     let digits = 0
     for (let index = 0; index < text.length; index++) {
         const code = text.charCodeAt(index)

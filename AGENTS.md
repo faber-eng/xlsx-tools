@@ -6,12 +6,13 @@ This file tells AI coding agents how to work in this repository. To use the libr
 
 ```sh
 npm install
-npm test                 # all tests, about 30 seconds, with the 48 MB memory test
+npm test                 # all tests, about 80 seconds, with the 48 MB memory tests
 npm run examples:check   # type check of examples/
 npm run build            # compile to dist/
 npm run bench -- 100000 writer
 node bench/compare/read.js all   # reader benchmark, needs bench/compare/node_modules
 node bench/compare/read-xls.js all   # .xls reader benchmark, needs dist/ and bench/compare/node_modules
+node bench/compare/read-text.js all   # HTML and SpreadsheetML reader benchmark, needs dist/ and bench/compare/node_modules
 node bench/compare/convert.js all 1000000   # conversion benchmark, needs dist/ and bench/compare/node_modules
 ```
 
@@ -31,7 +32,7 @@ Run `npm test` and `npm run examples:check` before each commit.
 | `src/html-template.ts` | The `html` template function and `escapeHtml`. |
 | `src/byte-sink.ts` | Outputs: file, `Writable`, buffer. |
 | `src/xlsx-reader.ts` | The reader API: `readRows`, `readObjects`, `openWorkbook`. Finds the format from the first bytes. Finds the `.xlsx` parts through the relationships. |
-| `src/workbook-source.ts` | `openSource` (makes the temporary file for a `Readable`) and `detectFormat`. |
+| `src/workbook-source.ts` | `openSource` (makes the temporary file for a `Readable`), `detectSource` and `detectFormat`. Finds the format and the text encoding from the first 64 KiB. |
 | `src/random-access.ts` | `RandomAccess` with one file handle (`FileRandomAccess`) or a buffer (`BufferRandomAccess`). |
 | `src/cfb-reader.ts` | `CompoundFile`: the header, the FAT, the directory and the stream chunks of an `.xls` container. Every table has a limit. |
 | `src/biff-records.ts` | The BIFF record reader, the string assembler for CONTINUE records, `decodeRk`. |
@@ -39,8 +40,21 @@ Run `npm test` and `npm run examples:check` before each commit.
 | `src/xls-sheet-rows.ts` | Turns `.xls` cell records into rows with a sort window of 1,024 rows. |
 | `src/xls-reader.ts` | `XlsWorkbookReader`: the `.xls` side of `openWorkbook`. |
 | `src/xls-to-xlsx.ts` | `xlsToXlsx`: the values of one `.xls` sheet to a new `.xlsx` file. |
+| `src/text-encoding.ts` | Encoding labels, the windows-1252 table, UTF-8 validation, UTF-16 to UTF-8 temporary file. |
+| `src/text-file.ts` | Opens a text source: the byte range after the byte order mark, and the temporary UTF-8 file for UTF-16. |
+| `src/text-range.ts` | `rangeChunks` reads a byte range in blocks of 64 KiB and counts the bytes against `maxUncompressedBytes`. |
+| `src/row-queue.ts` | `RowQueue`: the rows of a block, with a budget of 1,048,576 cell slots. The parser pauses at the budget. Used by the `.xlsx`, SpreadsheetML and HTML readers. |
+| `src/spreadsheetml-index.ts` | The SpreadsheetML pre-pass: the byte range of each worksheet, the date system and the date styles. |
+| `src/spreadsheetml-rows.ts` | Turns the `Row`, `Cell` and `Data` elements of one worksheet into rows. |
+| `src/spreadsheetml-reader.ts` | `SpreadsheetMlWorkbookReader`. |
+| `src/html-tokenizer.ts`, `src/html-entities.ts` | The forgiving HTML tokenizer with bounded buffers, and the 143 named references. |
+| `src/html-table-rows.ts` | `HtmlTableTracker` (the table rules), `HtmlCellText` and `HtmlTableRows` (rows of one table). |
+| `src/html-number-formats.ts` | The `mso-number-format` hints of CSS classes and `style` attributes. |
+| `src/html-reader.ts` | `HtmlWorkbookReader`: the pre-pass that finds each `<table>`, and the reader. |
+| `src/text-cell-typing.ts` | `typedTextCell`: the type rules for HTML and tab-separated cells. |
+| `src/tsv-reader.ts` | `TsvWorkbookReader`: tab-separated text, with the CSV parser. |
 | `src/zip-reader.ts` | Reads the zip directory (with Zip64) and streams one entry. Stops an entry that inflates past its declared size. |
-| `src/xml-scanner.ts` | The small XML scanner. Keeps only an incomplete token (1,048,576 characters at most). No DTD. |
+| `src/xml-scanner.ts` | The small XML scanner. Keeps only an incomplete token (1,048,576 characters at most). No DTD. 256 levels of nesting. It pauses on request and can skip to an end tag. |
 | `src/sheet-rows.ts` | Turns `sheetData` events into rows and cell values. |
 | `src/shared-strings.ts` | The packed shared string table with a byte limit. |
 | `src/read-styles.ts` | One byte for each cell style: is it a date. |
@@ -75,6 +89,7 @@ Run `npm test` and `npm run examples:check` before each commit.
 - `test/support/build-xls.ts` builds `.xls` files (BIFF8 records and a compound file writer) for the tests. `test/fixtures/read/make-xls-fixtures.ps1` makes the Excel fixtures. It needs Excel. The repository has the files `excel*.xls`, `excel*.xlsx` and `sheetjs.xls`.
 - `test/support/build-xlsx.ts` builds small `.xlsx` files for the tests of the reader. `test/fixtures/read/` has files from openpyxl, exceljs and SheetJS, and files that a script made by hand (prefixes, stored entries, Zip64, data descriptors).
 - `test/xlsx-reader-safety.test.ts` has the bad input tests and the 48 MB memory tests of the reader. `test/xls-reader-safety.test.ts` does the same for `.xls`. `test/xls-parity.test.ts` compares `.xls` with `.xlsx` files that Excel saved.
+- `test/text-detect.test.ts`, `html-reader.test.ts`, `spreadsheetml-reader.test.ts`, `tsv-reader.test.ts`, `html-tokenizer.test.ts`, `xml-scanner.test.ts` and `html-entities.test.ts` test the text readers. `text-parity.test.ts` compares SpreadsheetML with the `.xlsx` files that Excel 2016 saved. `text-reader-safety.test.ts` has the hostile files and the 48 MB memory tests. `max-cells.test.ts` tests the `maxCells` limit with a hostile file of each format. `text-fuzz.test.ts` mutates the fixtures with a fixed seed. `TEXT_FUZZ_ITERATIONS` sets the number of mutants (default 1,500). `test/fixtures/read/make-text-fixtures.ps1` needs Excel and makes the files in `test/fixtures/read/text/`. `make-hand-text-fixtures.js` makes the small hand-made files.
 - `test/convert-*.test.ts` test the conversions. `convert-memory.test.ts` runs 200,000 rows each way with a 48 MB heap. It also stops the destination for 400 ms. `convert-cli.test.ts` compiles `cli.ts` and runs it, also with a closed reader (EPIPE).
 - The layout test splits the same rows into batches of different sizes. The output must be the same for all sizes.
 

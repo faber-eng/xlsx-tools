@@ -5,7 +5,7 @@ import {
 } from './biff-records'
 import { CellValue } from './cell-values'
 import { serialToDate } from './read-values'
-import { MAX_ROW_TEXT_CHARS, RowConversion } from './sheet-rows'
+import { MAX_ROW_TEXT_CHARS, RowConversion, textLimitError } from './sheet-rows'
 import { XlsxReadError } from './xlsx-read-error'
 import { columnName } from './xml'
 
@@ -285,6 +285,13 @@ export class XlsSheetRows implements BiffRecordHandler {
     }
 
     private put(row: number, column: number, value: CellValue): void {
+        if (typeof value === 'string') {
+            const budget = this.conversion.text
+            if (budget !== undefined) {
+                budget.used += value.length
+                if (budget.used > budget.limit) throw textLimitError(budget.limit)
+            }
+        }
         this.markPresent(row)
         if (row <= this.lastEmitted) throw this.orderError(row)
         let index = this.locate(row)

@@ -10,7 +10,17 @@ export const MAX_SHEET_ROWS = 1048576
 export const MAX_ROW_CELLS = 16384
 export const MAX_ROW_TEXT_CHARS = 32 * 1024 * 1024
 
+export interface TextBudget {
+    limit: number
+    used: number
+}
+
+export function textLimitError(limit: number): XlsxReadError {
+    return new XlsxReadError('LIMIT', `The workbook gave more than ${limit} characters of cell text. This is the maxTextChars limit.`)
+}
+
 export interface RowConversion {
+    text: TextBudget | undefined
     strings: SharedStringTable | undefined
     dateStyles: DateStyleFlags | undefined
     date1904: boolean
@@ -171,6 +181,11 @@ export class SheetRowsHandler implements XmlHandler {
         if (!this.hasValue) return
         const value = this.cellValue()
         if (typeof value === 'string') {
+            const budget = this.conversion.text
+            if (budget !== undefined) {
+                budget.used += value.length
+                if (budget.used > budget.limit) throw textLimitError(budget.limit)
+            }
             this.rowTextChars += value.length
             if (this.rowTextChars > MAX_ROW_TEXT_CHARS) {
                 throw new XlsxReadError('LIMIT', `Row ${this.rowNumber} has more than ${MAX_ROW_TEXT_CHARS} characters of text`)

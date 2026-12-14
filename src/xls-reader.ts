@@ -2,7 +2,7 @@ import { BiffRecordReader } from './biff-records'
 import { CompoundFile, ReadBudget, budgetError } from './cfb-reader'
 import { CellValue } from './cell-values'
 import { BufferRandomAccess, FileRandomAccess, RandomAccess } from './random-access'
-import { RowConversion } from './sheet-rows'
+import { RowConversion, TextBudget } from './sheet-rows'
 import { OpenedSource } from './workbook-source'
 import {
     XlsGlobals, XlsGlobalsData, SHEET_KIND_WORKSHEET, loadXlsGlobalsData, readXlsGlobals
@@ -31,14 +31,15 @@ export class XlsWorkbookReader implements XlsxWorkbook {
         private readonly file: CompoundFile,
         private readonly globals: XlsGlobals,
         private readonly budget: ReadBudget | undefined,
-        private readonly registry: StreamRegistry
+        private readonly registry: StreamRegistry,
+        private readonly text: TextBudget | undefined
     ) {
         this.sheets = globals.sheets
     }
 
     readonly sheets: readonly SheetInfo[]
 
-    static async open(opened: OpenedSource, limit: number | undefined): Promise<XlsWorkbookReader> {
+    static async open(opened: OpenedSource, limit: number | undefined, text: TextBudget | undefined): Promise<XlsWorkbookReader> {
         const access = await openAccess(opened)
         try {
             const file = await CompoundFile.open(access)
@@ -46,7 +47,7 @@ export class XlsWorkbookReader implements XlsxWorkbook {
             if (budget !== undefined && file.workbook.size > budget.remaining) throw budgetError(budget)
             const registry: StreamRegistry = { streams: new Set(), closed: false }
             const globals = await readXlsGlobals(file, registry, budget)
-            return new XlsWorkbookReader(opened, access, file, globals, budget, registry)
+            return new XlsWorkbookReader(opened, access, file, globals, budget, registry, text)
         } catch (error) {
             await access.close()
             throw error
@@ -75,6 +76,7 @@ export class XlsWorkbookReader implements XlsxWorkbook {
                 `The shared string table uses ${data.strings.bytes} bytes, more than the limit of ${limit} bytes. Set the maxSharedStringBytes option to a higher value.`)
         }
         const conversion: RowConversion = {
+            text: this.text,
             strings: data.strings,
             dateStyles: options.dates === false ? undefined : data.dateStyles,
             date1904: this.globals.date1904,
@@ -83,12 +85,10 @@ export class XlsWorkbookReader implements XlsxWorkbook {
         }
         const offset = this.globals.sheetOffsets[index]
         const stream = this.file.workbook
-        if (offset >= stream.size) {
-            throw new XlsxReadError('BAD_XLS', `The sheet "${name}" starts at byte ${offset}, outside the Workbook stream.`)
-        }
+        const end = this.globals.sheetEnds[index]
         const handler = new XlsSheetRows(conversion, name)
         const reader = new BiffRecordReader(handler, stream.name, offset)
-        const chunks = this.file.chunks(stream, offset, this.registry, this.budget)
+        const chunks = this.file.chunks(stream, offset, this.registry, this.budget, end)
         try {
             for await (const chunk of chunks) {
                 reader.write(chunk)
@@ -107,6 +107,9 @@ export class XlsWorkbookReader implements XlsxWorkbook {
                     handler.drain()
                 }
                 if (handler.done) return
+            }
+            if (end < stream.size) {
+                throw new XlsxReadError('BAD_XLS', `The sheet "${name}" runs past byte ${end}, where the next sheet starts.`)
             }
             reader.end()
             throw new XlsxReadError('BAD_XLS', `The sheet "${name}" ends before its EOF record.`)

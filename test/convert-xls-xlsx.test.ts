@@ -64,6 +64,14 @@ test('xlsToXlsx continues on a new sheet when a sheet is full', async () => {
     await assert.rejects(xlsToXlsx(buildXls({ sheets: [{ name: 'Source', records }] }), new CollectingWritable(), { maxRows: 4 }), { name: 'SheetRowLimitError' })
 })
 
+test('xlsToXlsx drops the gap at a sheet break and does not make a sheet for each skipped row', async () => {
+    const records = [cell.number(0, 0, 1), cell.number(65535, 0, 2)]
+    const sink = new CollectingWritable()
+    const result = await xlsToXlsx(buildXls({ sheets: [{ name: 'Source', records }] }), sink, { maxRows: 2, sheetOverflow: 'newSheet' })
+    assert.deepEqual(result.sheets, [{ name: 'Source', rows: 1 }, { name: 'Source (2)', rows: 2 }])
+    assert.deepEqual(await rowValues(sink.bytes), [[1]])
+})
+
 test('xlsToXlsx converts a file that Excel saved', async () => {
     const sink = new CollectingWritable()
     await xlsToXlsx(path.join(fixtures, 'excel.xls'), sink, { sheet: 'Many' })

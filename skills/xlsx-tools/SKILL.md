@@ -148,8 +148,9 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - Always use `for await`. Do not collect all rows in an array: memory then grows with the file.
 - `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
 - Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
-- Set `maxSourceBytes` and `maxUncompressedBytes` for files from users. `maxSourceBytes` limits the size of the source. A `Readable` goes to a temporary file, and the copy stops at the limit with `LIMIT`. The default is no limit.
+- Set `maxSourceBytes`, `maxUncompressedBytes` and `maxTextChars` for files from users. `maxSourceBytes` limits the size of the source. A `Readable` goes to a temporary file, and the copy stops at the limit with `LIMIT`. The default is no limit.
 - `maxUncompressedBytes` limits the inflated bytes of all zip entries together. For `.xls` it limits the bytes that the reader takes from the file streams. The default is no limit.
+- `maxTextChars` limits the total text that the workbook gives out, in UTF-16 code units, across all `rows()` calls. A shared string that many cells use counts for each cell. Past the limit the reader throws `LIMIT`. The default is no limit. Example for a server: `{ maxSourceBytes: 50_000_000, maxUncompressedBytes: 500_000_000, maxTextChars: 200_000_000 }`.
 - A formula cell gives its saved result. The reader gives no formula text.
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
 - Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open files with a password (`ENCRYPTED`).

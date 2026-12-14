@@ -6,6 +6,7 @@ export const CFB_HEADER_BYTES = 512
 export const CFB_MAX_FAT_SECTORS = 65536
 export const CFB_MAX_DIRECTORY_ENTRIES = 65536
 export const CFB_MINI_STREAM_CUTOFF = 4096
+export const CFB_RESIDENT_FAT_BYTES = 8 * 1024 * 1024
 
 const CFB_HEADER_DIFAT_ENTRIES = 109
 const DIRECTORY_ENTRY_BYTES = 128
@@ -134,11 +135,15 @@ class DirectoryTable {
 
 /**
  * Random access to the streams of a compound file (the container of an .xls file). It keeps the
- * header, the list of FAT sectors (4 bytes each, 65,536 at most) and one FAT sector. It never loads a stream.
+ * header, the list of FAT sectors (4 bytes each, 65,536 at most) and the FAT (8 MiB at most, else one sector).
+ * It never loads a stream. It holds the sector list of the Workbook stream (4 bytes for each sector of the stream, so the file size divided by 128 at most).
  */
 export class CompoundFile {
+    private fatTable: Buffer | undefined
     private fatCache: Buffer | undefined
     private fatCacheIndex = -1
+    private readonly sectorLists = new Map<CfbStream, Promise<Uint32Array>>()
+    private readonly miniData = new Map<CfbStream, Promise<Buffer>>()
 
     private constructor(
         private readonly access: RandomAccess,
@@ -152,7 +157,7 @@ export class CompoundFile {
         readonly workbook: CfbStream
     ) {}
 
-    static async open(access: RandomAccess): Promise<CompoundFile> {
+    static async open(access: RandomAccess, residentFatBytes = CFB_RESIDENT_FAT_BYTES): Promise<CompoundFile> {
         if (access.size < CFB_HEADER_BYTES) throw badXls('The compound file is too small. Its header needs 512 bytes.')
         const header = Buffer.alloc(CFB_HEADER_BYTES)
         await readAt(access, header, CFB_HEADER_BYTES, 0, -1)
@@ -182,6 +187,7 @@ export class CompoundFile {
         const fatSectors = await CompoundFile.readFatSectorList(access, header, sectorSize, sectorCount, fatCount, difatStart, difatCount)
         const probe = new CompoundFile(access, sectorSize, sectorCount, fatSectors, miniFatStart, miniFatCount, 0, 0,
             { name: 'Workbook', size: 0, startSector: ENDOFCHAIN, mini: false })
+        await probe.loadResidentFat(residentFatBytes)
         return probe.scanDirectory(directoryStart, version)
     }
 
@@ -272,11 +278,34 @@ export class CompoundFile {
         const size = table.sizes[workbook]
         if (size > limit) throw badXls(`The stream Workbook declares ${size} bytes, more than the file can hold.`)
         const stream: CfbStream = { name: 'Workbook', size, startSector: table.starts[workbook], mini: size < CFB_MINI_STREAM_CUTOFF }
-        return new CompoundFile(this.access, this.sectorSize, this.sectorCount, this.fatSectors,
+        const opened = new CompoundFile(this.access, this.sectorSize, this.sectorCount, this.fatSectors,
             this.miniFatStart, this.miniFatCount, table.starts[0], rootSize, stream)
+        opened.fatTable = this.fatTable
+        return opened
+    }
+
+    /**
+     * A FAT of 8 MiB or less (a file of 1 GiB or less with 512-byte sectors) stays in memory. A hostile chain that
+     * jumps between FAT sectors then costs no read for each step. A bigger FAT uses one cached sector.
+     */
+    private async loadResidentFat(limit: number): Promise<void> {
+        const bytes = this.fatSectors.length * this.sectorSize
+        if (bytes === 0 || bytes > limit) return
+        const table = Buffer.alloc(bytes)
+        for (let index = 0; index < this.fatSectors.length; index++) {
+            const sector = this.fatSectors[index]
+            const position = (sector + 1) * this.sectorSize
+            const length = Math.min(this.sectorSize, this.access.size - position)
+            if (length > 0) await readAt(this.access, table.subarray(index * this.sectorSize, (index + 1) * this.sectorSize), length, position, sector)
+        }
+        this.fatTable = table
     }
 
     private async next(sector: number): Promise<number> {
+        if (this.fatTable !== undefined) {
+            if (sector * 4 >= this.fatTable.length) throw sectorError(sector)
+            return this.fatTable.readUInt32LE(sector * 4)
+        }
         const entriesPerSector = this.sectorSize >> 2
         const fatIndex = Math.floor(sector / entriesPerSector)
         if (fatIndex >= this.fatSectors.length) throw sectorError(sector)
@@ -298,42 +327,23 @@ export class CompoundFile {
         if (offset >= stream.size) return
         if (stream.mini) {
             if (registry.closed) throw closedError()
-            const data = await this.readMini(stream)
+            const data = await this.cachedMini(stream)
             const piece = data.subarray(offset)
             if (budget !== undefined) spend(budget, piece.length)
             yield piece
             return
         }
         const sectorSize = this.sectorSize
-        const visited = new Uint8Array((this.sectorCount + 7) >> 3)
+        const sectors = await this.cachedSectorList(stream)
         const maxRunSectors = Math.max(1, Math.floor(READ_BLOCK_BYTES / sectorSize))
-        const skipped = Math.floor(offset / sectorSize)
-        let first = stream.startSector
-        for (let index = 0; index < skipped; index++) {
-            if (first >= this.sectorCount) throw sectorError(first)
-            markVisited(visited, first, stream.name)
-            const following = await this.next(first)
-            if (following === ENDOFCHAIN) throw shortError(stream)
-            first = following
-        }
-        let remaining = stream.size - skipped * sectorSize
-        let intra = offset - skipped * sectorSize
+        let index = Math.floor(offset / sectorSize)
+        let remaining = stream.size - index * sectorSize
+        let intra = offset - index * sectorSize
         let block: Buffer | undefined
         while (remaining > 0) {
-            if (first >= this.sectorCount) throw sectorError(first)
-            markVisited(visited, first, stream.name)
+            const first = sectors[index]
             let count = 1
-            let last = first
-            let following = ENDOFCHAIN
-            for (;;) {
-                if (count * sectorSize >= remaining) break
-                following = await this.next(last)
-                if (count >= maxRunSectors || following !== last + 1) break
-                if (following >= this.sectorCount) throw sectorError(following)
-                markVisited(visited, following, stream.name)
-                last = following
-                count++
-            }
+            while (count < maxRunSectors && count * sectorSize < remaining && sectors[index + count] === first + count) count++
             if (registry.closed) throw closedError()
             const take = Math.min(count * sectorSize, remaining)
             const position = (first + 1) * sectorSize
@@ -346,13 +356,52 @@ export class CompoundFile {
             const piece = data.subarray(intra)
             intra = 0
             remaining -= take
+            index += count
             if (budget !== undefined) spend(budget, piece.length)
             yield piece
-            if (remaining > 0) {
-                if (following === ENDOFCHAIN) throw shortError(stream)
-                first = following
+        }
+    }
+
+    private cachedSectorList(stream: CfbStream): Promise<Uint32Array> {
+        let list = this.sectorLists.get(stream)
+        if (list === undefined) {
+            list = this.chainSectors(stream.startSector, Math.ceil(stream.size / this.sectorSize), stream.name, stream)
+            this.sectorLists.set(stream, list)
+            list.catch(() => { this.sectorLists.delete(stream) })
+        }
+        return list
+    }
+
+    private cachedMini(stream: CfbStream): Promise<Buffer> {
+        let data = this.miniData.get(stream)
+        if (data === undefined) {
+            data = this.readMini(stream)
+            this.miniData.set(stream, data)
+            data.catch(() => { this.miniData.delete(stream) })
+        }
+        return data
+    }
+
+    /**
+     * Walks a chain one time and gives its first `count` sectors. `count` is at most the sector count of the file,
+     * so the list and the visited bitset have the same bound, and the walk reads each FAT entry at most one time.
+     */
+    private async chainSectors(start: number, count: number, chain: string, stream?: CfbStream): Promise<Uint32Array> {
+        const sectors = new Uint32Array(count)
+        if (count === 0) return sectors
+        const visited = new Uint8Array((this.sectorCount + 7) >> 3)
+        let sector = start
+        for (let index = 0; index < count; index++) {
+            if (sector >= this.sectorCount) throw sectorError(sector)
+            markVisited(visited, sector, chain)
+            sectors[index] = sector
+            const following = await this.next(sector)
+            if (index + 1 < count) {
+                if (following === ENDOFCHAIN) throw stream === undefined ? shortChainError(chain) : shortError(stream)
+                sector = following
             }
         }
+        return sectors
     }
 
     private async readMini(stream: CfbStream): Promise<Buffer> {
@@ -360,42 +409,47 @@ export class CompoundFile {
         const miniFatEntries = this.miniFatCount * perFatSector
         const miniSectorsInStream = Math.floor(this.rootSize / MINI_SECTOR_BYTES)
         const needed = Math.ceil(stream.size / MINI_SECTOR_BYTES)
-        const data = Buffer.alloc(stream.size)
-        const visited = new Uint8Array((this.sectorCount + 7) >> 3)
-        const seen: number[] = []
+        const miniFatSectors = await this.chainSectors(this.miniFatStart, this.miniFatCount, 'MiniFAT')
+        const chain = new Uint32Array(needed)
+        let table: Buffer | undefined
+        let tableIndex = -1
         let mini = stream.startSector
+        let lastRootIndex = 0
         for (let index = 0; index < needed; index++) {
             if (mini >= miniFatEntries || mini >= miniSectorsInStream) throw sectorError(mini)
-            if (seen.includes(mini)) throw loopError('mini stream')
-            seen.push(mini)
-            const rootOffset = mini * MINI_SECTOR_BYTES
-            const sector = await this.sectorAtIndex(this.rootStart, Math.floor(rootOffset / this.sectorSize), 'mini stream', visited)
-            const length = Math.min(MINI_SECTOR_BYTES, stream.size - index * MINI_SECTOR_BYTES)
-            const part = data.subarray(index * MINI_SECTOR_BYTES, index * MINI_SECTOR_BYTES + length)
-            await readAt(this.access, part, length, (sector + 1) * this.sectorSize + (rootOffset % this.sectorSize), sector)
-            const fatSector = await this.sectorAtIndex(this.miniFatStart, Math.floor(mini / perFatSector), 'MiniFAT', visited)
-            const table = Buffer.alloc(this.sectorSize)
-            await readSectorInto(this.access, table, fatSector, this.sectorSize)
+            for (let before = 0; before < index; before++) {
+                if (chain[before] === mini) throw loopError('mini stream')
+            }
+            chain[index] = mini
+            const rootIndex = Math.floor(mini * MINI_SECTOR_BYTES / this.sectorSize)
+            if (rootIndex > lastRootIndex) lastRootIndex = rootIndex
+            const fatIndex = Math.floor(mini / perFatSector)
+            if (table === undefined || tableIndex !== fatIndex) {
+                if (table === undefined) table = Buffer.alloc(this.sectorSize)
+                await readSectorInto(this.access, table, miniFatSectors[fatIndex], this.sectorSize)
+                tableIndex = fatIndex
+            }
             const following = table.readUInt32LE((mini % perFatSector) * 4)
             if (index < needed - 1) {
                 if (following === ENDOFCHAIN) throw shortError(stream)
                 mini = following
             }
         }
+        const rootSectors = await this.chainSectors(this.rootStart, lastRootIndex + 1, 'mini stream')
+        const data = Buffer.alloc(stream.size)
+        for (let index = 0; index < needed; index++) {
+            const rootOffset = chain[index] * MINI_SECTOR_BYTES
+            const sector = rootSectors[Math.floor(rootOffset / this.sectorSize)]
+            const length = Math.min(MINI_SECTOR_BYTES, stream.size - index * MINI_SECTOR_BYTES)
+            const part = data.subarray(index * MINI_SECTOR_BYTES, index * MINI_SECTOR_BYTES + length)
+            await readAt(this.access, part, length, (sector + 1) * this.sectorSize + (rootOffset % this.sectorSize), sector)
+        }
         return data
     }
+}
 
-    private async sectorAtIndex(start: number, index: number, chain: string, visited: Uint8Array): Promise<number> {
-        visited.fill(0)
-        let sector = start
-        for (let step = 0; step < index; step++) {
-            if (sector >= this.sectorCount) throw sectorError(sector)
-            markVisited(visited, sector, chain)
-            sector = await this.next(sector)
-        }
-        if (sector >= this.sectorCount) throw sectorError(sector)
-        return sector
-    }
+function shortChainError(chain: string): XlsxReadError {
+    return badXls(`The compound file has a ${chain} chain that ends too early.`)
 }
 
 function closedError(): XlsxReadError {

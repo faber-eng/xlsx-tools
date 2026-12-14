@@ -336,6 +336,8 @@ export interface CfbOptions {
     reverseSectors?: boolean
     minimumStreamSize?: number
     truncateLastSector?: boolean
+    /** Orders each chain so that it alternates between the two halves of its sector range. Each FAT lookup then needs another FAT sector. */
+    interleaveSectors?: boolean
 }
 
 interface DirectoryEntry {
@@ -373,6 +375,13 @@ function directoryBuffer(entries: DirectoryEntry[], sectorSize: number): Buffer 
         buffer.writeUInt32LE(Math.floor(entry.size / 4294967296), offset + 124)
     }
     return buffer
+}
+
+function interleavedOrder(first: number, count: number): number[] {
+    const half = Math.ceil(count / 2)
+    const order: number[] = []
+    for (let index = 0; index < count; index++) order.push(index % 2 === 0 ? first + index / 2 : first + half + (index - 1) / 2)
+    return order
 }
 
 function sectorsFor(bytes: number, sectorSize: number): number {
@@ -433,6 +442,10 @@ export function buildCfb(streams: CfbStreamSpec[], options: CfbOptions = {}): Bu
         next += count
         const order: number[] = []
         for (let index = 0; index < count; index++) order.push(reverse ? first + count - 1 - index : first + index)
+        if (options.interleaveSectors) {
+            const interleaved = interleavedOrder(first, count)
+            for (let index = 0; index < count; index++) order[index] = interleaved[index]
+        }
         for (let index = 0; index < count; index++) {
             const sector = order[index]
             fat[sector] = index + 1 < count ? order[index + 1] : SECTOR_END
@@ -484,12 +497,14 @@ export function buildCfb(streams: CfbStreamSpec[], options: CfbOptions = {}): Bu
         miniNext += count
     }
     if (miniContainerSectors > 0) {
+        const containerOrder = options.interleaveSectors ? interleavedOrder(miniContainerFirst, miniContainerSectors) : undefined
         for (let index = 0; index < miniContainerSectors; index++) {
-            const sector = miniContainerFirst + index
-            fat[sector] = index + 1 < miniContainerSectors ? sector + 1 : SECTOR_END
+            const sector = containerOrder ? containerOrder[index] : miniContainerFirst + index
+            const following = containerOrder ? containerOrder[index + 1] : sector + 1
+            fat[sector] = index + 1 < miniContainerSectors ? following : SECTOR_END
             mini.copy(image, sector * sectorSize, index * sectorSize, Math.min(mini.length, (index + 1) * sectorSize))
         }
-        entries[0].start = miniContainerFirst
+        entries[0].start = containerOrder ? containerOrder[0] : miniContainerFirst
     }
     for (let index = 0; index < miniFatSectors; index++) {
         const sector = miniFatFirst + index

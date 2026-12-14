@@ -90,7 +90,7 @@ export class XmlScanner {
     /** Valid inside `open` of an element that has content: skips to the end tag with the same local name. */
     skipToClose(localName: string): void {
         this.skipName = localName
-        this.skipDepth = this.depth
+        this.skipDepth = this.depth - 1
     }
 
     private fail(message: string): never {
@@ -281,6 +281,7 @@ export class XmlScanner {
                 if (this.depth + 1 > MAX_XML_DEPTH) this.tooDeep()
                 this.finish = this.pendingOffset + index + 2
                 this.handler.open(name, attributes)
+                this.skipName = undefined
                 this.handler.close(name)
                 return index + 2
             }

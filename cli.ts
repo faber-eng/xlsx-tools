@@ -9,15 +9,19 @@ const EXIT_OK = 0
 const EXIT_CONVERSION_ERROR = 1
 const EXIT_USAGE_ERROR = 2
 
-type Format = 'xlsx' | 'xls' | 'csv' | 'tsv' | 'json' | 'ndjson'
+type Format = 'xlsx' | 'workbook' | 'csv' | 'tsv' | 'json' | 'ndjson'
 
-const FORMATS: readonly Format[] = ['xlsx', 'xls', 'csv', 'tsv', 'json', 'ndjson']
+const FORMAT_NAMES: Record<string, Format> = {
+    xlsx: 'xlsx', xls: 'workbook', html: 'workbook', xml: 'workbook', spreadsheetml: 'workbook', csv: 'csv', tsv: 'tsv', json: 'json', ndjson: 'ndjson'
+}
+const FORMAT_LIST = 'xlsx, xls, html, xml, spreadsheetml, csv, tsv, json or ndjson'
 const EXTENSIONS: Record<string, Format> = {
-    '.xlsx': 'xlsx', '.xls': 'xls', '.csv': 'csv', '.tsv': 'tsv', '.json': 'json', '.ndjson': 'ndjson', '.jsonl': 'ndjson'
+    '.xlsx': 'xlsx', '.xls': 'workbook', '.htm': 'workbook', '.html': 'workbook', '.xml': 'workbook',
+    '.csv': 'csv', '.tsv': 'tsv', '.json': 'json', '.ndjson': 'ndjson', '.jsonl': 'ndjson'
 }
 const DELIMITER_NAMES: Record<string, string> = { tab: '\t', '\\t': '\t', comma: ',', semicolon: ';', pipe: '|' }
 
-const HELP = `xlsx-tools: convert .xlsx and .xls files to and from CSV and JSON. Memory use stays flat.
+const HELP = `xlsx-tools: convert .xlsx files, .xls files, HTML tables, SpreadsheetML 2003 files and tab-separated text to and from CSV and JSON. Memory use stays flat.
 
 Usage:
   xlsx-tools convert <input> <output> [options]
@@ -27,25 +31,30 @@ Usage:
 
 Commands:
   convert   Convert a file. The formats come from the file extensions:
-            .xlsx, .xls, .csv, .tsv, .json, .ndjson and .jsonl.
-            You can convert .xlsx or .xls to CSV or JSON, CSV or JSON to .xlsx, and .xls to .xlsx.
-            The tool finds an .xlsx or .xls file from its first bytes, not from its name.
-            The tool does not write .xls files. An .xls file is Excel 97-2003 (BIFF8), with no password.
+            .xlsx, .xls, .htm, .html, .xml, .csv, .tsv, .json, .ndjson and .jsonl.
+            You can convert a workbook to CSV or JSON, CSV or JSON to .xlsx, and a workbook to .xlsx.
+            A workbook is an .xlsx file, an .xls file (Excel 97-2003, BIFF8, no password), an HTML table file,
+            a SpreadsheetML 2003 file (.xml) or a tab-separated text file with the name .xls.
+            The tool finds the format from the first bytes, not from the name.
+            For a .txt file with tabs, use --from xls.
+            The tool does not write .xls, HTML or XML files.
             A conversion from CSV to JSON is not supported. Convert to .xlsx first.
             Use - for standard input or standard output. Then --from or --to is required.
   sheets    Print one line for each sheet: index, name and state, separated by tabs.
 
 Options for all conversions:
-  --from <format>            xlsx, xls, csv, tsv, json or ndjson. Overrides the extension of the input.
+  --from <format>            xlsx, xls, html, xml, spreadsheetml, csv, tsv, json or ndjson. Overrides the extension of the input.
+                             The names xls, html, xml and spreadsheetml all mean a workbook file.
   --to <format>              The same list. Overrides the extension of the output.
-  --sheet <name|index>       The sheet to read from an .xlsx or .xls file. The default is the first sheet.
+  --sheet <name|index>       The sheet to read from a workbook file. An HTML file has the sheets Table1, Table2 and so on. The default is the first sheet.
                              For an .xlsx output from CSV or JSON, this is the name of the sheet.
   --delimiter <character>    The CSV delimiter. Also: tab, comma, semicolon, pipe.
                              For CSV input the default is auto, for CSV output a comma.
   --sheet-overflow <mode>    error (default) or new-sheet. For .xlsx output: what to do when a sheet is full.
   --extra-keys <mode>        error (default) or ignore. For JSON input: what to do with a key that the first object does not have.
 
-From .xlsx or .xls:
+From a workbook file:
+  --no-types                 For HTML tables and tab-separated text: give all cells as text. Without it, numbers, dates and TRUE or FALSE get types.
   --bom                      Write the UTF-8 byte order mark to CSV output, so that Excel opens it as UTF-8.
   --eol <lf|crlf>            The line end of CSV output. The default is crlf.
   --escape-formulas          Put a ' before CSV text that starts with =, +, -, @, tab or CR.
@@ -55,7 +64,7 @@ From .xlsx or .xls:
   --utc                      Write and read dates in UTC. The default is the local time zone.
   --serial-dates             Write the serial number of a date cell, not a date text.
   --max-uncompressed-bytes <number>
-                             The most bytes that the reader takes from the .xlsx or .xls file. Stops a zip bomb.
+                             The most bytes that the reader takes from the file. Stops a zip bomb.
   --max-source-bytes <number>
                              The largest input in bytes. Stops a huge file or a huge stream on standard input.
   --max-text-chars <number>  The most text that the reader gives out, in UTF-16 characters. Stops a file that repeats one long string.
@@ -66,10 +75,10 @@ To .xlsx:
   --no-types                 Write all CSV cells as text. Without it, numbers, dates and TRUE or FALSE get types.
   --types                    JSON input: also write numbers and dates in strings as typed cells.
 
-From .xls to .xlsx:
+From a workbook file to .xlsx:
   The tool copies the values of one sheet. It copies no formulas, styles or other sheets.
   These options work: --sheet (the sheet to read; the new sheet has the same name), --utc, --serial-dates,
-  --no-header, --sheet-overflow, --max-uncompressed-bytes, --max-source-bytes and --max-text-chars.
+  --no-header, --no-types, --sheet-overflow, --max-uncompressed-bytes, --max-source-bytes and --max-text-chars.
 
 Exit codes: 0 done, 1 conversion error, 2 usage error.
 `
@@ -122,15 +131,16 @@ function packageVersion(): string {
 }
 
 function asFormat(value: string, option: string): Format {
-    if (!(FORMATS as readonly string[]).includes(value)) fail(`${option} must be one of: ${FORMATS.join(', ')}`)
-    return value as Format
+    const format = Object.prototype.hasOwnProperty.call(FORMAT_NAMES, value) ? FORMAT_NAMES[value] : undefined
+    if (format === undefined) fail(`${option} must be one of: ${FORMAT_LIST}`)
+    return format
 }
 
 function resolveFormat(file: string, explicit: string | undefined, option: string): Format {
     if (explicit !== undefined) return asFormat(explicit, option)
     if (file === '-') fail(`${option} is required when the file is - (standard input or output)`)
     const format = EXTENSIONS[path.extname(file).toLowerCase()]
-    if (format === undefined) fail(`Cannot find the format of "${file}" from its extension. Use ${option} with one of: ${FORMATS.join(', ')}`)
+    if (format === undefined) fail(`Cannot find the format of "${file}" from its extension. Use ${option} with one of: ${FORMAT_LIST}`)
     return format
 }
 
@@ -189,9 +199,13 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     const from = resolveFormat(input, values.from, '--from')
     const to = resolveFormat(output, values.to, '--to')
     if (sameFile(input, output)) fail('The input and the output are the same file. Use another output file.')
-    if (to === 'xls') fail('The tool does not write .xls files. Use .xlsx for the output.')
+    if (to === 'workbook') {
+        const target = (values.to ?? path.extname(output)).replace(/^\./, '').toLowerCase()
+        if (target === 'xls') fail('The tool does not write .xls files. Use .xlsx for the output.')
+        fail('The tool does not write HTML or XML files. Use .xlsx, CSV or JSON for the output.')
+    }
     if (from === 'xlsx' && to === 'xlsx') fail('The input and the output are both .xlsx. Convert to CSV or JSON, or from CSV or JSON.')
-    const readsWorkbook = from === 'xlsx' || from === 'xls'
+    const readsWorkbook = from === 'xlsx' || from === 'workbook'
     if (!readsWorkbook && to !== 'xlsx') {
         fail(`Converting ${from} to ${to} is not supported. This tool converts to and from .xlsx. Convert to .xlsx first.`)
     }
@@ -204,13 +218,14 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     const sheetOverflow = overflow === 'new-sheet' ? 'newSheet' as const : 'error' as const
     const timeZone = values.utc === true ? 'utc' as const : undefined
 
-    if (from === 'xls' && to === 'xlsx') {
+    if (from === 'workbook' && to === 'xlsx') {
         const options: XlsToXlsxOptions = {
             sheet: await sheetOf(input, values.sheet),
             maxUncompressedBytes: bytesOf('--max-uncompressed-bytes', values['max-uncompressed-bytes']),
             maxSourceBytes: bytesOf('--max-source-bytes', values['max-source-bytes']),
             maxTextChars: bytesOf('--max-text-chars', values['max-text-chars']),
             header: values['no-header'] === true ? false : undefined,
+            types: values['no-types'] === true ? false : undefined,
             sheetOverflow,
             dateTimeZone: timeZone
         }
@@ -225,14 +240,15 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
         const maxTextChars = bytesOf('--max-text-chars', values['max-text-chars'])
         const sheet = await sheetOf(input, values.sheet)
         if (to === 'csv' || to === 'tsv') {
-            const options: XlsxToCsvOptions = { sheet, maxUncompressedBytes, maxSourceBytes, maxTextChars, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
+            const types = values['no-types'] === true ? false : undefined
+            const options: XlsxToCsvOptions = { sheet, types, maxUncompressedBytes, maxSourceBytes, maxTextChars, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
             const eol = choice(values.eol, ['lf', 'crlf'] as const, '--eol')
             if (eol !== undefined) options.eol = eol === 'lf' ? '\n' : '\r\n'
             if (values['serial-dates']) options.dates = false
             await xlsxToCsv(source as string, destination, options)
         } else {
             const format = choice(values.format, ['json', 'ndjson'] as const, '--format') ?? (to === 'ndjson' ? 'ndjson' : 'json')
-            const options: XlsxToJsonOptions = { sheet, maxUncompressedBytes, maxSourceBytes, maxTextChars, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
+            const options: XlsxToJsonOptions = { sheet, types: values['no-types'] === true ? false : undefined, maxUncompressedBytes, maxSourceBytes, maxTextChars, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
             if (values['serial-dates']) options.dates = false
             await xlsxToJson(source as string, destination, options)
         }

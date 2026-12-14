@@ -5,7 +5,10 @@ import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
 import { RowQueue, yieldQueued } from './row-queue'
 import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
-import { detectFormat, DETECT_BYTES, openSource, removeTemporaryDirectory } from './workbook-source'
+import { detectSource, ENCODING_SNIFF_BYTES, openSource, removeTemporaryDirectory } from './workbook-source'
+import { TsvWorkbookReader } from './tsv-reader'
+import { HtmlWorkbookReader } from './html-reader'
+import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
 import { XlsWorkbookReader } from './xls-reader'
 import { XlsxReadError } from './xlsx-read-error'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
@@ -16,7 +19,7 @@ export const MAX_SHEETS = 4096
 export const MAX_RELATIONSHIPS = 8192
 const MAX_LISTED_SHEET_NAMES = 50
 
-export type WorkbookFormat = 'xlsx' | 'xls'
+export type WorkbookFormat = 'xlsx' | 'xls' | 'html' | 'spreadsheetml' | 'tsv'
 
 export type SheetState = 'visible' | 'hidden' | 'veryHidden'
 
@@ -33,6 +36,11 @@ export interface ReadOptions {
     dateTimeZone?: DateTimeZone
     /** Yields rows that are missing in the file as empty rows, so `row.number` has no gaps. The default is false. */
     blankRows?: boolean
+    /**
+     * HTML tables and tab-separated text have no cell types. With true, the reader gives numbers, TRUE and FALSE, and ISO dates by the rules
+     * in the README, and uses the Excel hints x:num, x:str and mso-number-format. With false, each cell is text. Other formats ignore it. The default is true.
+     */
+    types?: boolean
     /** The memory limit for the shared string table, in bytes. The default is 268,435,456 (256 MiB). */
     maxSharedStringBytes?: number
 }
@@ -480,7 +488,13 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     const text: TextBudget | undefined = maxTextChars === undefined ? undefined : { limit: maxTextChars, used: 0 }
     const opened = await openSource(source, maxSourceBytes)
     try {
-        if (detectFormat(await opened.head(DETECT_BYTES)) === 'xls') return await XlsWorkbookReader.open(opened, budget, text)
+        const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES))
+        switch (detected.format) {
+            case 'xls': return await XlsWorkbookReader.open(opened, budget, text)
+            case 'spreadsheetml': return await SpreadsheetMlWorkbookReader.open(opened, detected, budget, text)
+            case 'html': return await HtmlWorkbookReader.open(opened, detected, budget, text)
+            case 'tsv': return await TsvWorkbookReader.open(opened, detected, budget, text)
+        }
         const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
         return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory, text)
     } catch (error) {

@@ -129,7 +129,7 @@ await writer.writeChunk(summaryRowsHtml)
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`). To set each width, use `columnWidths: [8, 40]` in `createXlsxWriter` or `addSheet`. The unit is characters, as in Excel.
 - A row with no cells is not written. For an empty row, write one empty cell.
-- The library writes `.xlsx` files. It reads `.xlsx` files and Excel 97-2003 `.xls` files. It does not write `.xls` files. It does not add images or charts. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
+- The library writes `.xlsx` files. It reads `.xlsx` files, Excel 97-2003 `.xls` files, and the HTML tables, SpreadsheetML 2003 files and tab-separated text that programs save with an `.xls` name. It does not write `.xls` files. It does not add images or charts. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
 
 ## Read files
 
@@ -144,18 +144,22 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 ```
 
 - `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. The reader copies a `Readable` to a temporary file on disk, with no size limit unless you set `maxSourceBytes`. It removes the file at the end, on `break` and on error.
-- The reader finds `.xlsx` or `.xls` from the first bytes, not from the file name. `openWorkbook(source).format` is `'xlsx'` or `'xls'`.
+- The reader finds the format from the first bytes, not from the file name. `openWorkbook(source).format` is `'xlsx'`, `'xls'`, `'html'`, `'spreadsheetml'` or `'tsv'`.
 - Always use `for await`. Do not collect all rows in an array: memory then grows with the file.
 - `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
-- Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
+- Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `types` (default true, see below), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
 - Set `maxSourceBytes`, `maxUncompressedBytes` and `maxTextChars` for files from users. `maxSourceBytes` limits the size of the source. A `Readable` goes to a temporary file, and the copy stops at the limit with `LIMIT`. The default is no limit.
-- `maxUncompressedBytes` limits the inflated bytes of all zip entries together. For `.xls` it limits the bytes that the reader takes from the file streams. The default is no limit.
+- `maxUncompressedBytes` limits the inflated bytes of all zip entries together. For `.xls` it limits the bytes that the reader takes from the file streams. For HTML, SpreadsheetML and tab-separated files it limits the bytes that the reader reads from the file, in all passes. The default is no limit.
 - `maxTextChars` limits the total text that the workbook gives out, in UTF-16 code units, across all `rows()` calls. A shared string that many cells use counts for each cell. Past the limit the reader throws `LIMIT`. The default is no limit. Example for a server: `{ maxSourceBytes: 50_000_000, maxUncompressedBytes: 500_000_000, maxTextChars: 200_000_000 }`.
 - A formula cell gives its saved result. The reader gives no formula text.
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
 - Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open files with a password (`ENCRYPTED`).
 - `.xls` files are BIFF8 only (Excel 97-2003). A sheet has 65,536 rows and 256 columns at most. A damaged file causes `BAD_XLS`.
-- Excel 5.0 and 95 files, Excel 2.x to 4.x files, and HTML or XML files with an `.xls` name cause `UNSUPPORTED`. Tell the user to save the file as `.xlsx`.
+- These files cause `UNSUPPORTED`: Excel 5.0 and 95 files, Excel 2.x to 4.x files and UTF-32 text. XML files that are not SpreadsheetML and HTML pages with no table also cause it. Text in an encoding other than UTF-8, UTF-16 and windows-1252 also causes it. So does comma-separated text. Tell the user to save the file as `.xlsx`. For comma-separated text, use `csvToXlsx`.
+- HTML: each `<table>` is one sheet (`Table1`, `Table2`, ...). A table in a cell is its own sheet. `colspan` and `rowspan` give `null` cells. `<br>` is a line feed in the same cell. White space and `&nbsp;` collapse. An empty cell is `null`. The reader never loads an external file. The main file of an Excel "Web Page" has frames and causes `UNSUPPORTED`. Read `sheet001.htm` in the folder next to it.
+- SpreadsheetML: one sheet for each `Worksheet`, with its state. The rows are the same as for the same workbook saved as `.xlsx`. A DOCTYPE or an entity declaration causes `BAD_XML`.
+- Tab-separated text: one sheet, `Sheet1`. Comma-separated text does not open.
+- Types for HTML and tab-separated text: with `types: true` (the default) the reader gives a number for plain numbers (up to 11 digits, no leading zero). It gives a boolean for `TRUE` and `FALSE` and a `Date` for ISO dates. `007`, `1.234,56`, `12%` and `15/03/2021` stay text. The Excel attributes `x:num`, `x:str`, `x:bool` and `x:err` and the CSS property `mso-number-format` win over these rules. Set `types: false` for all text.
 - A chart sheet or a macro sheet is in `sheets`, but `rows()` of it causes `UNSUPPORTED`. A cell for a row that the reader already gave causes `UNSUPPORTED`. The reader sorts a window of 1,024 rows.
 
 ## Convert files
@@ -167,7 +171,7 @@ await xlsxToCsv('in.xlsx', 'out.csv', { sheet: 'Orders', bom: true })   // retur
 await xlsxToJson('in.xlsx', response, { format: 'ndjson' })              // or 'json', rows: 'arrays'
 await csvToXlsx(request, 'out.xlsx', { sheetOverflow: 'newSheet' })      // returns the writer result
 await jsonToXlsx('in.ndjson', 'out.xlsx')
-await xlsToXlsx('old.xls', 'new.xlsx')                                   // values of one sheet only
+await xlsToXlsx('old.xls', 'new.xlsx')                                   // values of one sheet only. Also for HTML, XML and text with an .xls name
 ```
 
 - `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. Give a path or a stream. Do not read the input into one string first.

@@ -106,18 +106,11 @@ test('a raw BIFF2 to BIFF4 file fails with UNSUPPORTED', async () => {
     }
 })
 
-test('an HTML or XML file fails with UNSUPPORTED', async () => {
-    const cases: [string, RegExp][] = [
-        ['<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table><tr><td>1</td></tr></table></body></html>', /HTML table/],
-        ['﻿  <?xml version="1.0"?>\n<?mso-application progid="Excel.Sheet"?>\n<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"></Workbook>', /SpreadsheetML 2003/],
-        ['<?xml version="1.0"?><data><item/></data>', /HTML or XML file/]
-    ]
-    for (const [text, pattern] of cases) {
-        const error = await failure(Buffer.from(text))
-        assert.equal(error.code, 'UNSUPPORTED')
-        assert.match(error.message, pattern)
-        assert.match(error.message, /save it as \.xlsx/)
-    }
+test('an XML file that is not SpreadsheetML fails with UNSUPPORTED', async () => {
+    const error = await failure(Buffer.from('<?xml version="1.0"?><data><item/></data>'))
+    assert.equal(error.code, 'UNSUPPORTED')
+    assert.match(error.message, /not a SpreadsheetML 2003 workbook/)
+    assert.match(error.message, /save it as \.xlsx/)
 })
 
 damagedCase('a compound file below 512 bytes fails with BAD_XLS',

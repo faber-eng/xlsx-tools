@@ -25,9 +25,9 @@ async function failure(source: Parameters<typeof readRows>[0], options: Paramete
 const simpleSheet = sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>')
 
 test('a file that is not a zip file fails with a clear error', async () => {
-    const error = await failure(Buffer.from('this is plain text, not a zip file at all'))
+    const error = await failure(Buffer.from('this is plain text with no separator at all'))
     assert.equal(error.code, 'NOT_ZIP')
-    assert.match(error.message, /not a zip file/)
+    assert.match(error.message, /not a workbook/)
     assert.equal((await failure(Buffer.alloc(0))).code, 'NOT_ZIP')
     assert.equal((await failure(Buffer.concat([Buffer.from('PK'), Buffer.alloc(100)]))).code, 'NOT_ZIP')
 })

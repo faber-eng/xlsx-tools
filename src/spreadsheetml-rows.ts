@@ -59,6 +59,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
     }
 
     open(name: string, attributes: XmlAttributes): void {
+        if (this.finished) return
         if (this.ignoreDepth > 0) {
             this.ignoreDepth++
             return
@@ -87,7 +88,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
     }
 
     text(text: string): void {
-        if (this.dataDepth === 0 || this.ignoreDepth > 0) return
+        if (this.finished || this.dataDepth === 0 || this.ignoreDepth > 0) return
         this.dataText += text
         if (this.dataText.length > MAX_XML_TOKEN_CHARS) {
             throw new XlsxReadError('LIMIT', `A cell text is longer than ${MAX_XML_TOKEN_CHARS} characters`)
@@ -95,6 +96,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
     }
 
     close(name: string): void {
+        if (this.finished) return
         if (this.ignoreDepth > 0) {
             this.ignoreDepth--
             this.wantsText = this.ignoreDepth === 0 && this.dataDepth > 0

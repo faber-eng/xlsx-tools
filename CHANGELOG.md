@@ -9,6 +9,13 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.18.1 (2026-12-14)
+
+### Fixed
+
+- The `.xls` reader gave each sheet a start offset but no end. A damaged or hostile file could give many sheets (4,096 at most) the same offset, or offsets that overlap. A server that read all sheets then read the same data again for each sheet. A test file of 8 MB made the reader read 266 MB. Now each sheet has a range. The range ends at the start of the next sheet in offset order, or at the end of the Workbook stream. A read of all sheets reads each byte of the Workbook stream one time at most.
+- A damaged file now fails at open with `BAD_XLS` in three cases. Two sheets start at the same byte. A sheet starts outside the Workbook stream. A sheet starts inside the workbook globals. A sheet that runs past the start of the next sheet fails with `BAD_XLS` when you read it. Files that Excel and SheetJS write are not affected, because their offsets are distinct and in order.
+
 ## 0.18.0 (2026-12-14)
 
 ### Added

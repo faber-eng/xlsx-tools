@@ -18,6 +18,7 @@ export interface XlsGlobals {
     sheets: SheetInfo[]
     sheetOffsets: number[]
     sheetKinds: number[]
+    sheetEnds: number[]
     date1904: boolean
     dataOffset: number
 }
@@ -61,6 +62,7 @@ class OpenHandler extends GlobalsHandlerBase {
     readonly sheetKinds: number[] = []
     date1904 = false
     dataOffset = -1
+    globalsEnd = 0
     private started = false
 
     record(id: number, data: Buffer, start: number, length: number, streamOffset: number): void {
@@ -75,6 +77,7 @@ class OpenHandler extends GlobalsHandlerBase {
             this.enter(streamOffset)
         } else if (id === REC_EOF) {
             this.leave()
+            if (this.done) this.globalsEnd = streamOffset + 4 + length
         } else if (this.depth === 1) {
             this.globalRecord(id, data, start, length, streamOffset)
         }
@@ -217,14 +220,51 @@ async function runPass(
     throw new XlsxReadError('BAD_XLS', 'The Workbook stream ends before the end of the workbook globals.')
 }
 
+/**
+ * Gives the end byte of each sheet: the start of the next sheet in offset order, or the end of the stream.
+ * The ranges do not overlap, so a read of all sheets reads each byte of the stream one time at most.
+ */
+function sheetRanges(sheets: SheetInfo[], offsets: number[], globalsEnd: number, streamSize: number): number[] {
+    const order: number[] = []
+    for (let index = 0; index < sheets.length; index++) {
+        const offset = offsets[index]
+        if (offset >= streamSize) {
+            throw new XlsxReadError('BAD_XLS', `The sheet "${sheets[index].name}" starts at byte ${offset}, outside the Workbook stream.`)
+        }
+        if (offset < globalsEnd) {
+            throw new XlsxReadError('BAD_XLS',
+                `The sheet "${sheets[index].name}" starts at byte ${offset}, inside the workbook globals (they end at byte ${globalsEnd}).`)
+        }
+        order.push(index)
+    }
+    order.sort((a, b) => offsets[a] - offsets[b])
+    const ends: number[] = new Array(sheets.length)
+    for (let position = 0; position < order.length; position++) {
+        const index = order[position]
+        if (position + 1 === order.length) {
+            ends[index] = streamSize
+            continue
+        }
+        const next = order[position + 1]
+        if (offsets[next] === offsets[index]) {
+            throw new XlsxReadError('BAD_XLS',
+                `The sheets "${sheets[index].name}" and "${sheets[next].name}" start at the same byte ${offsets[index]} of the Workbook stream.`)
+        }
+        ends[index] = offsets[next]
+    }
+    return ends
+}
+
 /** Reads the workbook globals: the sheet list, the date system and the start of the string and style records. It decodes no strings. */
 export async function readXlsGlobals(file: CompoundFile, registry: StreamRegistry, budget: ReadBudget | undefined): Promise<XlsGlobals> {
     const handler = new OpenHandler()
     await runPass(file, 0, handler, registry, budget)
+    const sheetEnds = sheetRanges(handler.sheets, handler.sheetOffsets, handler.globalsEnd, file.workbook.size)
     return {
         sheets: handler.sheets,
         sheetOffsets: handler.sheetOffsets,
         sheetKinds: handler.sheetKinds,
+        sheetEnds,
         date1904: handler.date1904,
         dataOffset: handler.dataOffset
     }

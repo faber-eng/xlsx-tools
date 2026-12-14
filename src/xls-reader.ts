@@ -83,12 +83,10 @@ export class XlsWorkbookReader implements XlsxWorkbook {
         }
         const offset = this.globals.sheetOffsets[index]
         const stream = this.file.workbook
-        if (offset >= stream.size) {
-            throw new XlsxReadError('BAD_XLS', `The sheet "${name}" starts at byte ${offset}, outside the Workbook stream.`)
-        }
+        const end = this.globals.sheetEnds[index]
         const handler = new XlsSheetRows(conversion, name)
         const reader = new BiffRecordReader(handler, stream.name, offset)
-        const chunks = this.file.chunks(stream, offset, this.registry, this.budget)
+        const chunks = this.file.chunks(stream, offset, this.registry, this.budget, end)
         try {
             for await (const chunk of chunks) {
                 reader.write(chunk)
@@ -107,6 +105,9 @@ export class XlsWorkbookReader implements XlsxWorkbook {
                     handler.drain()
                 }
                 if (handler.done) return
+            }
+            if (end < stream.size) {
+                throw new XlsxReadError('BAD_XLS', `The sheet "${name}" runs past byte ${end}, where the next sheet starts.`)
             }
             reader.end()
             throw new XlsxReadError('BAD_XLS', `The sheet "${name}" ends before its EOF record.`)

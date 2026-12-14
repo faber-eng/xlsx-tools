@@ -323,12 +323,13 @@ export class CompoundFile {
      * Yields the stream bytes from `offset` in pieces of 64 KiB at most. A piece from a file source
      * lives in a buffer that the next piece overwrites. The caller must finish with a piece before it asks for the next one.
      */
-    async *chunks(stream: CfbStream, offset: number, registry: StreamRegistry, budget: ReadBudget | undefined): AsyncGenerator<Buffer, void, undefined> {
-        if (offset >= stream.size) return
+    async *chunks(stream: CfbStream, offset: number, registry: StreamRegistry, budget: ReadBudget | undefined, end = stream.size): AsyncGenerator<Buffer, void, undefined> {
+        const limit = Math.min(end, stream.size)
+        if (offset >= limit) return
         if (stream.mini) {
             if (registry.closed) throw closedError()
             const data = await this.cachedMini(stream)
-            const piece = data.subarray(offset)
+            const piece = data.subarray(offset, limit)
             if (budget !== undefined) spend(budget, piece.length)
             yield piece
             return
@@ -337,7 +338,7 @@ export class CompoundFile {
         const sectors = await this.cachedSectorList(stream)
         const maxRunSectors = Math.max(1, Math.floor(READ_BLOCK_BYTES / sectorSize))
         let index = Math.floor(offset / sectorSize)
-        let remaining = stream.size - index * sectorSize
+        let remaining = limit - index * sectorSize
         let intra = offset - index * sectorSize
         let block: Buffer | undefined
         while (remaining > 0) {

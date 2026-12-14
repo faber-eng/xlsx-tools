@@ -89,11 +89,10 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
             }
             let gap = row.number - nextNumber
             nextNumber = row.number + 1
-            while (target.needsNextSheet(batchRows + gap)) {
-                const room = Math.max(0, target.current.remainingRows - batchRows)
+            if (target.needsNextSheet(batchRows + gap)) {
                 await flush()
                 await target.nextSheet(header)
-                gap = Math.max(0, gap - room)
+                gap = 0
             }
             const body = rowOf(row.values, timeZone, false)
             if (gap > 0) body.skipRows = gap

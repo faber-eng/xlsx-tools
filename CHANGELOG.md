@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.19.1 (2026-12-14)
+
+### Fixed
+
+- `readObjects` and `objects()` give suffixes to equal header names in linear time. Before, a header row of 16,384 equal names took 12 seconds, and a small file could keep a server busy. Now it takes less than 0.1 seconds. The keys do not change. The Go port found this bug.
+
 ## 0.19.0 (2026-12-14)
 
 ### Added

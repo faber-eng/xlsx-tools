@@ -292,3 +292,21 @@ test('an end tag before the root element fails with BAD_XML', async () => {
     const sheet = `</a>${sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>')}`
     await assert.rejects(collect(buildXlsx(sheet)), { code: 'BAD_XML' })
 })
+
+test('readObjects: many equal header names get suffixes in linear time', async () => {
+    const header = '<td>a_3</td>' + '<td>a</td>'.repeat(16383)
+    const data = '<td>1</td>'.repeat(16384)
+    const html = Buffer.from(`<table><tr>${header}</tr><tr>${data}</tr></table>`)
+    const started = Date.now()
+    const workbook = await openWorkbook(html)
+    try {
+        let keys: string[] = []
+        for await (const object of workbook.objects()) keys = Object.keys(object)
+        assert.equal(keys.length, 16384)
+        assert.deepEqual(keys.slice(0, 4), ['a_3', 'a', 'a_2', 'a_4'])
+                assert.equal(new Set(keys).size, 16384)
+    } finally {
+        await workbook.close()
+    }
+    assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`)
+})

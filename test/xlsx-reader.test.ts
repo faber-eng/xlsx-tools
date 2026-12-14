@@ -279,3 +279,16 @@ test('the shared string table keeps text across chunks and reports its size', ()
     for (const text of expected) chars += text.length
     assert.equal(table.bytes, chars * 2 + 5000 * 6)
 })
+
+test('a surrogate pair written as two references is one character in an .xlsx file', async () => {
+    const sheet = sheetXml('<row r="1"><c r="A1" t="inlineStr"><is><t>a&#xD83D;&#xDE00;b&#55357;&#56832;</t></is></c></row>')
+    const rows = await collect(buildXlsx(sheet))
+    assert.deepEqual(rows[0].values, ['a\u{1f600}b\u{1f600}'])
+    const lone = sheetXml('<row r="1"><c r="A1" t="inlineStr"><is><t>&#xD83D;</t></is></c></row>')
+    await assert.rejects(collect(buildXlsx(lone)), { code: 'BAD_XML' })
+})
+
+test('an end tag before the root element fails with BAD_XML', async () => {
+    const sheet = `</a>${sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>')}`
+    await assert.rejects(collect(buildXlsx(sheet)), { code: 'BAD_XML' })
+})

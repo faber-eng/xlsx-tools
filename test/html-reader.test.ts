@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import * as fs from 'fs'
 import * as path from 'path'
-import { openWorkbook } from '../index'
-import { rowsOf, table, valuesOf } from './support/text-helpers'
+import { openWorkbook, readObjects } from '../index'
+import { failureOf, rowsOf, table, valuesOf } from './support/text-helpers'
 
 const fixtures = path.join(__dirname, 'fixtures', 'read', 'text')
 
@@ -198,7 +198,7 @@ test('external stylesheet is not loaded', async () => {
 
 test('Excel web sheet001.htm reads the display text', async () => {
     const file = fs.readFileSync(path.join(fixtures, 'excel-web', 'excel-web_files', 'sheet001.htm'))
-    assert.deepEqual(await valuesOf(file), [['Name', 'Amount', 'Date'], ['caf\u00e9', 1234.5, '15/03/2021'], ['line\nbreak'], []])
+    assert.deepEqual(await valuesOf(file), [['Name', 'Amount', 'Date'], ['caf\u00e9', 1234.5, '15/03/2021'], ['line\nbreak']])
 })
 
 test('NUL becomes U+FFFD', async () => {
@@ -238,4 +238,47 @@ test('a path source and a stream source read the same rows', async () => {
     const { Readable } = await import('stream')
     const fromStream = await valuesOf(Readable.from([fs.readFileSync(file)]))
     assert.deepEqual(fromStream, fromPath)
+})
+
+test('the hidden supportMisalignedColumns row of an Excel web page is not a row', async () => {
+    const file = fs.readFileSync(path.join(fixtures, 'excel-web', 'excel-web_files', 'sheet001.htm'))
+    const objects: unknown[] = []
+    for await (const object of readObjects(file)) objects.push(object)
+    assert.equal(objects.length, 2)
+    assert.deepEqual(objects[1], { Name: 'line\nbreak' , Amount: null, Date: null })
+})
+
+test('only the Excel spacer row is skipped', async () => {
+    const spacer = "<tr height=0 style='display:none'><td></td><td></td></tr>"
+    assert.deepEqual(await valuesOf(table(`<tr><td>a</td></tr>${spacer}`)), [['a']])
+    assert.deepEqual(await rowsOf(table(`<tr><td>a</td></tr>${spacer}<tr><td>b</td></tr>`)), [{ number: 1, values: ['a'] }, { number: 2, values: ['b'] }])
+    assert.deepEqual(await valuesOf(table("<tr><td>a</td></tr><tr height=0 style='display:none'><td>hidden data</td></tr>")), [['a'], ['hidden data']])
+    assert.deepEqual(await valuesOf(table("<tr><td>a</td></tr><tr style='display:none'><td></td></tr>")), [['a'], []])
+    assert.deepEqual(await valuesOf(table('<tr><td>a</td></tr><tr height=0><td></td></tr>')), [['a'], []])
+})
+
+test('an unclosed attribute quote fails and does not drop the rest of the file', async () => {
+    const error = await failureOf(table('<tr><td>a</td></tr><tr><td title="open>b</td></tr><tr><td>c</td></tr>'))
+    assert.equal(error.code, 'BAD_XML')
+    assert.match(error.message, /closing quote/)
+})
+
+test('an unclosed comment, script, style, plaintext or declaration fails', async () => {
+    const tails = ['<!-- no end', '<script>var x = 1', '<style>td { }', '<plaintext>', '<textarea>x', '<title>x']
+    for (const tail of tails) {
+        const error = await failureOf(Buffer.from(`<table><tr><td>a</td></tr></table>${tail}<table><tr><td>b</td></tr></table>`))
+        assert.equal(error.code, 'BAD_XML', tail)
+        assert.match(error.message, /ends inside/, tail)
+    }
+})
+
+test('a declaration that has no end at the end of the file fails', async () => {
+    const error = await failureOf(Buffer.from('<table><tr><td>a</td></tr></table><!DOCTYPE html'))
+    assert.equal(error.code, 'BAD_XML')
+})
+
+test('unclosed td, tr, table and a truncated tag at the end of the file stay lenient', async () => {
+    assert.deepEqual(await valuesOf(Buffer.from('<table><tr><td>a<td>b<tr><td>c')), [['a', 'b'], ['c']])
+    assert.deepEqual(await valuesOf(Buffer.from('<table><tr><td>a</td></tr></table><div')), [['a']])
+    assert.deepEqual(await valuesOf(Buffer.from('<table><tr><td>a</td></tr></table><!-- done --><script>1</script>')), [['a']])
 })

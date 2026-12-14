@@ -163,3 +163,23 @@ test('the root element must be Workbook', async () => {
     assert.equal(error.code, 'BAD_XML')
     assert.equal(error.message, 'The file is not valid SpreadsheetML: the root element is "Other", not "Workbook".')
 })
+
+test('a surrogate pair written as two references is one character', async () => {
+    const file = spreadsheetMl(worksheet(`<Row>${cellData('String', 'a&#xD83D;&#xDE00;b')}</Row>`))
+    assert.deepEqual(await valuesOf(file), [['a\u{1f600}b']])
+    const lone = await failureOf(spreadsheetMl(worksheet(`<Row>${cellData('String', '&#xD83D;')}</Row>`)))
+    assert.equal(lone.code, 'BAD_XML')
+})
+
+test('the pre-pass and the row pass agree when an attribute holds an end tag', async () => {
+    const rows = `<Row><Cell ss:HRef="a&lt;/Table&gt;b" ss:Tip="</Table></Worksheet>">${cellData('String', 'one').slice(6, -7)}</Cell></Row><Row>${cellData('String', 'two')}</Row>`
+    const file = spreadsheetMl(`<Worksheet ss:Name="First"><Table>${rows}</Table></Worksheet>${worksheet(`<Row>${cellData('String', 'next')}</Row>`, 'Second')}`)
+    const workbook = await openWorkbook(file)
+    try {
+        assert.deepEqual(workbook.sheets.map(sheet => sheet.name), ['First', 'Second'])
+    } finally {
+        await workbook.close()
+    }
+    assert.deepEqual(await valuesOf(file, 0), [['one'], ['two']])
+    assert.deepEqual(await valuesOf(file, 1), [['next']])
+})

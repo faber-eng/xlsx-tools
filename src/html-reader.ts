@@ -16,7 +16,7 @@ export const FRAMES_MESSAGE =
 export const NO_TABLE_MESSAGE = 'The file is an HTML page with no table. The reader reads the <table> elements of an HTML file.'
 
 const INDEX_TAGS: ReadonlySet<string> = new Set(['meta', 'frameset'])
-const ROW_TAGS: ReadonlySet<string> = new Set(['td', 'th'])
+const ROW_TAGS: ReadonlySet<string> = new Set(['td', 'th', 'tr'])
 
 /** The pre-pass over an HTML file. It keeps the byte range of each table and the number formats of the CSS classes. */
 class HtmlIndexHandler implements HtmlTokenHandler, HtmlTableListener {

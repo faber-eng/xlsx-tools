@@ -211,9 +211,31 @@ export class XmlScanner {
                     return position
                 }
             } else {
-                position = open + 1
+                const end = this.endOfStartTag(buffer, open + 1, length)
+                if (end === -1) return open
+                position = end
             }
         }
+    }
+
+    /** Finds the end of a start tag. A `>` inside a quoted attribute value does not end it, as in `scanStartTag`. Returns -1 when the tag is not complete. */
+    private endOfStartTag(buffer: string, from: number, length: number): number {
+        let afterEquals = false
+        for (let index = from; index < length; index++) {
+            const code = buffer.charCodeAt(index)
+            if (code === 62) return index + 1
+            if (code === 61) {
+                afterEquals = true
+            } else if ((code === 34 || code === 39) && afterEquals) {
+                const close = buffer.indexOf(code === 34 ? '"' : "'", index + 1)
+                if (close === -1) return -1
+                index = close
+                afterEquals = false
+            } else if (!isSpace(code)) {
+                afterEquals = false
+            }
+        }
+        return -1
     }
 
     private scanMarkup(buffer: string, position: number, length: number): number {
@@ -222,6 +244,7 @@ export class XmlScanner {
         if (kind === 47) {
             const end = buffer.indexOf('>', position + 2)
             if (end === -1) return -1
+            if (this.depth === 0) this.fail('an end tag has no start tag')
             let nameEnd = end
             while (nameEnd > position + 2 && isSpace(buffer.charCodeAt(nameEnd - 1))) nameEnd--
             this.depth--
@@ -319,7 +342,7 @@ export class XmlScanner {
         let last = 0
         let ampersand = text.indexOf('&')
         while (ampersand !== -1) {
-            const semicolon = text.indexOf(';', ampersand)
+            let semicolon = text.indexOf(';', ampersand)
             if (semicolon === -1 || semicolon - ampersand > 10) this.fail('a character reference is not complete')
             result += text.substring(last, ampersand)
             const reference = text.substring(ampersand + 1, semicolon)
@@ -329,7 +352,19 @@ export class XmlScanner {
                 case 'gt': result += '>'; break
                 case 'quot': result += '"'; break
                 case 'apos': result += "'"; break
-                default: result += this.numericReference(reference)
+                default: {
+                    const codePoint = this.codePointOf(reference)
+                    if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
+                        const next = this.lowSurrogateAfter(text, semicolon + 1)
+                        if (next === -1) this.refuse(reference)
+                        result += String.fromCharCode(codePoint, next)
+                        semicolon = text.indexOf(';', semicolon + 1)
+                    } else if (codePoint >= 0xdc00 && codePoint <= 0xdfff) {
+                        this.refuse(reference)
+                    } else {
+                        result += String.fromCodePoint(codePoint)
+                    }
+                }
             }
             last = semicolon + 1
             ampersand = text.indexOf('&', last)
@@ -337,13 +372,23 @@ export class XmlScanner {
         return result + text.substring(last)
     }
 
-    private numericReference(reference: string): string {
+    private lowSurrogateAfter(text: string, from: number): number {
+        if (text.charCodeAt(from) !== 38 || text.charCodeAt(from + 1) !== 35) return -1
+        const semicolon = text.indexOf(';', from)
+        if (semicolon === -1 || semicolon - from > 10) return -1
+        const codePoint = this.codePointOf(text.substring(from + 1, semicolon))
+        return codePoint >= 0xdc00 && codePoint <= 0xdfff ? codePoint : -1
+    }
+
+    private refuse(reference: string): never {
+        this.fail(`the reference &${reference}; is not allowed. A surrogate must be a high and a low reference together, and only 5 named references and numeric references work.`)
+    }
+
+    private codePointOf(reference: string): number {
         const hex = /^#x([0-9a-fA-F]{1,6})$/.exec(reference)
         const decimal = hex ? null : /^#([0-9]{1,7})$/.exec(reference)
         const codePoint = hex ? parseInt(hex[1], 16) : decimal ? parseInt(decimal[1], 10) : NaN
-        if (Number.isNaN(codePoint) || codePoint === 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
-            this.fail(`the reference &${reference}; is not allowed. Only 5 named references and numeric references work.`)
-        }
-        return String.fromCodePoint(codePoint)
+        if (Number.isNaN(codePoint) || codePoint === 0 || codePoint > 0x10ffff) this.refuse(reference)
+        return codePoint
     }
 }

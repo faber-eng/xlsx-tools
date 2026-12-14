@@ -536,6 +536,14 @@ function runChild(file: string, mode: 'fast' | 'slow' = 'fast', heap = heapLimit
     return JSON.parse(child.stdout.trim().split('\n').pop() as string)
 }
 
+function runChildFailure(file: string, heap: number): string {
+    const child = spawnSync(process.execPath, [
+        `--max-old-space-size=${heap}`, '--expose-gc', path.join(compiledDirectory, 'bench', 'read-text-memory.js'), file, 'fast'
+    ], { encoding: 'utf8', timeout: 240000 })
+    assert.equal(child.status, 1, child.stderr)
+    return child.stderr
+}
+
 const memoryRows = 262144
 
 before(() => {
@@ -637,10 +645,11 @@ test('HTML: 10^6 tiny cells in 10^5 rows read with flat memory', () => {
     assert.equal(result.cells, 1000000)
 })
 
-test('HTML: an unclosed comment, script or style skips to the end with flat memory', () => {
+test('HTML: an unclosed comment, script or style fails with BAD_XML and flat memory', () => {
     for (const name of ['unclosed-comment.html', 'unclosed-script.html', 'unclosed-style.html']) {
-        const result = runChild(memoryFile(name), 'fast', 32)
-        assert.equal(result.rows, 1, name)
+        const message = runChildFailure(memoryFile(name), 32)
+        assert.match(message, /BAD_XML/, name)
+        assert.match(message, /ends inside/, name)
     }
 })
 

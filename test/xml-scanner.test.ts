@@ -146,3 +146,48 @@ test('a numeric reference to a surrogate fails', () => {
     recorder.scanner = scanner
     assert.throws(() => scanner.write('<a>&#xD800;</a>'), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_XML')
 })
+
+test('an end tag before any start tag fails, so the depth cannot go below zero', () => {
+    const recorder = new Recorder()
+    const scanner = new XmlScanner(recorder, 'test')
+    recorder.scanner = scanner
+    assert.throws(() => scanner.write('</a><a>'), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_XML' && /no start tag/.test(error.message))
+    const bypass = new Recorder()
+    const bypassScanner = new XmlScanner(bypass, 'test')
+    bypass.scanner = bypassScanner
+    const closes = '</a>'.repeat(300)
+    assert.throws(() => bypassScanner.write(closes + '<a>'.repeat(MAX_XML_DEPTH + 40)), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_XML')
+})
+
+test('skipToClose does not end at an end tag inside a quoted attribute value', () => {
+    const xml = '<w><t><r a="</t>" b=\'</t>\'>x</r></t><after/></w>'
+    for (const size of [1, 3, 5, 1000]) {
+        const recorder = new Recorder()
+        recorder.skip = 't'
+        const scanner = new XmlScanner(recorder, 'test')
+        recorder.scanner = scanner
+        for (let index = 0; index < xml.length; index += size) scanner.write(xml.substring(index, index + size))
+        scanner.end()
+        assert.deepEqual(joinedText(recorder.events), ['<w', '<t', '</t', '<after', '</after', '</w'], `size ${size}`)
+    }
+})
+
+test('a high and a low surrogate reference make one character', () => {
+    for (const text of ['&#xD83D;&#xDE00;', '&#55357;&#56832;', '&#xd83d;&#xde00;']) {
+        const recorder = new Recorder()
+        const scanner = new XmlScanner(recorder, 'test')
+        recorder.scanner = scanner
+        scanner.write(`<a v="x${text}y">p${text}q</a>`)
+        scanner.end()
+        assert.deepEqual(recorder.events, ['<a v=x\u{1f600}y', 't:p\u{1f600}q', '</a'], text)
+    }
+})
+
+test('a lone or reversed surrogate reference fails', () => {
+    for (const text of ['&#xD83D;', '&#xDE00;', '&#xDE00;&#xD83D;', '&#xD83D;&#xD83D;', '&#xD83D;x&#xDE00;', '&#xD83D;&amp;', '&#xD83D;&#']) {
+        const recorder = new Recorder()
+        const scanner = new XmlScanner(recorder, 'test')
+        recorder.scanner = scanner
+        assert.throws(() => scanner.write(`<a>${text}</a>`), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_XML', text)
+    }
+})

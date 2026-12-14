@@ -210,6 +210,13 @@ export interface HtmlConversion {
     formats: HtmlClassFormats
 }
 
+/** The row that Excel writes under `<![if supportMisalignedColumns]>` to fix the column widths. It is hidden and has no height. */
+function isExcelSpacerRow(attributes: HtmlAttributes | undefined): boolean {
+    if (attributes === undefined || attributes.get('height') !== '0') return false
+    const style = attributes.get('style')
+    return style !== undefined && style.replace(/\s+/g, '').toLowerCase().indexOf('display:none') !== -1
+}
+
 function spanOf(text: string | undefined, maximum: number): number {
     if (text === undefined) return 1
     const value = parseInt(text, 10)
@@ -236,6 +243,8 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
     private cellColumnSpan = 1
     private cellRowSpan = 1
     private cellHints: TextCellHints | undefined
+    private nextRowIsSpacer = false
+    private rowIsSpacer = false
     private readonly cellText = new HtmlCellText()
 
     constructor(private readonly conversion: HtmlConversion) {}
@@ -245,6 +254,7 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
     }
 
     startTag(name: string, attributes: HtmlAttributes | undefined, offset: number): void {
+        if (name === 'tr' && this.tracker.depth === 1) this.nextRowIsSpacer = isExcelSpacerRow(attributes)
         this.tracker.startTag(name, attributes, offset)
         if (this.inCell && this.tracker.depth === 1 && !this.cellIsCaption) {
             if (name === 'br') this.cellText.lineBreak(true)
@@ -283,6 +293,8 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
         this.values = []
         this.column = 0
         this.rowTextChars = 0
+        this.rowIsSpacer = this.nextRowIsSpacer
+        this.nextRowIsSpacer = false
     }
 
     rowClose(depth: number): void {
@@ -291,6 +303,11 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
         let length = values.length
         while (length > 0 && values[length - 1] === null) length--
         values.length = length
+        if (this.rowIsSpacer && length === 0) {
+            this.rowNumber--
+            this.values = []
+            return
+        }
         this.queue.push(this.rowNumber, values, 0)
         this.values = []
     }

@@ -5,7 +5,7 @@ import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
 import { RowQueue, yieldQueued } from './row-queue'
 import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
-import { detectSource, ENCODING_SNIFF_BYTES, openSource, removeTemporaryDirectory } from './workbook-source'
+import { detectSource, ENCODING_SNIFF_BYTES, OpenedSource, openSource, removeTemporaryDirectory } from './workbook-source'
 import { TsvWorkbookReader } from './tsv-reader'
 import { HtmlWorkbookReader } from './html-reader'
 import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
@@ -67,6 +67,13 @@ export interface OpenWorkbookOptions {
      * The default is no limit. Set it on a server that reads files from users.
      */
     maxTextChars?: number
+    /**
+     * A limit for the cell slots that the workbook gives out. A row hands out one slot for each column up to its last cell,
+     * including the empty cells before it, so one cell in column XFD is 16,384 slots. The reader counts the slots of each row each time
+     * a row gives it out, across all `rows()` calls of the workbook, for all formats. Past the limit, the reader throws an `XlsxReadError`
+     * with the code `LIMIT`. The default is no limit. Set it on a server that reads files from users.
+     */
+    maxCells?: number
 }
 
 export interface ReadRowsOptions extends ReadOptions, OpenWorkbookOptions {
@@ -495,21 +502,70 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     if (maxSourceBytes !== undefined && (!Number.isFinite(maxSourceBytes) || maxSourceBytes < 0)) throw new TypeError('maxSourceBytes must be a number of bytes, 0 or more')
     const maxTextChars = options.maxTextChars
     if (maxTextChars !== undefined && (!Number.isFinite(maxTextChars) || maxTextChars < 0)) throw new TypeError('maxTextChars must be a number of characters, 0 or more')
+    const maxCells = options.maxCells
+    if (maxCells !== undefined && (!Number.isFinite(maxCells) || maxCells < 0)) throw new TypeError('maxCells must be a number of cells, 0 or more')
     const text: TextBudget | undefined = maxTextChars === undefined ? undefined : { limit: maxTextChars, used: 0 }
     const opened = await openSource(source, maxSourceBytes)
     try {
-        const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES))
-        switch (detected.format) {
-            case 'xls': return await XlsWorkbookReader.open(opened, budget, text)
-            case 'spreadsheetml': return await SpreadsheetMlWorkbookReader.open(opened, detected, budget, text)
-            case 'html': return await HtmlWorkbookReader.open(opened, detected, budget, text)
-            case 'tsv': return await TsvWorkbookReader.open(opened, detected, budget, text)
-        }
-        const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
-        return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory, text)
+        const workbook = await openFormat(opened, budget, text)
+        return maxCells === undefined ? workbook : new CellLimitedWorkbook(workbook, maxCells)
     } catch (error) {
         await opened.dispose()
         throw error
+    }
+}
+
+async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined): Promise<XlsxWorkbook> {
+    const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES))
+    switch (detected.format) {
+        case 'xls': return await XlsWorkbookReader.open(opened, budget, text)
+        case 'spreadsheetml': return await SpreadsheetMlWorkbookReader.open(opened, detected, budget, text)
+        case 'html': return await HtmlWorkbookReader.open(opened, detected, budget, text)
+        case 'tsv': return await TsvWorkbookReader.open(opened, detected, budget, text)
+    }
+    const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
+    return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory, text)
+}
+
+class CellLimitedWorkbook implements XlsxWorkbook {
+    private used = 0
+
+    constructor(private readonly inner: XlsxWorkbook, private readonly limit: number) {}
+
+    get format(): WorkbookFormat {
+        return this.inner.format
+    }
+
+    get sheets(): readonly SheetInfo[] {
+        return this.inner.sheets
+    }
+
+    async *rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined> {
+        const rows = this.inner.rows(sheet, options)
+        try {
+            for await (const row of rows) {
+                this.used += row.values.length
+                if (this.used > this.limit) {
+                    throw new XlsxReadError('LIMIT', `The workbook gave more than ${this.limit} cell slots. This is the maxCells limit.`)
+                }
+                yield row
+            }
+        } finally {
+            await rows.return(undefined)
+        }
+    }
+
+    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } = {}): AsyncGenerator<ReadObject, void, undefined> {
+        const keyed = keyedRows(this.rows(sheet, options), options.headerRow)
+        try {
+            for await (const row of keyed) yield objectOf(row.keys, row.values)
+        } finally {
+            await keyed.return(undefined)
+        }
+    }
+
+    close(): Promise<void> {
+        return this.inner.close()
     }
 }
 

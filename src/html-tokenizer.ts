@@ -134,12 +134,31 @@ export class HtmlTokenizer {
         this.process(buffer)
     }
 
-    /** Gives the text that the tokenizer held back for a reference at the end of the file. It gives no event for an unfinished tag. */
+    /**
+     * Gives the text that the tokenizer held back for a reference at the end of the file. It gives no event for an unfinished tag.
+     * It fails when the file ends inside a comment, a declaration, a script or style, a plaintext element or a quoted attribute value,
+     * because the reader would drop the rest of the file without a sign.
+     */
     end(): void {
+        const unclosed = this.unclosedConstruct()
+        if (unclosed !== undefined) {
+            throw new XlsxReadError('BAD_XML', `The HTML file ends inside ${unclosed}. The reader does not drop the rest of the file in silence.`)
+        }
         if (this.mode === MODE_TEXT && this.pending.length > 0 && this.pending.charCodeAt(0) !== 60 && this.handler.wantsText) {
             this.emitText(this.pending)
         }
         this.pending = ''
+    }
+
+    private unclosedConstruct(): string | undefined {
+        switch (this.mode) {
+            case MODE_COMMENT: return 'a comment that has no end'
+            case MODE_DECLARATION: return 'a declaration that has no end'
+            case MODE_RAW: return `a <${this.rawName}> element that has no end tag`
+            case MODE_PLAINTEXT: return 'a <plaintext> element, which has no end'
+            case MODE_TAG: return this.tagState === TAG_QUOTED ? `an attribute value of a <${this.tagName}> tag that has no closing quote` : undefined
+            default: return undefined
+        }
     }
 
     private process(buffer: string): void {

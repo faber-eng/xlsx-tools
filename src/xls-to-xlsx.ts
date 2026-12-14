@@ -6,7 +6,9 @@ import { dateText } from './value-text'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { OpenWorkbookOptions, ReadOptions, openWorkbook, resolveSheetIndex } from './xlsx-reader'
 import { XlsxSource } from './xlsx-reader'
+import { XlsxReadError } from './xlsx-read-error'
 import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
+import { assertSheetName } from './workbook-writer'
 
 export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers'>, Omit<ReadOptions, 'blankRows'>, OpenWorkbookOptions {
     /** The sheet to read: its name or its zero-based index. The default is the first sheet. */
@@ -57,6 +59,14 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
     })
     try {
         const index = resolveSheetIndex(workbook.sheets, options.sheet)
+        if (options.sheetName === undefined) {
+            try {
+                assertSheetName(workbook.sheets[index].name)
+            } catch (error) {
+                throw new XlsxReadError(workbook.format === 'xls' ? 'BAD_XLS' : 'BAD_XML',
+                    `The source sheet name "${workbook.sheets[index].name}" is not valid for an .xlsx file. Set the sheetName option.`, error)
+            }
+        }
         writerOptions.sheetName = options.sheetName ?? workbook.sheets[index].name
         let batch: RowInput[] = []
         let header: RowInput | undefined

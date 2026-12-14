@@ -24,6 +24,7 @@ Each version has these sections when they apply:
 ### Fixed
 
 - The reader lost the 1904 date system when `workbook.xml` had a second `workbookPr` element in its extension list. Excel writes this element (`x15:workbookPr`) in each file that it saves. Dates in a 1904 workbook from Excel were 1,462 days too early. The reader now keeps the first `workbookPr`.
+- `xlsToXlsx` threw a plain `Error` when the source sheet name is not valid in an `.xlsx` file, for example an empty name in a damaged `.xls` file. It now throws `XlsxReadError` with the code `BAD_XLS` (`BAD_XML` for an `.xlsx` source). Set `sheetName` to give the new sheet a valid name.
 
 ### Changed
 

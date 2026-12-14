@@ -32,6 +32,8 @@
 - The XML scanner accepted a numeric reference to a surrogate and any depth of nesting. Now it fails with `BAD_XML` and `LIMIT` (256 levels). The first fix refused all surrogate references, and a valid pair (`&#xD83D;&#xDE00;`, written by some programs for an emoji) broke `.xlsx` files. Now a high and a low reference together make one character, and only a lone surrogate fails.
 - The depth counter of the XML scanner went below zero for an end tag with no start tag. So 5,000 end tags at the start gave a base of -5,000, and the limit of 256 levels did not work. Now such an end tag fails with `BAD_XML`.
 - The skip search of the SpreadsheetML pre-pass ended a `Table` at a `</Table>` inside a quoted attribute value. The row reader did not. Now both read quotes in a start tag in the same way.
+- Version 0.19.2: the Go port security review found a bug. An empty HTML cell padded the row with empty slots up to its column. The reader cut them off at the row end. The `maxCells` counter never saw this work: 20,000 rows of 16 empty cells with `colspan=1000` (5.5 MB) took 2.2 s with `maxCells: 1000` and no error (Go: 18.9 s). Now an empty cell only moves the column, and a row gets padding only before a cell with a value. The slots that the reader gives out are the work, so `maxCells` counts the work.
+- Version 0.19.2: under a `rowspan`, each cell walked over the covered columns one by one. A file of 160 KB with 20,000 rows of `<tr><td>` under 16 cells with `rowspan="65534"` took 1.1 s before the first row came out. The array `coveredUntil` is now a tree of minimums (`CoveredColumns`), and the search for the next free column takes 14 steps. The cost of a row follows its input bytes and the slots that it gives out. SpreadsheetML and tab-separated text had no such work. They pad only before a cell with data. A field of a tab-separated row is one byte of input at least.
 
 **Measured (Node.js 26, Windows 10, median of 3, 1,048,576 rows of 10 cells):**
 
@@ -58,4 +60,5 @@ The memory tests read 262,144 rows with a 48 MB heap limit. The heap after a gar
 - Go must check `sheetrows.go` for the padding of the `.xlsx` row queue.
 - Go must add `MaxCells` with the same message. It must also add these rules. The pair rule for surrogates. The end tag rule. The quote rule in the skip search. The `BAD_XML` error for an unclosed construct in HTML. The spacer row rule.
 - A reader of text must not read the last character of a growing string in a loop.
+- Go must not pad a row for an empty HTML cell. It must find the next free column under a `rowspan` in logarithmic time.
 - ROADMAP.md is not updated yet.

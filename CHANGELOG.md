@@ -9,6 +9,13 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.19.2 (2026-12-14)
+
+### Fixed
+
+- The HTML reader does no work for an empty cell that `maxCells` cannot count. Before, each empty cell filled the row with empty slots up to its column. Then the reader cut them off at the end of the row. The `maxCells` limit did not see this work. Take 2,000 rows of 16 empty cells with `colspan=1000` (539 KB). They took 250 ms. The same file with 20,000 rows (5.5 MB) took 2.2 seconds, and the limit did not stop it. Now an empty cell only moves the column. A row gets empty slots only before a cell with a value, and `maxCells` counts these slots.
+- The HTML reader finds the next free column under a `rowspan` in 14 steps. Before, it walked over each covered column, up to 16,384 for each cell. A file of 160 KB with 20,000 rows of `<tr><td>` under 16 cells with `rowspan="65534"` took 1 second before `maxCells` stopped it, and 2.7 seconds without the limit. Now it takes 30 ms. The Go port security review found these bugs.
+
 ## 0.19.1 (2026-12-14)
 
 ### Fixed

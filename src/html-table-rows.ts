@@ -119,10 +119,32 @@ function isCollapsedSpace(code: number): boolean {
     return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 0xa0
 }
 
-/** Builds the text of one cell from pieces. White space collapses, a line break is one line feed, and the size has a limit. */
+function isCleanPiece(piece: string): boolean {
+    const length = piece.length
+    if (length === 0) return false
+    let previousSpace = true
+    for (let index = 0; index < length; index++) {
+        const code = piece.charCodeAt(index)
+        if (code > 32) {
+            if (code === 0xa0) return false
+            previousSpace = false
+        } else if (code === 32 && !previousSpace) {
+            previousSpace = true
+        } else {
+            return false
+        }
+    }
+    return !previousSpace
+}
+
+/**
+ * Builds the text of one cell from pieces. White space collapses, a line break is one line feed, and the size has a limit.
+ * It never reads a character of the growing text: that would flatten the string again and again and make the work quadratic.
+ */
 export class HtmlCellText {
     private out = ''
     private pendingSpace = false
+    private endsWithLineFeed = false
 
     get hasText(): boolean {
         return this.out.length > 0
@@ -131,14 +153,21 @@ export class HtmlCellText {
     reset(): void {
         this.out = ''
         this.pendingSpace = false
+        this.endsWithLineFeed = false
     }
 
     append(piece: string): void {
+        if (this.out.length === 0 && isCleanPiece(piece)) {
+            this.out = piece
+            this.endsWithLineFeed = false
+            if (piece.length > MAX_XML_TOKEN_CHARS) this.tooLong()
+            return
+        }
         const length = piece.length
         let index = 0
         while (index < length) {
             if (isCollapsedSpace(piece.charCodeAt(index))) {
-                if (this.out.length > 0 && this.out.charCodeAt(this.out.length - 1) !== 10) this.pendingSpace = true
+                if (this.out.length > 0 && !this.endsWithLineFeed) this.pendingSpace = true
                 index++
                 continue
             }
@@ -149,18 +178,22 @@ export class HtmlCellText {
                 this.pendingSpace = false
             }
             this.out += piece.substring(index, end)
+            this.endsWithLineFeed = false
             index = end
         }
-        if (this.out.length > MAX_XML_TOKEN_CHARS) {
-            throw new XlsxReadError('LIMIT', `A cell text is longer than ${MAX_XML_TOKEN_CHARS} characters`)
-        }
+        if (this.out.length > MAX_XML_TOKEN_CHARS) this.tooLong()
+    }
+
+    private tooLong(): never {
+        throw new XlsxReadError('LIMIT', `A cell text is longer than ${MAX_XML_TOKEN_CHARS} characters`)
     }
 
     lineBreak(always: boolean): void {
         if (this.out.length === 0) return
-        if (!always && this.out.charCodeAt(this.out.length - 1) === 10) return
+        if (!always && this.endsWithLineFeed) return
         this.pendingSpace = false
         this.out += '\n'
+        this.endsWithLineFeed = true
     }
 
     /** The text without a line feed at the end. Null when the cell has no text. */

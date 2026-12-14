@@ -49,7 +49,10 @@ export interface ReadOptions {
 
 /** Options for opening a workbook. */
 export interface OpenWorkbookOptions {
-    /** A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers. Use it for files from users. The default is no limit. */
+    /**
+     * A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers.
+     * For an HTML, SpreadsheetML or tab-separated file it counts the bytes that the reader reads from the file, in all passes. Use it for files from users. The default is no limit.
+     */
     maxUncompressedBytes?: number
     /**
      * A limit for the size of the source in bytes. A `Readable` source goes to a temporary file on disk, and the copy stops with
@@ -481,7 +484,8 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
 }
 
 /**
- * Opens an .xlsx file or an Excel 97-2003 .xls file (BIFF8). The reader finds the format from the first bytes, not from the file name.
+ * Opens an .xlsx file, an Excel 97-2003 .xls file (BIFF8), an HTML table file, a SpreadsheetML 2003 file or a tab-separated text file.
+ * The reader finds the format from the first bytes, not from the file name. An HTML file has one sheet for each table.
  * Call `close()` when you finish. It removes the temporary file of a stream source.
  */
 export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<XlsxWorkbook> {

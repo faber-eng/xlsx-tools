@@ -126,8 +126,11 @@ class DiscardingWritable extends Writable {
     }
 }
 
+const outcomes = new Map<string, number>()
+
 function expectOnlyReadError(error: unknown, label: string): void {
     assert.ok(error instanceof XlsxReadError, `${label}: expected XlsxReadError, got ${(error as Error)?.stack ?? error}`)
+    outcomes.set(error.code, (outcomes.get(error.code) ?? 0) + 1)
 }
 
 interface ExerciseTimes {
@@ -142,7 +145,7 @@ async function exercise(bytes: Buffer, label: string): Promise<ExerciseTimes> {
         try {
             for (let sheet = 0; sheet < workbook.sheets.length && sheet < 64; sheet++) {
                 try {
-                    for await (const _row of workbook.rows(sheet)) {}
+                    for await (const _row of workbook.rows(sheet)) outcomes.set('row', (outcomes.get('row') ?? 0) + 1)
                 } catch (error) {
                     expectOnlyReadError(error, label)
                 }
@@ -211,5 +214,5 @@ test(`mutated HTML, SpreadsheetML and tab-separated files end in XlsxReadError o
         if (growth >= HEAP_GROWTH_LIMIT) dumpMutant(iteration, mutant.bytes)
         assert.ok(growth < HEAP_GROWTH_LIMIT, `${label}: heap grew by ${Math.round(growth / 1048576)} MB`)
     }
-    if (process.env.TEXT_FUZZ_REPORT) console.log(`peak heap growth ${(peak / 1048576).toFixed(1)} MB over ${ITERATIONS} mutants and ${seeds.length} seeds`)
+    if (process.env.TEXT_FUZZ_REPORT) console.log(`peak heap growth ${(peak / 1048576).toFixed(1)} MB over ${ITERATIONS} mutants and ${seeds.length} seeds; outcomes ${JSON.stringify(Object.fromEntries(outcomes))}`)
 })

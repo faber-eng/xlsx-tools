@@ -61,6 +61,7 @@ function declaredKind(declarations: string): NumberFormatKind {
     while (start < length) {
         let end = start
         let quote = 0
+        let colon = -1
         while (end < length) {
             const code = declarations.charCodeAt(end)
             if (quote !== 0) {
@@ -70,11 +71,12 @@ function declaredKind(declarations: string): NumberFormatKind {
                 quote = code
             } else if (code === 59) {
                 break
+            } else if (code === 58 && colon === -1) {
+                colon = end
             }
             end++
         }
-        const colon = declarations.indexOf(':', start)
-        if (colon !== -1 && colon < end) {
+        if (colon !== -1) {
             const property = declarations.substring(start, colon).trim().toLowerCase()
             if (PROPERTY_NAMES.indexOf(property) !== -1) {
                 kind = formatKindOf(unescapeCss(stripQuotes(declarations.substring(colon + 1, end).trim())))

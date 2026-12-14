@@ -52,8 +52,6 @@ async function timed<T>(run: () => Promise<T>): Promise<{ result: T, millisecond
     return { result, milliseconds: Number(process.hrtime.bigint() - started) / 1e6 }
 }
 
-// ---------------------------------------------------------------- XML attacks
-
 test('SpreadsheetML: a DOCTYPE fails with BAD_XML before any entity', async () => {
     let doctype = '<!DOCTYPE lolz [<!ENTITY lol "lol">'
     for (let level = 1; level <= 9; level++) {
@@ -255,6 +253,38 @@ test('SpreadsheetML: a 2 MiB cell text fails with LIMIT', async () => {
     const error = await failureOf(spreadsheetMl(worksheet(`<Row><Cell><Data ss:Type="String">${'a<B>b</B>'.repeat(600000)}</Data></Cell></Row>`)))
     assert.equal(error.code, 'LIMIT')
     assert.match(error.message, /A cell text is longer than 1048576 characters/)
+})
+
+test('HTML: a cell of 1,000,000 characters with 500,000 spaces reads in linear time', async () => {
+    const make = (count: number): Buffer => Buffer.from(`<table><tr><td>${'a '.repeat(count)}</td></tr></table>`)
+    const { milliseconds: small } = await timed(() => valuesOf(make(50000)))
+    const { result, milliseconds: large } = await timed(() => valuesOf(make(499999)))
+    assert.equal((result[0][0] as string).length, 999997)
+    assert.ok(large < Math.max(20 * small, 1000), `${large} ms against ${small} ms`)
+    const lines = await timed(() => valuesOf(Buffer.from(`<table><tr><td>${'a<br>'.repeat(200000)}</td></tr></table>`)))
+    assert.ok(lines.milliseconds < 2000, `${lines.milliseconds} ms`)
+})
+
+test('HTML: a style attribute and a style element with 1,000,000 declarations read in linear time', async () => {
+    const attribute = await timed(() => valuesOf(table(`<tr><td style="${';'.repeat(1000000)}">a</td><td style="${'a:b;'.repeat(250000)}">b</td></tr>`)))
+    assert.deepEqual(attribute.result, [['a', 'b']])
+    assert.ok(attribute.milliseconds < 2000, `${attribute.milliseconds} ms`)
+    const element = await timed(() => valuesOf(Buffer.from(`<style>${'a{b:c}'.repeat(150000)}</style><table><tr><td>a</td></tr></table>`)))
+    assert.deepEqual(element.result, [['a']])
+    assert.ok(element.milliseconds < 2000, `${element.milliseconds} ms`)
+})
+
+test('HTML: classes past the limit of 4,096 give no hint and no error', async () => {
+    let css = ''
+    for (let index = 0; index < 4200; index++) css += `.c${index}{mso-number-format:"\\@"}`
+    const file = Buffer.from(`<style>${css}</style><table><tr><td class=c0>12</td><td class=c4199>34</td></tr></table>`)
+    assert.deepEqual(await valuesOf(file), [['12', 34]])
+})
+
+test('HTML: 500,000 ampersands without a semicolon read in linear time', async () => {
+    const { result, milliseconds } = await timed(() => valuesOf(table(`<tr><td>${'&a'.repeat(500000)}</td><td title="${'&'.repeat(500000)}">${'&#'.repeat(100000)}</td></tr>`)))
+    assert.equal((result[0][0] as string).length, 1000000)
+    assert.ok(milliseconds < 2000, `${milliseconds} ms`)
 })
 
 test('HTML: 1,000,000 cells in one row fail at 16,384 cells', async () => {
@@ -489,8 +519,6 @@ test('the SpreadsheetML pre-pass keeps flat memory for an unclosed Table', async
     const error = await failureOf(Buffer.from(`${xmlHead}<Worksheet ss:Name="a"><Table><Row>`))
     assert.equal(error.code, 'BAD_XML')
 })
-
-// ---------------------------------------------------------------- memory with a small heap
 
 const compiledDirectory = path.join(repositoryRoot, 'node_modules', '.cache', 'xlsx-tools-read-text-memory-test')
 const heapLimitMB = 48

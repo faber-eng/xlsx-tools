@@ -469,11 +469,9 @@ export function resolveReferences(text: string): string {
     let last = 0
     let ampersand = text.indexOf('&')
     while (ampersand !== -1) {
-        const semicolon = text.indexOf(';', ampersand + 1)
+        const semicolon = semicolonWithin(text, ampersand + 1)
         let replacement: string | undefined
-        if (semicolon !== -1 && semicolon - ampersand <= MAX_HTML_REFERENCE_CHARS) {
-            replacement = referenceText(text, ampersand + 1, semicolon)
-        }
+        if (semicolon !== -1) replacement = referenceText(text, ampersand + 1, semicolon)
         if (replacement !== undefined) {
             result += text.substring(last, ampersand) + replacement
             last = semicolon + 1
@@ -483,6 +481,14 @@ export function resolveReferences(text: string): string {
         }
     }
     return last === 0 ? text : result + text.substring(last)
+}
+
+function semicolonWithin(text: string, start: number): number {
+    const limit = Math.min(text.length, start + MAX_HTML_REFERENCE_CHARS)
+    for (let index = start; index < limit; index++) {
+        if (text.charCodeAt(index) === 59) return index
+    }
+    return -1
 }
 
 function referenceText(text: string, start: number, end: number): string | undefined {

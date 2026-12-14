@@ -104,12 +104,10 @@ function hasHighControl(view: string): boolean {
     return false
 }
 
+const highByte = /[\u0080-\uffff]/
+
 function hasHighByte(view: string): boolean {
-    const length = view.length
-    for (let index = 0; index < length; index++) {
-        if (view.charCodeAt(index) > 0x7f) return true
-    }
-    return false
+    return highByte.test(view)
 }
 
 /** Turns a latin1 view of bytes (one character for each byte) into the text that the bytes mean. */

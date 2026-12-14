@@ -438,13 +438,15 @@ function headerText(value: CellValue): string {
 function headerKeys(values: CellValue[]): string[] {
     const keys: string[] = []
     const used = new Set<string>()
+    const nextSuffix = new Map<string, number>()
     for (let index = 0; index < values.length; index++) {
         let key = headerText(values[index])
         if (key === '') key = columnName(index)
         if (used.has(key)) {
             const base = key
-            let suffix = 2
+            let suffix = nextSuffix.get(base) ?? 2
             while (used.has(`${base}_${suffix}`)) suffix++
+            nextSuffix.set(base, suffix + 1)
             key = `${base}_${suffix}`
         }
         used.add(key)

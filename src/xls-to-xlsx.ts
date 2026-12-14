@@ -27,21 +27,21 @@ function cellOf(value: CellValue, timeZone: 'local' | 'utc'): CellInput {
 }
 
 function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: boolean): RowInput {
-    if (values.length === 0) return { cells: [{ value: null }] }
+    if (values.length === 0) return { cells: [{ value: null }], sparse: true }
     const cells: CellInput[] = new Array(values.length)
     for (let index = 0; index < values.length; index++) {
         const cell = cellOf(values[index], timeZone)
-        if (header) cell.style = BOLD_HEADER
+        if (header && cell.value !== null) cell.style = BOLD_HEADER
         cells[index] = cell
     }
-    return { cells }
+    return { cells, sparse: true }
 }
 
 /**
  * Converts one sheet of an .xls file (or an .xlsx file) to a new .xlsx file, row by row. Memory use does not increase with the number of rows.
  * The function copies values only: text, numbers, true/false and dates. It copies no formulas, styles, merged cells, charts or other sheets.
- * A formula gives its saved result. An error value such as `#DIV/0!` becomes text. A row that is missing in the source stays an empty row,
- * so the row numbers do not change. A date before 1900-03-01, and a time without a date, become text, because the writer cannot store them as a date.
+ * A formula gives its saved result. An error value such as `#DIV/0!` becomes text. A row that is missing in the source stays missing, so the row numbers
+ * do not change. The new file has no XML for a missing row or for an empty cell, so its size follows the number of cells in the source. A date before 1900-03-01, and a time without a date, become text, because the writer cannot store them as a date.
  * The name of the new sheet is the name of the source sheet, unless you set `sheetName`.
  * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
  * @param destination A file path or a `Writable`.
@@ -69,25 +69,36 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
         }
         writerOptions.sheetName = options.sheetName ?? workbook.sheets[index].name
         let batch: RowInput[] = []
+        let batchRows = 0
+        let nextNumber = 1
         let header: RowInput | undefined
         const flush = async (): Promise<void> => {
             if (batch.length === 0) return
             const rows = batch
             batch = []
+            batchRows = 0
             await target.current.writeRows(rows)
         }
-        const rows = workbook.rows(index, { dates: options.dates, dateTimeZone: options.dateTimeZone, maxSharedStringBytes: options.maxSharedStringBytes, blankRows: true })
+        const rows = workbook.rows(index, { dates: options.dates, dateTimeZone: options.dateTimeZone, maxSharedStringBytes: options.maxSharedStringBytes, blankRows: false })
         for await (const row of rows) {
             if (hasHeader && header === undefined && row.number === 1) {
                 header = rowOf(row.values, timeZone, true)
                 await target.current.writeHeader([header])
+                nextNumber = 2
                 continue
             }
-            if (target.needsNextSheet(batch.length)) {
+            let gap = row.number - nextNumber
+            nextNumber = row.number + 1
+            while (target.needsNextSheet(batchRows + gap)) {
+                const room = Math.max(0, target.current.remainingRows - batchRows)
                 await flush()
                 await target.nextSheet(header)
+                gap = Math.max(0, gap - room)
             }
-            batch.push(rowOf(row.values, timeZone, false))
+            const body = rowOf(row.values, timeZone, false)
+            if (gap > 0) body.skipRows = gap
+            batch.push(body)
+            batchRows += gap + 1
             if (batch.length >= ROWS_PER_BATCH) await flush()
         }
         await flush()

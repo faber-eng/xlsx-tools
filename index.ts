@@ -70,7 +70,7 @@ export interface TableStreamProcessor {
     getProcessedRows: () => number
 }
 
-const measuringTarget: LayoutTarget = { writeRow: () => {}, addMerge: () => {} }
+const measuringTarget: LayoutTarget = { writeRow: () => {}, skipRows: () => {}, addMerge: () => {} }
 
 function tableWidth(rows: RowInput[]): number {
     const layout = new TableLayout(measuringTarget)

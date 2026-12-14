@@ -5,6 +5,7 @@ import { openWorkbook, xlsToXlsx } from '../index'
 import { CollectingWritable, rowValues } from './support/convert-helpers'
 import { buildXls, cell } from './support/build-xls'
 import { readXlsx } from './support/read-xlsx'
+import { unzipSync } from 'fflate'
 
 const fixtures = path.join(__dirname, 'fixtures', 'read')
 
@@ -26,10 +27,11 @@ test('xlsToXlsx copies text, numbers, booleans, dates and empty cells', async ()
 
 test('xlsToXlsx keeps the row numbers and makes the first row a bold header on the screen', async () => {
     const { bytes } = await convert([cell.label(0, 0, 'h'), cell.number(3, 0, 4)])
-    assert.deepEqual(await rowValues(bytes), [['h'], [], [], [4]])
+    assert.deepEqual(await rowValues(bytes, { blankRows: true }), [['h'], [], [], [4]])
     const sheet = await readXlsx(bytes)
+    assert.deepEqual(sheet.rows.map(row => row.index), [1, 4])
     assert.equal(sheet.rows[0].cells[0].style?.font.bold, true)
-    assert.equal(sheet.rows[3].cells[0].style?.font.bold ?? false, false)
+    assert.equal(sheet.rows[1].cells[0].style?.font.bold ?? false, false)
 })
 
 test('xlsToXlsx takes the sheet option, the sheet name option and header false', async () => {
@@ -75,4 +77,23 @@ test('xlsToXlsx stops on a damaged file and does not write the destination', asy
     await assert.rejects(xlsToXlsx(Buffer.from('<html></html>'), sink), { code: 'UNSUPPORTED' })
     assert.equal(sink.bytes.length, 0)
     assert.equal(sink.destroyed, true)
+})
+
+test('xlsToXlsx writes no XML for missing rows and empty cells, so the size follows the cells that exist', async () => {
+    const records = [cell.label(0, 0, 'h'), cell.number(0, 99, 1), cell.number(19999, 99, 2), cell.number(30000, 0, 3), cell.label(30001, 50, 'end')]
+    const started = Date.now()
+    const { result, bytes } = await convert(records)
+    assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`)
+    assert.deepEqual(result, { rows: 30002, sheets: [{ name: 'Source', rows: 30002 }] })
+    const xml = Buffer.from(unzipSync(bytes)['xl/worksheets/sheet1.xml']).toString('utf8')
+    assert.ok(xml.length < 10000, `the sheet XML has ${xml.length} bytes`)
+    assert.equal((xml.match(/<row /g) ?? []).length, 4)
+    assert.equal((xml.match(/<c /g) ?? []).length, 5)
+    assert.ok(xml.includes('<row r="20000"'))
+    assert.ok(xml.includes('<row r="30001"'))
+    assert.ok(xml.includes('<row r="30002"'))
+    const values = await rowValues(bytes)
+    assert.deepEqual(values.map(row => row.length), [100, 100, 1, 51])
+    assert.equal(values[1][99], 2)
+    assert.equal(values[3][50], 'end')
 })

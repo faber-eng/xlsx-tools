@@ -166,3 +166,23 @@ test('cell text longer than the Excel limit is cut to 32,767 characters', async 
     await writer.finish()
     assert.equal(readXlsx(sink.toBuffer()).rows[0].cells[0].value.length, 32767)
 })
+
+test('skipRows keeps the row numbers inside and after the width sample, and counts toward the row limit', async () => {
+    for (const widthSampleRows of [2, 1000]) {
+        const sink = new BufferSink()
+        const writer = new WorkbookStreamWriter(sink, { widthSampleRows, maxRows: 1000 })
+        writer.writeRow([{ value: 'a' }])
+        writer.skipRows(10)
+        writer.writeRow([{ value: 'b' }, { value: null, omitted: true }, { value: 'c' }])
+        writer.skipRows(100)
+        writer.writeRow([{ value: 'd' }])
+        writer.skipRows(100)
+        writer.writeRow([{ value: 'e' }])
+        assert.equal(writer.rowCount, 214)
+        assert.throws(() => writer.skipRows(787), SheetRowLimitError)
+        await writer.finish()
+        const sheet = await readXlsx(sink.toBuffer())
+        assert.deepEqual(sheet.rows.map(row => row.index), [1, 12, 113, 214])
+        assert.deepEqual(sheet.rows[1].cells.map(cell => cell.value), ['b', 'c'])
+    }
+})

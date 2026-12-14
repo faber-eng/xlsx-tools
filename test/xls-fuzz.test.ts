@@ -12,8 +12,6 @@ import type { CfbOptions, XlsSpec } from './support/build-xls'
 const fixtures = path.join(__dirname, 'fixtures', 'read')
 const ITERATIONS = Number(process.env.XLS_FUZZ_ITERATIONS ?? 2000)
 const MUTANT_TIME_LIMIT_MS = 2000
-// A sheet with one cell in row 65,536 converts to 65,535 padded rows (367 MB of XML for 256 columns), which takes 3 to 7 s.
-const CONVERSION_TIME_LIMIT_MS = 15000
 const HEAP_GROWTH_LIMIT = 64 * 1024 * 1024
 const SPECIAL_VALUES = [0, 1, 0xffffffff, 0xfffffffe, 0xfffffffd, 0xfffffffc, 0x7fffffff, 0x80000000, 0x00010000, 0x10000000, 0xffff, 0x1fff, 0x2020]
 
@@ -42,7 +40,6 @@ interface Seed {
     file: Buffer
     stream?: Buffer
     cfbOptions: CfbOptions
-    conversionSheet?: number
 }
 
 function readWorkbookStream(file: Buffer): Buffer | undefined {
@@ -85,7 +82,7 @@ function buildSeeds(): Seed[] {
     const seeds: Seed[] = []
     for (const name of ['excel.xls', 'excel-1904.xls', 'excel-password.xls', 'sheetjs.xls']) {
         const file = fs.readFileSync(path.join(fixtures, name))
-        seeds.push({ name, file, stream: readWorkbookStream(file), cfbOptions: {}, conversionSheet: name === 'excel.xls' ? 1 : 0 })
+        seeds.push({ name, file, stream: readWorkbookStream(file), cfbOptions: {} })
     }
     const strings = ['alpha', 'beta gamma delta epsilon', 'zeta', 'eta theta iota kappa lambda mu', { text: 'unicode üïö text', high: true }, { text: 'rich', runs: 2, ext: 6 }]
     seeds.push(fromSpec('sst-continue', {
@@ -241,7 +238,7 @@ interface ExerciseTimes {
     conversion: number
 }
 
-async function exercise(bytes: Buffer, label: string, conversionSheet = 0): Promise<ExerciseTimes> {
+async function exercise(bytes: Buffer, label: string): Promise<ExerciseTimes> {
     const started = Date.now()
     try {
         const workbook = await openWorkbook(bytes)
@@ -261,7 +258,7 @@ async function exercise(bytes: Buffer, label: string, conversionSheet = 0): Prom
     }
     const converting = Date.now()
     try {
-        await xlsToXlsx(bytes, new DiscardingWritable(), { sheet: conversionSheet })
+        await xlsToXlsx(bytes, new DiscardingWritable(), { sheet: 0 })
     } catch (error) {
         expectOnlyReadError(error, label)
     }
@@ -282,7 +279,7 @@ function dumpMutant(iteration: number, bytes: Buffer): void {
 
 test(`mutated .xls files end in XlsxReadError or a clean read (${ITERATIONS} mutants)`, { timeout: 900000 }, async () => {
     const seeds = buildSeeds()
-    for (const seed of seeds) await exercise(seed.file, `seed ${seed.name}`, seed.conversionSheet)
+    for (const seed of seeds) await exercise(seed.file, `seed ${seed.name}`)
     collectGarbage()
     const baseline = process.memoryUsage().heapUsed
     const rng = new Prng(0x5eed1234)
@@ -293,14 +290,14 @@ test(`mutated .xls files end in XlsxReadError or a clean read (${ITERATIONS} mut
         const label = `mutant ${iteration} (${seed.name}, ${mutant.kind})`
         let times: ExerciseTimes
         try {
-            times = await exercise(mutant.bytes, label, seed.conversionSheet)
+            times = await exercise(mutant.bytes, label)
         } catch (error) {
             dumpMutant(iteration, mutant.bytes)
             throw error
         }
-        if (times.read >= MUTANT_TIME_LIMIT_MS || times.conversion >= CONVERSION_TIME_LIMIT_MS) dumpMutant(iteration, mutant.bytes)
+        if (times.read >= MUTANT_TIME_LIMIT_MS || times.conversion >= MUTANT_TIME_LIMIT_MS) dumpMutant(iteration, mutant.bytes)
         assert.ok(times.read < MUTANT_TIME_LIMIT_MS, `${label}: the read took ${times.read} ms`)
-        assert.ok(times.conversion < CONVERSION_TIME_LIMIT_MS, `${label}: the conversion took ${times.conversion} ms`)
+        assert.ok(times.conversion < MUTANT_TIME_LIMIT_MS, `${label}: the conversion took ${times.conversion} ms`)
         if (iteration % 100 === 99) collectGarbage()
         let growth = process.memoryUsage().heapUsed - baseline
         if (growth >= HEAP_GROWTH_LIMIT) {

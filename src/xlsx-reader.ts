@@ -18,6 +18,8 @@ import { BufferByteSource, ByteSource, FileByteSource, StreamRegistry, ZipArchiv
 export const MAX_SHEETS = 4096
 export const MAX_RELATIONSHIPS = 8192
 const MAX_LISTED_SHEET_NAMES = 50
+export const MAX_SHEET_NAME_CHARS = 1024
+export const MAX_RELATIONSHIP_ATTRIBUTE_CHARS = 4096
 
 export type WorkbookFormat = 'xlsx' | 'xls' | 'html' | 'spreadsheetml' | 'tsv'
 
@@ -109,8 +111,10 @@ class WorkbookHandler implements XmlHandler {
         if (name === 'sheet') {
             if (this.sheets.length >= MAX_SHEETS) throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_SHEETS} sheets`)
             const state = attributes.get('state')
+            const name = attributes.get('name') ?? ''
+            if (name.length > MAX_SHEET_NAME_CHARS) throw new XlsxReadError('LIMIT', `A sheet name is longer than ${MAX_SHEET_NAME_CHARS} characters`)
             this.sheets.push({
-                name: attributes.get('name') ?? '',
+                name,
                 state: state === 'hidden' || state === 'veryHidden' ? state : 'visible',
                 relationshipId: attributes.get('id') ?? ''
             })
@@ -133,11 +137,13 @@ class RelationshipsHandler implements XmlHandler {
         if (this.relationships.size >= MAX_RELATIONSHIPS) {
             throw new XlsxReadError('LIMIT', `A relationships part has more than ${MAX_RELATIONSHIPS} relationships`)
         }
-        this.relationships.set(attributes.get('Id') ?? '', {
-            type: attributes.get('Type') ?? '',
-            target: attributes.get('Target') ?? '',
-            external: attributes.get('TargetMode') === 'External'
-        })
+        const id = attributes.get('Id') ?? ''
+        const type = attributes.get('Type') ?? ''
+        const target = attributes.get('Target') ?? ''
+        if (id.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS || type.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS || target.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS) {
+            throw new XlsxReadError('LIMIT', `A relationship has an attribute longer than ${MAX_RELATIONSHIP_ATTRIBUTE_CHARS} characters`)
+        }
+        this.relationships.set(id, { type, target, external: attributes.get('TargetMode') === 'External' })
     }
 
     text(_text: string): void {}

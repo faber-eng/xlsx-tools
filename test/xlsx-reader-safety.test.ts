@@ -327,6 +327,22 @@ test('a sheet of far-right cells keeps the row queue under the cell budget', () 
     assert.equal(result.rows, farRightRows)
 })
 
+test('a sheet name past 1,024 characters fails with LIMIT', async () => {
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const workbook = `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><sheets><sheet name="${'x'.repeat(2000)}" sheetId="1" r:id="rId1"/></sheets></workbook>`
+    const error = await failure(buildXlsx(simpleSheet, { extraParts: { 'xl/workbook.xml': workbook } }))
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /sheet name is longer than 1024 characters/)
+})
+
+test('a relationship attribute past 4,096 characters fails with LIMIT', async () => {
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const rels = `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/worksheet" Target="${'a'.repeat(5000)}"/></Relationships>`
+    const error = await failure(buildXlsx(simpleSheet, { extraParts: { 'xl/_rels/workbook.xml.rels': rels } }))
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /attribute longer than 4096 characters/)
+})
+
 test('a damaged entry fails its CRC-32 check, also after the end of the sheet data', async () => {
     const file = buildXlsx(sheetXml('<row r="1"><c r="A1"><v>1</v></c></row>'))
     for (const part of ['xl/worksheets/sheet1.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml']) {

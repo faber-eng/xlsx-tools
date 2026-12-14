@@ -1,13 +1,13 @@
 import { isDateFormatCode } from './read-values'
 import { XlsxReadError } from './xlsx-read-error'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
+import { MAX_SHEET_NAME_CHARS } from './xlsx-reader'
 import type { SheetState } from './xlsx-reader'
 
 export const MAX_SPREADSHEETML_STYLES = 65536
 export const MAX_STYLE_PARENT_DEPTH = 16
 export const MAX_STYLE_ID_CHARS = 64
 export const MAX_SPREADSHEETML_SHEETS = 4096
-export const MAX_SHEET_NAME_CHARS = 1024
 
 const DATE_FORMAT_NAMES: ReadonlySet<string> = new Set([
     'General Date', 'Long Date', 'Medium Date', 'Short Date', 'Long Time', 'Medium Time', 'Short Time'

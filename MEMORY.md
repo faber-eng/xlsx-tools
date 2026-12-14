@@ -2,7 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
-- [The .xls reader reads BIFF8 with random access and a sort window](memory/2026-12-14-xls-reader.md) — Sniff the magic bytes. Spool a stream to disk. One FAT sector in memory. 1,024 pending rows at most. BIFF5 and passwords fail with a clear code.
+- [The .xls reader reads BIFF8 with random access and a sort window](memory/2026-12-14-xls-reader.md) — Sniff the magic bytes. Spool a stream to disk. The FAT in memory up to 8 MiB. Each chain walked one time. 1,024 pending rows at most. BIFF5 and passwords fail with a clear code.
 - [Conversion uses own CSV and JSON scanners and safe defaults](memory/2026-12-14-conversion-own-scanners.md) — Limits for each input buffer, end-to-end backpressure, `escapeFormulas` off, `sheetOverflow` `'error'`, the date text format.
 - [The reader holds one block of rows and a few limited tables](memory/2026-12-14-reader-memory-limits.md) — Packed shared strings use 50 MB for 1,000,000 strings. An array uses 71 MB. Each table in memory has a limit and an error.
 - [Links are HYPERLINK formulas](memory/2026-12-14-formulas-links-lists-objects.md) — A link is a formula in its own cell, so memory stays flat. Lists keep one small entry for each column.

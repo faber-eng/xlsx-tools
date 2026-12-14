@@ -143,12 +143,13 @@ for await (const row of readRows('in.xlsx', { sheet: 'Orders' })) {
 for await (const order of readObjects('in.xlsx')) { /* keys from the header row */ }
 ```
 
-- `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. The reader copies a `Readable` to a temporary file on disk, with no size limit. It removes the file at the end, on `break` and on error.
+- `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. The reader copies a `Readable` to a temporary file on disk, with no size limit unless you set `maxSourceBytes`. It removes the file at the end, on `break` and on error.
 - The reader finds `.xlsx` or `.xls` from the first bytes, not from the file name. `openWorkbook(source).format` is `'xlsx'` or `'xls'`.
 - Always use `for await`. Do not collect all rows in an array: memory then grows with the file.
 - `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
 - Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
-- Set `maxUncompressedBytes` for files from users. It limits the inflated bytes of all zip entries together. For `.xls` it limits the bytes that the reader takes from the file streams. The default is no limit.
+- Set `maxSourceBytes` and `maxUncompressedBytes` for files from users. `maxSourceBytes` limits the size of the source. A `Readable` goes to a temporary file, and the copy stops at the limit with `LIMIT`. The default is no limit.
+- `maxUncompressedBytes` limits the inflated bytes of all zip entries together. For `.xls` it limits the bytes that the reader takes from the file streams. The default is no limit.
 - A formula cell gives its saved result. The reader gives no formula text.
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
 - Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open files with a password (`ENCRYPTED`).

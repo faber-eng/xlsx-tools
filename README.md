@@ -339,7 +339,7 @@ readObjects(source: XlsxSource, options?: ReadObjectsOptions): AsyncGenerator<Re
 openWorkbook(source: XlsxSource, options?: OpenWorkbookOptions): Promise<XlsxWorkbook>
 ```
 
-`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. It has no size limit, for `.xlsx` and for `.xls`, unless you set `maxSourceBytes`. On a server, set `maxSourceBytes`, `maxUncompressedBytes` and `maxTextBytes` together for files from users, for example `{ maxSourceBytes: 50_000_000, maxUncompressedBytes: 500_000_000, maxTextBytes: 200_000_000 }`. Choose values for your largest valid file. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
+`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. It has no size limit, for `.xlsx` and for `.xls`, unless you set `maxSourceBytes`. On a server, set `maxSourceBytes`, `maxUncompressedBytes` and `maxTextChars` together for files from users, for example `{ maxSourceBytes: 50_000_000, maxUncompressedBytes: 500_000_000, maxTextChars: 200_000_000 }`. Choose values for your largest valid file. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
 
 The reader finds the format from the first bytes of the file, not from its name. A file with the wrong extension works. `workbook.format` is `'xlsx'` or `'xls'`. `.xls` means Excel 97-2003 (BIFF8). See [Read an .xls file](#read-an-xls-file).
 
@@ -355,7 +355,7 @@ A `break`, a `return` or an error closes the file and all streams. Use `for awai
 | `blankRows` | `false` | With `true`, rows that are not in the file come as empty rows, so `row.number` has no gaps. |
 | `maxSharedStringBytes` | 268,435,456 | The limit for the shared string table. See below. |
 | `maxSourceBytes` | no limit | The limit for the size of the source in bytes. A `Readable` goes to a temporary file, and the copy stops at the limit with an `XlsxReadError` with the code `LIMIT`. The reader removes the temporary file. A file path and a `Buffer` above the limit also cause `LIMIT`. Set it on a server that reads files from users. |
-| `maxTextBytes` | no limit | The limit for the total text that the workbook gives out, in UTF-16 code units (the `length` of the strings). The reader adds the length of each text cell, from a shared string or from inline text, each time a row gives it out. It counts across all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxTextBytes`. It stops a small file that repeats one long string in many cells. Set it on a server that reads files from users. |
+| `maxTextChars` | no limit | The limit for the total text that the workbook gives out, in UTF-16 code units (the `length` of the strings). The reader adds the length of each text cell, from a shared string or from inline text, each time a row gives it out. It counts across all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxTextChars`. It stops a small file that repeats one long string in many cells. Set it on a server that reads files from users. |
 | `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. For an `.xls` file, it limits the bytes that the reader takes from the file streams. It counts all passes and all sheets of one open workbook. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
 | `headerRow` | the first row with a value | `readObjects` only. The row number of the header. |
 
@@ -427,7 +427,7 @@ An `.xls` file is a compound file. The reader does not load it. It keeps one fil
 | Nested substreams | one counter | 16 levels |
 | Bytes taken from the streams | one counter | `maxUncompressedBytes` |
 | Copy of a `Readable` | on disk | no limit, or `maxSourceBytes` |
-| Text that the workbook gives out | one counter | no limit, or `maxTextBytes` |
+| Text that the workbook gives out | one counter | no limit, or `maxTextChars` |
 
 The reader walks each chain of the compound file one time: the directory, the Workbook stream, the MiniFAT and the mini stream. The work for a whole workbook is linear in the file size. This is true also for a damaged file with a chain that jumps between FAT sectors. A test file of 21.9 MB with such a chain opens in 50 ms.
 
@@ -505,7 +505,7 @@ xlsToXlsx(source: XlsxSource, destination: string | Writable, options?: XlsToXls
 
 ### From .xlsx to CSV
 
-Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextBytes`) and these:
+Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars`) and these:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -568,7 +568,7 @@ Options: all writer options (but not `detectNumbers`) and these:
 
 ### From .xls to .xlsx
 
-`xlsToXlsx` copies the values of one sheet to a new `.xlsx` file. Use it to upgrade old files. It takes the read options `sheet`, `dates`, `dateTimeZone`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes` and `maxTextBytes`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
+`xlsToXlsx` copies the values of one sheet to a new `.xlsx` file. Use it to upgrade old files. It takes the read options `sheet`, `dates`, `dateTimeZone`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes` and `maxTextChars`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
 
 - The function copies text, numbers, true/false and dates. It copies no formulas, styles, merged cells, charts or other sheets. A formula gives its saved result.
 - An error value such as `#DIV/0!` becomes text.
@@ -642,7 +642,7 @@ xlsx-tools sheets orders.xlsx
 | `--sheet-overflow <error\|new-sheet>` | `.xlsx` output with a full sheet. |
 | `--max-uncompressed-bytes <number>` | The limit for the bytes that the reader inflates from an `.xlsx` file, or takes from an `.xls` file. Use it for files from users. |
 | `--max-source-bytes <number>` | The limit for the size of the input, also for standard input. Use it for files from users. |
-| `--max-text-bytes <number>` | The limit for the total text that the reader gives out, in UTF-16 characters. Use it for files from users. |
+| `--max-text-chars <number>` | The limit for the total text that the reader gives out, in UTF-16 characters. Use it for files from users. |
 
 Exit codes: 0 done, 1 conversion error, 2 usage error. The command prints the message and the code to standard error, for example `xlsx-tools: error: ... [BAD_CSV]`. It prints no stack trace. When the reader of standard output closes early (`| head`), the command stops and exits with 0.
 

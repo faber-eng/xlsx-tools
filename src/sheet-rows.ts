@@ -16,7 +16,7 @@ export interface TextBudget {
 }
 
 export function textLimitError(limit: number): XlsxReadError {
-    return new XlsxReadError('LIMIT', `The workbook gave more than ${limit} characters of cell text. This is the maxTextBytes limit.`)
+    return new XlsxReadError('LIMIT', `The workbook gave more than ${limit} characters of cell text. This is the maxTextChars limit.`)
 }
 
 export interface RowConversion {

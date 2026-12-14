@@ -52,7 +52,7 @@ export interface OpenWorkbookOptions {
      * Text from a shared string that many cells use counts once for each cell. Past the limit, the reader throws an `XlsxReadError` with the code `LIMIT`.
      * The default is no limit. Set it on a server that reads files from users.
      */
-    maxTextBytes?: number
+    maxTextChars?: number
 }
 
 export interface ReadRowsOptions extends ReadOptions, OpenWorkbookOptions {
@@ -476,9 +476,9 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
     const maxSourceBytes = options.maxSourceBytes
     if (maxSourceBytes !== undefined && (!Number.isFinite(maxSourceBytes) || maxSourceBytes < 0)) throw new TypeError('maxSourceBytes must be a number of bytes, 0 or more')
-    const maxTextBytes = options.maxTextBytes
-    if (maxTextBytes !== undefined && (!Number.isFinite(maxTextBytes) || maxTextBytes < 0)) throw new TypeError('maxTextBytes must be a number of characters, 0 or more')
-    const text: TextBudget | undefined = maxTextBytes === undefined ? undefined : { limit: maxTextBytes, used: 0 }
+    const maxTextChars = options.maxTextChars
+    if (maxTextChars !== undefined && (!Number.isFinite(maxTextChars) || maxTextChars < 0)) throw new TypeError('maxTextChars must be a number of characters, 0 or more')
+    const text: TextBudget | undefined = maxTextChars === undefined ? undefined : { limit: maxTextChars, used: 0 }
     const opened = await openSource(source, maxSourceBytes)
     try {
         if (detectFormat(await opened.head(DETECT_BYTES)) === 'xls') return await XlsWorkbookReader.open(opened, budget, text)

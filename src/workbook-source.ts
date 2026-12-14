@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { Readable, pipeline } from 'stream'
+import { Readable, Transform, pipeline } from 'stream'
 import type { XlsxSource } from './xlsx-reader'
 import { XlsxReadError } from './xlsx-read-error'
 
@@ -37,13 +37,32 @@ function isReadable(source: unknown): source is Readable {
     return typeof source === 'object' && source !== null && typeof (source as Readable).pipe === 'function'
 }
 
-function copyToTemporaryFile(readable: Readable, directory: string): Promise<string> {
+function sourceLimitError(limit: number): XlsxReadError {
+    return new XlsxReadError('LIMIT', `The source is larger than ${limit} bytes. This is the maxSourceBytes limit.`)
+}
+
+function sizeLimiter(limit: number): Transform {
+    let total = 0
+    return new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+            total += chunk.length
+            if (total > limit) callback(sourceLimitError(limit))
+            else callback(null, chunk)
+        }
+    })
+}
+
+function copyToTemporaryFile(readable: Readable, directory: string, limit: number | undefined): Promise<string> {
     const file = path.join(directory, 'source')
+    const output = fs.createWriteStream(file)
     return new Promise((resolve, reject) => {
-        pipeline(readable, fs.createWriteStream(file), error => {
-            if (error) reject(new XlsxReadError('IO', `Cannot copy the input stream to a temporary file: ${error.message}`, error))
+        const done = (error: NodeJS.ErrnoException | null | undefined): void => {
+            if (error instanceof XlsxReadError) reject(error)
+            else if (error) reject(new XlsxReadError('IO', `Cannot copy the input stream to a temporary file: ${error.message}`, error))
             else resolve(file)
-        })
+        }
+        if (limit === undefined) pipeline(readable, output, done)
+        else pipeline(readable, sizeLimiter(limit), output, done)
     })
 }
 
@@ -90,17 +109,22 @@ function fileSource(file: string, size: number, temporaryDirectory: string | und
     }
 }
 
+function checkSize(size: number, limit: number | undefined): number {
+    if (limit !== undefined && size > limit) throw sourceLimitError(limit)
+    return size
+}
+
 /**
  * Gives random access to a source. A path or a Buffer needs no copy. A `Readable` cannot seek, and the
  * compound file tables can be anywhere in the file, so the function copies it to a temporary file on
- * disk with backpressure. It never copies a stream to memory. The copy has no size limit.
+ * disk with backpressure. It never copies a stream to memory. The copy has no size limit unless `maxSourceBytes` is set.
  */
-export async function openSource(source: XlsxSource): Promise<OpenedSource> {
-    if (typeof source === 'string') return fileSource(source, await statFile(source), undefined)
+export async function openSource(source: XlsxSource, maxSourceBytes?: number): Promise<OpenedSource> {
+    if (typeof source === 'string') return fileSource(source, checkSize(await statFile(source), maxSourceBytes), undefined)
     if (isReadable(source)) {
         const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), TEMP_PREFIX))
         try {
-            const file = await copyToTemporaryFile(source, directory)
+            const file = await copyToTemporaryFile(source, directory, maxSourceBytes)
             return fileSource(file, await statFile(file), directory)
         } catch (error) {
             await removeTemporaryDirectory(directory)
@@ -109,6 +133,7 @@ export async function openSource(source: XlsxSource): Promise<OpenedSource> {
     }
     if (source instanceof Uint8Array) {
         const buffer = Buffer.isBuffer(source) ? source : Buffer.from(source.buffer, source.byteOffset, source.byteLength)
+        checkSize(buffer.length, maxSourceBytes)
         return {
             path: undefined,
             buffer,

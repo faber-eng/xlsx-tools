@@ -261,6 +261,10 @@ test('a Readable source: the temporary file is gone after an end, a break and an
     assert.deepEqual(temporaryReadFiles(), before)
 })
 
+const isolatedTemporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-isolated-'))
+process.env.TMPDIR = process.env.TMP = process.env.TEMP = isolatedTemporaryDirectory
+process.on('exit', () => fs.rmSync(isolatedTemporaryDirectory, { recursive: true, force: true }))
+
 const repositoryRoot = path.join(__dirname, '..')
 const compiledDirectory = path.join(repositoryRoot, 'node_modules', '.cache', 'xlsx-tools-read-memory-test')
 const heapLimitMB = 48

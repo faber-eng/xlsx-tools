@@ -40,6 +40,12 @@ export interface ReadOptions {
 export interface OpenWorkbookOptions {
     /** A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers. Use it for files from users. The default is no limit. */
     maxUncompressedBytes?: number
+    /**
+     * A limit for the size of the source in bytes. A `Readable` source goes to a temporary file on disk, and the copy stops with
+     * an `XlsxReadError` with the code `LIMIT` when it passes the limit. The limit applies to a file path and a `Buffer` too.
+     * The default is no limit. Set it on a server that reads files from users.
+     */
+    maxSourceBytes?: number
 }
 
 export interface ReadRowsOptions extends ReadOptions, OpenWorkbookOptions {
@@ -342,10 +348,13 @@ class WorkbookReader implements XlsxWorkbook {
             }))
             stream.destroy()
         }
-        await Promise.all(open)
-        this.sharedStrings = undefined
-        this.styles = undefined
-        if (this.temporaryDirectory !== undefined) await removeTemporaryDirectory(this.temporaryDirectory)
+        try {
+            await Promise.all(open)
+        } finally {
+            this.sharedStrings = undefined
+            this.styles = undefined
+            if (this.temporaryDirectory !== undefined) await removeTemporaryDirectory(this.temporaryDirectory)
+        }
     }
 }
 
@@ -456,7 +465,9 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
 export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<XlsxWorkbook> {
     const budget = options.maxUncompressedBytes
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
-    const opened = await openSource(source)
+    const maxSourceBytes = options.maxSourceBytes
+    if (maxSourceBytes !== undefined && (!Number.isFinite(maxSourceBytes) || maxSourceBytes < 0)) throw new TypeError('maxSourceBytes must be a number of bytes, 0 or more')
+    const opened = await openSource(source, maxSourceBytes)
     try {
         if (detectFormat(await opened.head(DETECT_BYTES)) === 'xls') return await XlsWorkbookReader.open(opened, budget)
         const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)

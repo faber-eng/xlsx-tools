@@ -6,11 +6,16 @@ import * as os from 'os'
 import * as path from 'path'
 import { Readable } from 'stream'
 import { openWorkbook, readRows, XlsxReadError } from '../index'
+import { FileRandomAccess } from '../src/random-access'
 import type { ReadRowsOptions, XlsxSource } from '../index'
 import { XlsSheetRows } from '../src/xls-sheet-rows'
 import { BIFF_MAX_RECORD_BYTES } from '../src/biff-records'
 import { biffRecord, bofRecord, buildCfb, buildWorkbookStream, buildXls, cell, cfbLayout, EOF_RECORD, patchUint32, sstRecords } from './support/build-xls'
 import type { XlsSpec } from './support/build-xls'
+
+const isolatedTemporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-isolated-'))
+process.env.TMPDIR = process.env.TMP = process.env.TEMP = isolatedTemporaryDirectory
+process.on('exit', () => fs.rmSync(isolatedTemporaryDirectory, { recursive: true, force: true }))
 
 const fixtures = path.join(__dirname, 'fixtures', 'read')
 
@@ -504,4 +509,67 @@ test('every damaged-file test also passes with the file as a Readable', async ()
     }
     assert.deepEqual(temporaryReadFiles(), before)
     fs.rmSync(directory, { recursive: true, force: true })
+})
+
+async function capturingTemporaryDirectories<T>(run: (directories: string[]) => Promise<T>): Promise<T> {
+    const original = fs.promises.mkdtemp
+    const directories: string[] = []
+    ;(fs.promises as { mkdtemp: unknown }).mkdtemp = async (...args: Parameters<typeof original>) => {
+        const directory = await original(...args)
+        directories.push(directory)
+        return directory
+    }
+    try {
+        return await run(directories)
+    } finally {
+        ;(fs.promises as { mkdtemp: unknown }).mkdtemp = original
+    }
+}
+
+test('a failing file close still removes the temporary file of a Readable source', async () => {
+    await capturingTemporaryDirectories(async directories => {
+        const workbook = await openWorkbook(Readable.from([xls(numberRows(100))]))
+        assert.equal(directories.length, 1)
+        assert.ok(fs.existsSync(directories[0]))
+        const original = FileRandomAccess.prototype.close
+        FileRandomAccess.prototype.close = async function (this: FileRandomAccess) {
+            await original.call(this)
+            throw new Error('close failed')
+        }
+        try {
+            await assert.rejects(workbook.close(), /close failed/)
+        } finally {
+            FileRandomAccess.prototype.close = original
+        }
+        assert.equal(fs.existsSync(directories[0]), false)
+    })
+})
+
+test('maxSourceBytes stops the copy of a Readable, removes the temporary file and throws LIMIT', async () => {
+    await capturingTemporaryDirectories(async directories => {
+        let produced = 0
+        const endless = new Readable({
+            read() {
+                produced += 16384
+                this.push(Buffer.alloc(16384, 1))
+            }
+        })
+        await assert.rejects(openWorkbook(endless, { maxSourceBytes: 100000 }), (error: XlsxReadError) => {
+            assert.equal(error.code, 'LIMIT')
+            assert.match(error.message, /larger than 100000 bytes.*maxSourceBytes/)
+            return true
+        })
+        assert.ok(produced < 1000000, `the source produced ${produced} bytes`)
+        assert.equal(directories.length, 1)
+        assert.equal(fs.existsSync(directories[0]), false)
+
+        const file = xls(numberRows(100))
+        await assert.rejects(openWorkbook(Readable.from([file]), { maxSourceBytes: file.length - 1 }), { code: 'LIMIT' })
+        await assert.rejects(openWorkbook(file, { maxSourceBytes: file.length - 1 }), { code: 'LIMIT' })
+        const workbook = await openWorkbook(Readable.from([file]), { maxSourceBytes: file.length })
+        await workbook.close()
+        assert.equal(directories.length, 3)
+        for (const directory of directories) assert.equal(fs.existsSync(directory), false)
+        await assert.rejects(openWorkbook(file, { maxSourceBytes: -1 }), TypeError)
+    })
 })

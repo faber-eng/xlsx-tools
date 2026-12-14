@@ -128,9 +128,12 @@ export class XlsWorkbookReader implements XlsxWorkbook {
         if (this.closing === undefined) {
             this.registry.closed = true
             this.closing = (async () => {
-                await this.access.close()
-                this.data = undefined
-                await this.opened.dispose()
+                try {
+                    await this.access.close()
+                } finally {
+                    this.data = undefined
+                    await this.opened.dispose()
+                }
             })()
         }
         return this.closing

@@ -3,8 +3,6 @@ import * as assert from 'node:assert/strict'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import * as v8 from 'v8'
-import * as vm from 'vm'
 import { spawn } from 'child_process'
 import { Writable } from 'stream'
 import { strFromU8, unzipSync } from 'fflate'
@@ -12,6 +10,7 @@ import { ImageError, ImageSource, WorkbookLimitError, createXlsxWriter } from '.
 import { capAltText } from '../src/image-types'
 import { buildPng } from './support/build-image'
 import { CollectingWritable } from './support/convert-helpers'
+import { collectGarbage, isBun } from './support/runtime'
 
 type Options = NonNullable<Parameters<typeof createXlsxWriter>[1]>
 
@@ -262,8 +261,7 @@ test('HTML alt text is cut to 255 characters in the drawing', async () => {
 })
 
 test('a big HTML chunk does not keep its text alive through slices of the input', async () => {
-    v8.setFlagsFromString('--expose-gc')
-    const collect = vm.runInNewContext('gc') as () => void
+    const collect = collectGarbage
     const uri = 'data:image/png;base64,' + buildPng(2, 2).toString('base64')
     const writer = createXlsxWriter(discard(), { tempDir: tempFolder() })
     collect()
@@ -347,7 +345,7 @@ server.listen(process.argv[2], () => console.log('ready'))
 
 test('a named pipe is read in blocks and stops at maxImageBytes', { skip: process.platform !== 'win32' }, async () => {
     const pipeName = `\\\\.\\pipe\\xlsx-tools-image-${process.pid}-${Date.now()}`
-    const child = spawn(process.execPath, ['-e', PIPE_SERVER, buildPng(2, 2).toString('base64'), pipeName])
+    const child = spawn(isBun ? 'node' : process.execPath, ['-e', PIPE_SERVER, buildPng(2, 2).toString('base64'), pipeName])
     let output = ''
     child.stdout.on('data', chunk => { output += chunk })
     while (!output.includes('ready')) await pause(10)

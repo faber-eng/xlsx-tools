@@ -6,6 +6,7 @@ import { AddChartOptions, ChartError, createXlsxWriter, readRows } from '../inde
 import { chartAnchorXml, drawingRelationshipsXml } from '../src/drawing-part'
 import { buildPng } from './support/build-image'
 import { CollectingWritable } from './support/convert-helpers'
+import { isBun } from './support/runtime'
 
 type Writer = ReturnType<typeof createXlsxWriter>
 
@@ -288,7 +289,7 @@ test('the rows read back the same with and without charts', async () => {
     assert.deepEqual(await read(withChart.bytes, 'Two'), await read(without.bytes, 'Two'))
 })
 
-test('plain and image-only workbooks are byte-identical to 0.20.1', async () => {
+test('plain and image-only workbooks are byte-identical to 0.20.1', { skip: isBun && 'the compressed bytes depend on the zlib build, which differs in Bun' }, async () => {
     const realNow = Date.now
     Date.now = () => 1700000000000
     try {

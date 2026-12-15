@@ -9,6 +9,13 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## Unreleased
+
+### Changed
+
+- The `engines` field in `package.json` is now `node >=22`. CI runs the full test suite, each example and the command line tool on Bun and on Node.js 22, 24 and 26. These are the Node.js lines in support on 2026-12-15. Older Node.js versions are not tested. If you use an older version, update Node.js.
+- CI runs on Ubuntu, Windows and macOS. A pull request must pass CI before a release.
+
 ## 0.21.1 (2026-12-15)
 
 ### Fixed

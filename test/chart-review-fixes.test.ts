@@ -8,6 +8,7 @@ import { ChartError, createXlsxWriter } from '../index'
 import { WorkbookLimitError } from '../src/workbook-limits'
 import { MAX_STORED_KEY_UNITS } from '../src/xlsx-writer'
 import { CollectingWritable } from './support/convert-helpers'
+import { isBun } from './support/runtime'
 
 function discard(): Writable {
     return new Writable({ write(_chunk, _encoding, callback) { callback() } })
@@ -153,7 +154,7 @@ test('each stored key costs its length plus 32 units, so many short keys reach t
     )
 })
 
-test('1,048,576 one-character keys over 64 sheets keep the heap small, and a stored key does not keep its parent string', () => {
+test('1,048,576 one-character keys over 64 sheets keep the heap small, and a stored key does not keep its parent string', { skip: isBun && 'the test reads V8 heap numbers' }, () => {
     const script = path.join(__dirname, '..', 'bench', 'chart-key-heap.ts')
     const register = require.resolve('ts-node/register/transpile-only')
     const run = (mode: string): Record<string, number> => {

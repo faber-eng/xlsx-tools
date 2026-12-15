@@ -7,6 +7,7 @@ import * as path from 'path'
 import { Readable } from 'stream'
 import { createXlsxWriter, openWorkbook, readRows, XlsxReadError } from '../index'
 import { buildXlsx, patchCentralEntry, sharedStringsXml, sheetXml } from './support/build-xlsx'
+import { isBun } from './support/runtime'
 
 function temporaryPath(name: string): string {
     return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-safety-read-')), name)
@@ -204,7 +205,7 @@ async function writeLargeFile(rowCount: number): Promise<string> {
     return file
 }
 
-test('an early break closes every file handle and stream (path source)', async () => {
+test('an early break closes every file handle and stream (path source)', { skip: isBun && 'the test patches require("fs"), and Bun ES imports of fs do not see the patch' }, async () => {
     const file = await writeLargeFile(20000)
     const tracker = trackOpenResources()
     try {

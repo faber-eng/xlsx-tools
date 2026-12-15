@@ -1,4 +1,6 @@
 import { CellValue, DateTimeZone } from './cell-values'
+import { MAX_R1C1_FORMULA_CHARS, checkFormulaLength, r1c1RangeToA1, r1c1ToA1 } from './formula-references'
+import { FormulaValue, ReadCellValue } from './object-values'
 import { excelSerialFromIsoText, serialToDate } from './read-values'
 import { RowQueue } from './row-queue'
 import { MAX_ROW_CELLS, MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
@@ -13,6 +15,7 @@ export interface SpreadsheetMlConversion {
     dates: boolean
     dateTimeZone: DateTimeZone
     blankRows: boolean
+    formulas?: boolean
 }
 
 function integerAttribute(text: string | undefined): number {
@@ -32,14 +35,14 @@ function isIgnoredElement(name: string): boolean {
 export class SpreadsheetMlRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
-    readonly queue = new RowQueue()
+    readonly queue = new RowQueue<ReadCellValue>()
 
     private lastRow = 0
     private lastQueued = 0
     private rowNumber = 0
     private rowSpan = 0
     private rowStyle: string | undefined
-    private values: CellValue[] = []
+    private values: ReadCellValue[] = []
     private lastColumn = 0
     private columnAfter = 1
     private rowTextChars = 0
@@ -50,9 +53,14 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
     private dataType: string | undefined
     private dataText = ''
     private dataDepth = 0
+    private readonly formulas: boolean
+    private cellFormula: string | undefined
+    private cellArrayRange: string | undefined
     private ignoreDepth = 0
 
-    constructor(private readonly conversion: SpreadsheetMlConversion) {}
+    constructor(private readonly conversion: SpreadsheetMlConversion) {
+        this.formulas = conversion.formulas === true
+    }
 
     get pauseRequested(): boolean {
         return this.queue.pauseRequested
@@ -163,23 +171,67 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         this.hasData = false
         this.dataType = undefined
         this.dataText = ''
+        if (this.formulas) {
+            this.cellFormula = attributes.get('Formula')
+            this.cellArrayRange = attributes.get('ArrayRange')
+        }
     }
 
     private closeCell(): void {
         this.inCell = false
-        if (!this.hasData) return
-        const value = this.cellValue()
-        if (typeof value === 'string') {
-            const budget = this.conversion.text
-            if (budget !== undefined) {
-                budget.used += value.length
-                if (budget.used > budget.limit) throw textLimitError(budget.limit)
-            }
-            this.rowTextChars += value.length
-            if (this.rowTextChars > MAX_ROW_TEXT_CHARS) {
-                throw new XlsxReadError('LIMIT', `Row ${this.rowNumber} has more than ${MAX_ROW_TEXT_CHARS} characters of text`)
+        if (this.formulas && this.cellFormula !== undefined) {
+            const formula = this.formulaText()
+            if (formula !== undefined) {
+                const result = this.hasData ? this.cellValue() : null
+                if (typeof result === 'string') this.chargeText(result.length)
+                this.chargeText(formula.length)
+                this.store(new FormulaValue(formula, result, this.arrayRange()))
+                return
             }
         }
+        if (!this.hasData) return
+        const value = this.cellValue()
+        if (typeof value === 'string') this.chargeText(value.length)
+        this.store(value)
+    }
+
+    private formulaText(): string | undefined {
+        let text = this.cellFormula as string
+        this.cellFormula = undefined
+        if (text.length > 0 && text.charCodeAt(0) === 61) text = text.substring(1)
+        if (text.length === 0) return undefined
+        if (text.length > MAX_R1C1_FORMULA_CHARS) checkFormulaLength(text, MAX_R1C1_FORMULA_CHARS, this.cellName())
+        return r1c1ToA1(text, this.rowNumber, this.cellColumn + 1)
+    }
+
+    private arrayRange(): string | undefined {
+        const range = this.cellArrayRange
+        this.cellArrayRange = undefined
+        if (range === undefined) return undefined
+        const converted = r1c1RangeToA1(range, this.rowNumber, this.cellColumn + 1)
+        if (converted === undefined) {
+            throw new XlsxReadError('BAD_VALUE', `${this.cellName()} is not valid: it has an array formula with the bad range "${range.length > 40 ? range.substring(0, 40) + '...' : range}"`)
+        }
+        return converted
+    }
+
+    private cellName(): string {
+        return `Cell ${columnName(this.cellColumn)}${this.rowNumber}`
+    }
+
+    private chargeText(length: number): void {
+        const budget = this.conversion.text
+        if (budget !== undefined) {
+            budget.used += length
+            if (budget.used > budget.limit) throw textLimitError(budget.limit)
+        }
+        this.rowTextChars += length
+        if (this.rowTextChars > MAX_ROW_TEXT_CHARS) {
+            throw new XlsxReadError('LIMIT', `Row ${this.rowNumber} has more than ${MAX_ROW_TEXT_CHARS} characters of text`)
+        }
+    }
+
+    private store(value: ReadCellValue): void {
         const values = this.values
         const column = this.cellColumn
         while (values.length < column) values.push(null)

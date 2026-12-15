@@ -28,3 +28,11 @@ The run noise on this machine is about 5%. One plain run was an outlier at 9.11 
 - The eviction lists hold one entry for each master that changes its last row. When they pass 131,072 entries, the reader builds them again from the live table (at most 65,536 entries).
 - `formulas` is not in `ReadOptions`, so `xlsxToCsv`, `xlsxToJson` and `xlsToXlsx` never read formulas. The conversions pass `formulas: false` to the reader.
 - The overloads are in this order: `formulas: true` (with `FormulaValue`), `formulas: false`, `formulas: boolean` (with `FormulaValue`), and the old signature. The old signature is last, so `Parameters<typeof readRows>` stays the same. A variable with the type `formulas?: boolean` matches the old signature.
+
+**Chunk 4, the SpreadsheetML reader:**
+- With `formulas: true`, a `Cell` with `ss:Formula` gives a `FormulaValue`. The formula is the R1C1 text without the leading `=`, converted to A1 for the real row and column of the cell (`MergeAcross` and `Index` are already applied). The result is the `Data` value, typed as without the option. A cell with no `Data` gives the result `null`. An empty formula gives the plain value.
+- `ss:ArrayRange` gives `FormulaValue.array` in A1. A range that is not one or two cells, or that leaves the sheet, fails with `BAD_VALUE`.
+- Limits: 32,768 characters for `ss:Formula` (`LIMIT`). The A1 text and a text result count against `maxTextChars` and the row text limit. A SpreadsheetML formula has no shared table, so no other table is added.
+- Without the option the handler does not read the two attributes and does not allocate.
+- HTML, tab-separated text and `.xls` accept `formulas: true` and give plain values. `test/spreadsheetml-formulas.test.ts` asserts this for all three.
+- `test/text-fuzz.test.ts` has a SpreadsheetML formula seed, formula insertions, and a third read of each sheet with `formulas: true`.

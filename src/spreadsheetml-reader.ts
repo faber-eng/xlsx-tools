@@ -1,3 +1,4 @@
+import { ReadCellValue } from './object-values'
 import { RowQueue, yieldQueued } from './row-queue'
 import { SpreadsheetMlIndexHandler } from './spreadsheetml-index'
 import { SpreadsheetMlConversion, SpreadsheetMlRowsHandler } from './spreadsheetml-rows'
@@ -8,7 +9,7 @@ import { rangeChunks, TextReadBudget } from './text-range'
 import type { DetectedSource, OpenedSource } from './workbook-source'
 import { XlsxReadError } from './xlsx-read-error'
 import {
-    ReadObject, ReadOptions, ReadRow, SheetInfo, XlsxWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions
+    FormulaReadOptions, ReadObject, ReadOptions, ReadRow, SheetInfo, XlsxWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions
 } from './xlsx-reader'
 import { XmlScanner } from './xml-scanner'
 import type { StreamRegistry } from './zip-reader'
@@ -19,7 +20,7 @@ export function assertNoNul(view: string): void {
     if (view.indexOf('\u0000') !== -1) throw new XlsxReadError('BAD_XML', `${PART_NAME} is not valid XML: it has a NUL character.`)
 }
 
-export async function* settleQueue(scanner: XmlScanner, queue: RowQueue): AsyncGenerator<ReadRow, void, undefined> {
+export async function* settleQueue(scanner: XmlScanner, queue: RowQueue<ReadCellValue>): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
     for (;;) {
         yield* yieldQueued(queue)
         queue.drain()
@@ -69,7 +70,11 @@ export class SpreadsheetMlWorkbookReader implements XlsxWorkbook {
         }
     }
 
-    async *rows(sheet?: string | number, options: ReadOptions = {}): AsyncGenerator<ReadRow, void, undefined> {
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: true }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: false }): AsyncGenerator<ReadRow, void, undefined>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: boolean }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+    rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined>
+    async *rows(sheet?: string | number, options: ReadOptions & FormulaReadOptions = {}): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
         if (this.registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
         validateReadOptions(options)
         const position = resolveSheetIndex(this.sheets, sheet)
@@ -79,7 +84,8 @@ export class SpreadsheetMlWorkbookReader implements XlsxWorkbook {
             date1904: this.index.date1904,
             dates: options.dates !== false,
             dateTimeZone: options.dateTimeZone ?? 'local',
-            blankRows: options.blankRows === true
+            blankRows: options.blankRows === true,
+            formulas: options.formulas === true
         }
         const handler = new SpreadsheetMlRowsHandler(conversion)
         const file = this.file
@@ -102,7 +108,11 @@ export class SpreadsheetMlWorkbookReader implements XlsxWorkbook {
         }
     }
 
-    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } = {}): AsyncGenerator<ReadObject, void, undefined> {
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: true }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: false }): AsyncGenerator<ReadObject, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+    objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): AsyncGenerator<ReadObject, void, undefined>
+    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } & FormulaReadOptions = {}): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined> {
         const keyed = keyedRows(this.rows(sheet, options), options.headerRow)
         try {
             for await (const row of keyed) yield objectOf(row.keys, row.values)

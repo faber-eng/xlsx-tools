@@ -181,8 +181,7 @@ function plainValue(value: unknown): CellValue {
 function objectCell(value: unknown, column: ObjectColumn): CellInput {
     const input: CellInput = { value: null, style: column.style }
     if (value instanceof FormulaValue) {
-        input.formula = value.formula
-        input.value = value.result
+        input.value = value
     } else if (value instanceof ImageValue) {
         input.image = value.image
     } else if (value instanceof LinkValue) {

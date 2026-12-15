@@ -1,12 +1,14 @@
 import { CellType, CellTypingOptions, CellValue, ColumnFormat, toGridCell } from './cell-values'
-import { linkFormula, linkStyle, listFormula, normalizeFormula, safeLink } from './cell-features'
+import { isErrorResult, linkFormula, linkStyle, listFormula, normalizeArrayRange, normalizeFormula, safeLink } from './cell-features'
 import { ResolvedImageCell } from './image-cells'
 import { CellImage } from './image-types'
+import { FormulaValue } from './object-values'
 import { CellStyle } from './style-registry'
 import { EXCEL_MAX_ROWS, GridCell } from './workbook-writer'
 
 export interface CellInput {
-    value: CellValue
+    /** A `FormulaValue` from the reader or from `formula()` writes a live formula with its result. Use it without `formula`. */
+    value: CellValue | FormulaValue
     /** The type of the value. In a header row, the type applies to the column. */
     type?: CellType
     colspan?: number
@@ -124,7 +126,10 @@ export class TableLayout {
             const requestedColumns = Math.min(spanSize(input.colspan), EXCEL_MAX_COLUMNS - column)
             while (columnSpan < requestedColumns && cells[column + columnSpan] === undefined) columnSpan++
 
-            const cell = row.header ? this.headerCell(input, rowIndex, column, columnSpan) : this.bodyCell(input, rowIndex, column)
+            const formulaValue = input.value instanceof FormulaValue ? input.value : undefined
+            const resolved = formulaValue === undefined ? input : this.unpackFormula(input, formulaValue, rowIndex)
+            const cell = row.header ? this.headerCell(resolved, rowIndex, column, columnSpan) : this.bodyCell(resolved, rowIndex, column, formulaValue)
+            if (formulaValue !== undefined) this.markFormula(cell, formulaValue, column)
             const placed = (input as ResolvedImageCell).resolvedImage
             if (placed !== undefined) {
                 cell.image = placed
@@ -180,6 +185,17 @@ export class TableLayout {
         }
     }
 
+    private unpackFormula(input: CellInput, formulaValue: FormulaValue, rowIndex: number): CellInput {
+        if (input.formula !== undefined) throw new Error(`The cell in row ${rowIndex + 1} has a formula value and a formula. Use one of them.`)
+        return { ...input, value: formulaValue.result, formula: formulaValue.formula }
+    }
+
+    private markFormula(cell: GridCell, formulaValue: FormulaValue, column: number): void {
+        if (cell.formula === undefined) return
+        if (formulaValue.array !== undefined) cell.arrayRange = normalizeArrayRange(formulaValue.array, this.nextRow, column)
+        if (isErrorResult(cell.value)) cell.errorResult = true
+    }
+
     private headerCell(input: CellInput, rowIndex: number, column: number, columnSpan: number): GridCell {
         const numberFormat = input.style?.numberFormat
         if (input.type || numberFormat) {
@@ -189,7 +205,7 @@ export class TableLayout {
         }
         const style = numberFormat ? { ...input.style, numberFormat: undefined } : input.style
         const type = typeof input.value === 'string' ? 'text' : undefined
-        const cell = this.withFeatures(toGridCell(input.value, style, type, undefined, this.options), input, rowIndex)
+        const cell = this.withFeatures(toGridCell(input.value as CellValue, style, type, undefined, this.options), input, rowIndex)
         if (input.list !== undefined && input.listFormula !== undefined) {
             throw new Error(`The header cell in row ${rowIndex + 1}, column ${column + 1} has list and listFormula. Use one of them.`)
         }
@@ -211,8 +227,9 @@ export class TableLayout {
         return cell
     }
 
-    private bodyCell(input: CellInput, rowIndex: number, column: number): GridCell {
-        const cell = toGridCell(input.value, input.style, input.type, this.columnFormats[column], this.options)
+    private bodyCell(input: CellInput, rowIndex: number, column: number, formulaValue?: FormulaValue): GridCell {
+        const type = formulaValue !== undefined && typeof formulaValue.result === 'string' ? 'text' : input.type
+        const cell = toGridCell(input.value as CellValue, input.style, type, this.columnFormats[column], this.options)
         return this.withFeatures(cell, input, rowIndex)
     }
 

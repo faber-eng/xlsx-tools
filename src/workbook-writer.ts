@@ -37,6 +37,8 @@ export interface GridCell {
     value: string | number | boolean | null
     style?: CellStyle
     formula?: string
+    arrayRange?: string
+    errorResult?: boolean
     listFormula?: string
     listLastRow?: number
     /** The writer writes no `<c>` element for this cell. */
@@ -283,15 +285,15 @@ function displayLength(cell: GridCell): number {
     return length
 }
 
-function formulaCell(reference: string, styleIndex: number, formula: string, value: GridCell['value']): string {
+function formulaCell(reference: string, styleIndex: number, cell: GridCell, formula: string, value: GridCell['value']): string {
     const start = `<c r="${reference}" s="${styleIndex}"`
-    const formulaXml = `<f>${escapeXml(formula)}</f>`
+    const formulaXml = cell.arrayRange === undefined ? `<f>${escapeXml(formula)}</f>` : `<f t="array" ref="${cell.arrayRange}">${escapeXml(formula)}</f>`
     if (value === null || value === '') return `${start}>${formulaXml}</c>`
     if (typeof value === 'number') {
         return Number.isFinite(value) ? `${start}>${formulaXml}<v>${value}</v></c>` : `${start}>${formulaXml}</c>`
     }
     if (typeof value === 'boolean') return `${start} t="b">${formulaXml}<v>${value ? 1 : 0}</v></c>`
-    return `${start} t="str">${formulaXml}<v>${escapeXml(cellText(value))}</v></c>`
+    return `${start} t="${cell.errorResult === true ? 'e' : 'str'}">${formulaXml}<v>${escapeXml(cellText(value))}</v></c>`
 }
 
 function dataValidationsXml(sheet: OpenSheet, lastRow: number): string {
@@ -938,7 +940,7 @@ export class WorkbookStreamWriter {
             if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2, lastRow: cell.listLastRow }
             if (cell.formula !== undefined) {
                 this.hasFormulas = true
-                xml += formulaCell(reference, styleIndex, cell.formula, value)
+                xml += formulaCell(reference, styleIndex, cell, cell.formula, value)
             } else if (value === null || value === '') {
                 xml += `<c r="${reference}" s="${styleIndex}"/>`
             } else if (typeof value === 'number' && Number.isFinite(value)) {

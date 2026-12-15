@@ -19,3 +19,5 @@ Output: `examples/output/11-images.xlsx`
 The writer does not keep image bytes in memory. It writes them to a temporary file and removes the file at the end. Use `tempDir` to choose the folder.
 
 Previous: [10-convert-csv](../10-convert-csv/README.md)
+
+Next: [12-charts](../12-charts/README.md)

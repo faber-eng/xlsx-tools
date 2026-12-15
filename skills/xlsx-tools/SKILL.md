@@ -129,7 +129,7 @@ await writer.writeChunk(summaryRowsHtml)
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`). To set each width, use `columnWidths: [8, 40]` in `createXlsxWriter` or `addSheet`. The unit is characters, as in Excel.
 - A row with no cells is not written. For an empty row, write one empty cell.
-- The library writes `.xlsx` files. It reads `.xlsx` files, Excel 97-2003 `.xls` files, and the HTML tables, SpreadsheetML 2003 files and tab-separated text that programs save with an `.xls` name. It does not write `.xls` files. It does not add images or charts. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
+- The library writes `.xlsx` files. It reads `.xlsx` files, Excel 97-2003 `.xls` files, and the HTML tables, SpreadsheetML 2003 files and tab-separated text that programs save with an `.xls` name. It does not write `.xls` files. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
 
 ## Read files
 
@@ -197,6 +197,22 @@ await writer.writeObjects([{ name: 'Chair', photo: image('chair.jpg', { height: 
 - PNG, JPEG and GIF. The source is a path, bytes, a `Readable` or a `data:` URI. In HTML, an `<img src="data:...">` in a cell works. Other `src` values need the `resolveImage(src)` option. The writer never opens a file or the network for an HTML `src`.
 - The writer skips a bad image and counts it in `result.skippedImages`. `onImageError: 'error'` throws `ImageError`. The limits are `maxImageBytes`, `maxImages`, `maxImageFiles` and `maxImageTotalBytes`. A workbook limit always throws.
 - Image bytes go to a temporary file in `tempDir`. Memory stays flat.
+
+## Charts
+
+```ts
+await writer.writeObjects(sales, [{ key: 'month', header: 'Month' }, { key: 'revenue', header: 'Revenue', type: 'number' }])
+await writer.addChart({ type: 'column', cell: 'F2', categories: 'A', series: [{ values: 'B' }], title: 'Revenue' })
+await writer.addSheet('Summary', { position: 0 })
+await writer.addChart({ type: 'pie', cell: 'A1', dataSheet: 'Sheet1', categories: 'A', series: [{ values: 'B' }], dataLabels: 'percent' })
+```
+
+- Types: `column`, `bar` (each `grouping: 'clustered'` or `'stacked'`), `line` (`markers`) and `pie` (exactly one series, `dataLabels: 'percent'`).
+- `values` and `categories` are a column letter (`'B'`, all data rows), a range of one column or one row (`'B2:B13'`, capital letters, no sheet name) or `{ key }` of a `writeObjects` column.
+- The data sheet (`dataSheet`, default the open sheet) must be open or already complete. Write the data sheet first, then add the summary sheet with the charts.
+- The series name is the header cell. `name` and `color: '#RRGGBB'` replace the defaults.
+- The file has no cached values. Excel, LibreOffice and Google Sheets show the chart. macOS Quick Look and Numbers show an empty chart.
+- A bad option, range or sheet throws `ChartError` (`BAD_RANGE`, `BAD_SHEET`, `BAD_OPTION`, `TOO_MANY_SERIES`, `TOO_MANY_CHARTS`). The limits are 255 series, 64 charts on a sheet and 4,096 in a workbook. Memory stays flat.
 
 ## More
 

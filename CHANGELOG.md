@@ -9,6 +9,25 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.21.0 (unreleased)
+
+### Added
+
+- Charts. `writer.addChart({ type, cell, series, ... })` puts a column, bar, line or pie chart with a fixed size on the open sheet. The chart reads the cells of a data sheet, so it needs no extra memory for the rows. See [Charts](README.md#charts).
+- Series data: a column letter (`'B'`, all data rows, resolved when the sheet closes), a range of one column or one row (`'B2:B13'`) or `{ key }` of a `writeObjects` column. The name of a series is its header cell, or `name`.
+- Options: `grouping` (`'clustered'` or `'stacked'`), `width`, `height`, `offsetX`, `offsetY`, `dataSheet`, `categories`, `title`, `xAxisTitle`, `yAxisTitle`, `legend`, `dataLabels` (`'percent'` for pie), `numberFormat`, `gridlines`, `markers` and `color` for each series. A series without a color gets the Office palette in order.
+- A chart on a summary sheet can read a data sheet that is already complete. Write the data sheet first, then call `addSheet('Summary', { position: 0 })`.
+- The class `ChartError` with the codes `BAD_RANGE`, `BAD_SHEET`, `BAD_OPTION`, `TOO_MANY_SERIES` and `TOO_MANY_CHARTS`. A sheet holds 64 charts, a workbook 4,096, and a chart 255 series.
+- The writer builds every range from numbers that it parsed. No text of a caller goes into a formula element. Sheet names are quoted and escaped.
+- The file has no cached chart values. Excel, LibreOffice and Google Sheets read the cells. macOS Quick Look and Numbers show an empty chart.
+- Pictures and charts of one sheet share one drawing part. A workbook with charts and no pictures makes no temporary file for pictures and has no `images` in its result.
+- Example `12-charts`. The script `test/excel/check-charts.ps1` opens each chart type in Excel and checks the repair log, the chart type and the number of points. It does not run with `npm test`.
+- Tests: 1,000,000 rows with 4 charts run with a 48 MB heap and the time and the peak RSS do not change.
+
+### Changed
+
+- A workbook without charts does not change. The output is byte for byte the same as in 0.20.1, also with pictures.
+
 ## 0.20.1 (2026-12-15)
 
 ### Fixed

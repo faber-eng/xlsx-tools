@@ -10,6 +10,7 @@ npm test                 # all tests, about 80 seconds, with the 48 MB memory te
 npm run examples:check   # type check of examples/
 npm run build            # compile to dist/
 npm run bench -- 100000 writer
+node -r ts-node/register/transpile-only bench/chart-memory.ts 1000000 4   # writer with 4 charts; use 0 for no charts
 node bench/compare/read.js all   # reader benchmark, needs bench/compare/node_modules
 node bench/compare/read-xls.js all   # .xls reader benchmark, needs dist/ and bench/compare/node_modules
 node bench/compare/read-text.js all   # HTML and SpreadsheetML reader benchmark, needs dist/ and bench/compare/node_modules
@@ -31,7 +32,9 @@ Run `npm test` and `npm run examples:check` before each commit.
 | `src/image-store.ts` | `ImageStore`: streams each image to a temporary file, SHA-256 dedupe, the tables and the limits. |
 | `src/image-cells.ts` | Resolves the images of a row before the layout. Skip or throw. HTML `<img>` sources. |
 | `src/image-anchor.ts` | Parses a cell reference such as `A1` for `addImage`. |
-| `src/drawing-part.ts` | Pixel and EMU math, anchor XML, the per-sheet anchor spool, the drawing and relationship parts. |
+| `src/drawing-part.ts` | Pixel and EMU math, anchor XML for pictures and charts, the per-sheet anchor spool (it needs no `ImageStore`), the drawing and relationship parts. One ordered relationship list holds images and charts. |
+| `src/chart-types.ts` | Chart option types, `ChartError` and its codes, the limits, the Office palette, the strict range parser and `resolveChart`. |
+| `src/chart-part.ts` | The `chartN.xml` part: plot types, axes, series. It has no cached values. |
 | `src/table-layout.ts` | Puts cells into columns. Keeps open rowspans between batches. |
 | `src/html-rows.ts` | Reads `<tr>`, `<td>` and `<th>` with the `htmlparser2` SAX parser. It does not make a DOM. |
 | `src/css-style.ts` | Reads the `style` and `class` attributes. |
@@ -97,6 +100,7 @@ Run `npm test` and `npm run examples:check` before each commit.
 - `test/xlsx-reader-safety.test.ts` has the bad input tests and the 48 MB memory tests of the reader. `test/xls-reader-safety.test.ts` does the same for `.xls`. `test/xls-parity.test.ts` compares `.xls` with `.xlsx` files that Excel saved.
 - `test/text-detect.test.ts`, `html-reader.test.ts`, `spreadsheetml-reader.test.ts`, `tsv-reader.test.ts`, `html-tokenizer.test.ts`, `xml-scanner.test.ts` and `html-entities.test.ts` test the text readers. `text-parity.test.ts` compares SpreadsheetML with the `.xlsx` files that Excel 2016 saved. `text-reader-safety.test.ts` has the hostile files and the 48 MB memory tests. `max-cells.test.ts` tests the `maxCells` limit with a hostile file of each format. `text-fuzz.test.ts` mutates the fixtures with a fixed seed. `TEXT_FUZZ_ITERATIONS` sets the number of mutants (default 1,500). `test/fixtures/read/make-text-fixtures.ps1` needs Excel and makes the files in `test/fixtures/read/text/`. `make-hand-text-fixtures.js` makes the small hand-made files.
 - `test/convert-*.test.ts` test the conversions. `convert-memory.test.ts` runs 200,000 rows each way with a 48 MB heap. It also stops the destination for 400 ms. `convert-cli.test.ts` compiles `cli.ts` and runs it, also with a closed reader (EPIPE).
+- `test/charts.test.ts` and `test/chart-security.test.ts` test the chart XML, the ranges, the limits and the temporary files. `test/chart-memory.test.ts` writes 1,000,000 rows with 4 charts with a 48 MB heap. `test/excel/make-chart-fixtures.ts` and `test/excel/check-charts.ps1` open every chart type in Excel and check the repair log, `ChartType` and the point count. They need Excel and do not run with `npm test`.
 - The layout test splits the same rows into batches of different sizes. The output must be the same for all sizes.
 
 ## Decisions

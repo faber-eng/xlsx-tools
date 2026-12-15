@@ -16,14 +16,14 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Charts"] --> s6b["6b. Read formulas"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Read formulas"] --> s7["7. Fill templates"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5 finished
-    class s6,s6b,s7 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6 finished
+    class s6b,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
@@ -42,12 +42,12 @@ flowchart TB
 - Step 4: a read-only `.xls` reader in npm 0.18 and Go 0.8. The same functions read `.xls` and `.xlsx`. 1,048,576 rows in 16 sheets read in 1.8 seconds in npm and 1.3 seconds in Go. A security review and a fuzz test found problems. Fixes for all of them are in npm 0.18.1 and Go 0.8. The limits `maxSourceBytes` and `maxTextChars` protect servers.
 - Step 4b: the reader opens HTML tables, SpreadsheetML 2003 files and tab-separated text that have the name `.xls`, in npm 0.19 and Go 0.9. 1,000,000 HTML rows read in 13 seconds in npm and 6 seconds in Go, with flat memory. No DOCTYPE, no entities and no external files. A security review found problems. Fixes for all of them are in npm 0.19.2 and Go 0.9. The limit `maxCells` protects servers.
 - Step 5: images in cells and logos on a sheet, in npm 0.20 and Go 0.10. Image bytes go to a temp file, so memory stays flat. The reader looks only at the PNG, JPEG or GIF header. Two security reviews and fuzz tests found problems. Fixes for all of them are in npm 0.20.1 and Go 0.10.
+- Step 6: column, bar, line and pie charts from cell ranges, in npm 0.21. A chart only refers to cells, so memory stays flat. 1,000,000 rows with 4 charts take the same time and memory as the file without charts. The file has no cached values, so macOS Quick Look and Numbers show an empty chart. The Go version follows.
 
 ## Next steps
 
 | Step | What | Why |
 |---|---|---|
-| 6. Charts | Bar, line and pie charts from cell ranges | Reports need charts. A chart only refers to cells, so memory stays flat. |
 | 6b. Read formulas | The option `formulas: true` gives each formula cell as `{ formula, result }`. `.xlsx` and SpreadsheetML first, `.xls` later. | A copy of a sheet or a template must keep live formulas |
 | 7. Fill templates | Open a styled file and write rows into a marked area | Many companies make reports from a template |
 

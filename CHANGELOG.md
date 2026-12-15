@@ -24,6 +24,17 @@ Each version has these sections when they apply:
 - The writer reads only the header of an image, with a streaming parser that never decodes pixels. It checks the PNG header checksum and the JPEG frame header. It refuses WebP, BMP, TIFF and SVG with a message that tells what to do.
 - The writer keeps no image bytes in memory. It writes each different image one time to a temporary file. The mode is `0600`. The writer removes the file at the end, on abort and on error. It finds equal images with SHA-256. The anchors of a sheet go to a second temporary file. The media parts use deflate level 1. A test writes 200,000 rows with 20,000 pictures with a 48 MB heap.
 - Example `11-images`.
+- The class `WorkbookLimitError` with the code `LIMIT`. The writer throws it when the file would pass the limits of a zip file without Zip64, and at sheet 4,097.
+- The writer fails with a `WorkbookLimitError` before the file passes 4 GiB (4,294,967,295 bytes), and when one zip entry passes this size. The zip library has no Zip64, so a bigger file would have wrong offsets and sizes.
+- The writer fails at sheet 4,097 with a `WorkbookLimitError`. The reader of this library refuses more than 4,096 sheets. The writer must not make such a file.
+
+### Fixed
+
+- `abort()` during the read of an image no longer writes to a closed file. The writer cancels the reads first. A read that is still running fails at its next chunk. The writer makes no new temporary folder after the abort. Before, the bytes could go into an unrelated file that reused the file number.
+- The anchor file of the last sheet now closes when the output fails during `end()`.
+- A skipped image counts toward `maxImages`. `resolveImage` runs one time for each different `src`, also when the writer skips the image. Before, an HTML file of 3 KB with 100 `<img>` could make 100 reads of a big file.
+- An anchor cannot be in a column after XFD or a row after 1,048,576. Before, a column that is narrower than 1 pixel gave the column 16,384. An `addImage` offset stays inside the cell.
+- The alternative text of an HTML `<img>` is cut to 255 characters, and the cut never splits a surrogate pair. Strings that the HTML parser keeps no longer hold the whole input string in memory when the input is bigger than 64 KiB.
 
 ### Changed
 

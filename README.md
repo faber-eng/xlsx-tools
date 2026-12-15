@@ -965,6 +965,7 @@ Do not change a `Buffer` after you give it to the writer. The writer knows the `
 - The writer decodes only `data:` URIs. Other `src` values go to the function `resolveImage(src)`, if you set it. It returns a source, or nothing to skip the image.
 - The writer never opens a file and never uses the network for an HTML `src`. Your `resolveImage` function can do it.
 - The writer ignores the MIME type of a `data:` URI. The bytes decide the type.
+- The writer calls `resolveImage` one time for each different `src` and remembers the result, also a skip. It remembers `maxImageFiles` values of `src` at most.
 - Without `resolveImage`, the writer skips each `<img>` that is not a `data:` URI. The cell text stays. If the cell has no text, the `alt` text becomes the cell text.
 
 ```ts
@@ -984,7 +985,7 @@ const writer = createXlsxWriter('out.xlsx', {
 | Option | Default | Meaning |
 |---|---|---|
 | `maxImageBytes` | 16 MiB | The size of one image. The writer checks the length of a `data:` URI before it decodes the URI. |
-| `maxImages` | 100,000 | The pictures in the workbook. |
+| `maxImages` | 100,000 | The pictures in the workbook, with the skipped pictures. |
 | `maxImageFiles` | 10,000 | The different images in the workbook. |
 | `maxImageTotalBytes` | 1 GiB | The bytes of the different images. The maximum is 4,000,000,000. |
 

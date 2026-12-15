@@ -9,7 +9,7 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
-## 0.21.0 (unreleased)
+## 0.21.0 (2026-12-15)
 
 ### Added
 
@@ -18,17 +18,17 @@ Each version has these sections when they apply:
 - Options: `grouping` (`'clustered'` or `'stacked'`), `width`, `height`, `offsetX`, `offsetY`, `dataSheet`, `categories`, `title`, `xAxisTitle`, `yAxisTitle`, `legend`, `dataLabels` (`'percent'` for pie), `numberFormat`, `gridlines`, `markers` and `color` for each series. A series without a color gets the Office palette in order.
 - A chart on a summary sheet can read a data sheet that is already complete. Write the data sheet first, then call `addSheet('Summary', { position: 0 })`.
 - The class `ChartError` with the codes `BAD_RANGE`, `BAD_SHEET`, `BAD_OPTION`, `TOO_MANY_SERIES` and `TOO_MANY_CHARTS`. A sheet holds 64 charts, a workbook 4,096, and a chart 255 series.
-- The writer builds every range from numbers that it parsed. No text of a caller goes into a formula element. Sheet names are quoted and escaped.
+- The writer builds every range from numbers that it parsed. No text of a caller goes into a formula element. The writer quotes and escapes sheet names.
 - The file has no cached chart values. Excel, LibreOffice and Google Sheets read the cells. macOS Quick Look and Numbers show an empty chart.
 - Pictures and charts of one sheet share one drawing part. A workbook with charts and no pictures makes no temporary file for pictures and has no `images` in its result.
-- Example `12-charts`. The script `test/excel/check-charts.ps1` opens each chart type in Excel and checks the repair log, the chart type and the number of points. It does not run with `npm test`.
+- Example `12-charts`. The script `test/excel/check-charts.ps1` opens each chart type in Excel and checks that Excel opens the file with no changes, the chart type and the number of points. It does not run with `npm test`.
 - Tests: 1,000,000 rows with 4 charts run with a 48 MB heap and the time and the peak RSS do not change.
 
 ### Fixed
 
-- A sheet name could hold a control character, a lone surrogate, U+FFFE or U+FFFF. The XML writer removes these characters, so two sheets could get the same name, Excel could not open the file, and a chart could point at the wrong sheet. This error is older than charts. `addSheet`, `startSheet` and the `sheetName` option now refuse such a name with an error.
+- A sheet name could hold a control character, a lone surrogate, U+FFFE or U+FFFF. The XML writer removes these characters. Thus two sheets could get the same name, and Excel could not open the file. Also, a chart could point at the wrong sheet. This error is older than charts. `addSheet`, `startSheet` and the `sheetName` option now refuse such a name with an error.
 - The check of the 20,000 entry budget ran only for a workbook with pictures. A workbook with charts and no pictures could get more entries than the reader of this library opens. The writer now checks the budget at each new sheet and throws `WorkbookLimitError` before it writes a file that its own reader refuses.
-- The writer kept the full column list of each finished sheet, so memory grew with each sheet. It now keeps only a map from key to column index, and the keys of all closed sheets together are limited to 1,048,576 characters (each key also counts one more). Past the limit, the writer does not store the keys of more sheets, and `addChart` with such a `{ key }` throws `BAD_RANGE`. Use a column letter then.
+- The writer kept the full column list of each finished sheet, so memory grew with each sheet. It now keeps only a map from key to column index. The keys of all closed sheets together have a limit of 1,048,576 characters, and each key also counts one more. Past the limit, the writer does not store the keys of more sheets, and `addChart` with such a `{ key }` throws `BAD_RANGE`. Use a column letter then.
 - A second `writeObjects` call on one sheet with a different column list could change the column that `{ key }` meant. A key now means the column where it was first placed. If a later call places the same key in another column, `addChart` with that key throws `BAD_RANGE`. Use a column letter then.
 
 ### Changed

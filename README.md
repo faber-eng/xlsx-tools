@@ -1082,11 +1082,11 @@ The file has no cached chart values. Excel, LibreOffice and Google Sheets read t
 
 ### Errors
 
-A `ChartError` has a `code`. The error stops the export, like other errors of the writer.
+A `ChartError` has a `code`. The error stops the export, like other errors of the writer. The writer removes the partial file, and each later call fails. You cannot skip a bad chart and continue.
 
 | Code | Cause |
 |---|---|
-| `BAD_RANGE` | A range is not a column or a range of one row or one column, or it is outside the sheet. Also a `{ key }` that the data sheet does not have, that is in more than one column, or that the writer did not store (key limit). |
+| `BAD_RANGE` | A range is not a column or a range of one row or one column, or it is outside the sheet. Also a `{ key }` that the data sheet does not have or that the writer did not store (key limit). Also a key in more than one column, or a key that shares its column with a different key. |
 | `BAD_SHEET` | `dataSheet` does not exist. |
 | `BAD_OPTION` | A wrong value, for example an unknown `type`, a text of more than 255 characters, or a color that is not `#RRGGBB`. |
 | `TOO_MANY_SERIES` | More than 255 series, or a pie chart without exactly one series. |

@@ -288,34 +288,41 @@ test('the rows read back the same with and without charts', async () => {
     assert.deepEqual(await read(withChart.bytes, 'Two'), await read(without.bytes, 'Two'))
 })
 
-test('plain and image-only workbooks are byte-identical to 0.20.1', async () => {
+function contentHash(zip: Uint8Array): string {
+    const files = unzipSync(zip)
+    const hash = createHash('sha256')
+    for (const name of Object.keys(files).sort()) hash.update(name).update('\0').update(files[name]).update('\0')
+    return hash.digest('hex')
+}
+
+test('plain and image-only workbooks have the same entries and bytes as 0.20.1 (the compression is not compared, because zlib builds differ)', async () => {
     const realNow = Date.now
     Date.now = () => 1700000000000
     try {
-        const hash = async (write: (writer: Writer) => Promise<void>) => createHash('sha256').update((await build(write)).bytes).digest('hex')
+        const hash = async (write: (writer: Writer) => Promise<void>) => contentHash((await build(write)).bytes)
         const png = buildPng(40, 30)
         const small = buildPng(20, 10)
         assert.equal(await hash(async writer => {
             await writer.writeHeader('<tr><th>A</th><th>B</th></tr>')
             await writer.writeRows([{ cells: [{ value: 'x' }, { value: 1 }] }, { cells: [{ value: 'y' }, { value: 2 }] }])
-        }), 'd7882fd914524e54d2eeaef99f458f62a1ce0ac9d6b12a227d1ae49f79d8ca32')
+        }), 'c71cc5d20762396c5fabb39a4ad8a2686d9542db424cff42dec7ad96f4d556dc')
         assert.equal(await hash(async writer => {
             await writer.writeRows([{ cells: [{ value: 'x' }] }])
             await writer.addSheet('Two', { position: 0 })
             await writer.writeRows([{ cells: [{ value: 'z' }] }])
-        }), '83a43da5455fc12c5613f2cdec3982b84e190ddf07a4b1a50291d714902929ae')
+        }), 'c8c4aa0f93f49a398b171053283550b5cc238c53538a30276414ada30e640e9d')
         assert.equal(await hash(async writer => {
             await writer.writeRows([{ cells: [{ value: 'x' }] }])
             await writer.addImage(png, { cell: 'C3', alt: 'logo' })
             await writer.addImage(small, { cell: 'D5', width: 50 })
             await writer.addImage(png, { cell: 'E7' })
-        }), '4ea5fa9ffe74a74445429eb04152aa0794c299b562e80e2528aad8f90aea6d63')
+        }), '34fed7e9f4176436ee938d452261d5d96f52ef8a4f67537c0676e1cfcbb421ae')
         assert.equal(await hash(async writer => {
             await writer.writeRows([{ cells: [{ value: 'x' }, { value: '', image: { source: png } }] }, { cells: [{ value: 'y' }, { value: '', image: { source: small } }] }])
             await writer.addSheet('S2')
             await writer.writeRows([{ cells: [{ value: '', image: { source: png } }] }])
             await writer.addImage(small, { cell: 'B2' })
-        }), '2564ce78e0f0f4ef519aaad2ba1b1803c33ef0b226a06a2c2a5b28b3be90b7b1')
+        }), 'b3d1b57ad17d47cb90a05a96a44d901f8c7a11f910ed6ca1e51fe3554a574c76')
     } finally {
         Date.now = realNow
     }

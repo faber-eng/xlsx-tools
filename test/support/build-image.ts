@@ -43,7 +43,7 @@ export function buildPng(width: number, height: number): Buffer {
     for (let row = 0; row < height; row++) raw[row * rowBytes] = 0
     return Buffer.concat([
         buildPngHeader({ width, height }),
-        pngChunk('IDAT', zlib.deflateSync(raw)),
+        pngChunk('IDAT', zlib.deflateSync(raw, { level: 0 })),
         pngChunk('IEND', Buffer.alloc(0)),
     ])
 }

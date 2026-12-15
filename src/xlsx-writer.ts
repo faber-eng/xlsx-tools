@@ -8,6 +8,7 @@ import { requestedSize } from './drawing-part'
 import { imageSide, resolveMedia, resolveRowImages, rowHasImage } from './image-cells'
 import { ImageOptions, ImageSource, resolveImageOptions } from './image-types'
 import { parseCellReference } from './image-anchor'
+import { AddChartOptions, resolveChart } from './chart-types'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
 import {
@@ -131,6 +132,13 @@ export interface XlsxWriter {
      * A bad image is skipped, or throws an `ImageError` with `onImageError: 'error'`.
      */
     addImage(source: ImageSource, options: AddImageOptions): Promise<void>
+    /**
+     * Puts a chart with a fixed size on the open sheet. The chart reads the cells of the data sheet, so it needs no extra memory for the rows.
+     * The data sheet is the open sheet or a sheet that is already complete. To put a chart on a summary sheet, write the data sheet first and then call `addSheet`.
+     * The file has no cached chart values: Excel, LibreOffice and Google Sheets read the cells. macOS Quick Look and Numbers show an empty chart.
+     * @throws ChartError For a bad option, range or sheet, and at the limits of series and charts. The error stops the export.
+     */
+    addChart(options: AddChartOptions): Promise<void>
     /** Writes data rows from an HTML fragment that contains `<tr>` elements. */
     writeChunk(html: HtmlInput): Promise<void>
     /**
@@ -221,6 +229,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private closed = false
     private expectedRows: number | undefined
     private nextProgressRow = 100000
+    private readonly sheetColumns = new Map<string, readonly ObjectColumn[]>()
 
     constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number) {
         this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows })
@@ -305,10 +314,30 @@ class StreamingXlsxWriter implements XlsxWriter {
         })
     }
 
+    async addChart(options: AddChartOptions): Promise<void> {
+        await this.guard(async () => {
+            if (this.closed) throw new Error('The writer is closed')
+            const dataSheet = this.writer.dataSheetName(typeof options === 'object' && options !== null ? options.dataSheet : undefined)
+            const chart = resolveChart(options, key => this.keyColumn(dataSheet, key))
+            this.writer.placeChart(chart, dataSheet)
+        })
+    }
+
+    private keyColumn(sheetName: string, key: string): number | undefined {
+        const columns = sheetName === this.writer.openSheetName ? this.objectColumns : this.sheetColumns.get(sheetName)
+        if (columns === undefined) return undefined
+        for (let index = 0; index < columns.length; index++) {
+            if (columns[index].key === key) return index
+        }
+        return undefined
+    }
+
     async addSheet(name: string, options: AddSheetOptions = {}): Promise<void> {
         await this.guard(async () => {
             if (this.closed) throw new Error('The writer is closed')
             assertExpectedRows(options.expectedRows, this.maxRows)
+            const finishedName = this.writer.openSheetName
+            if (finishedName !== undefined && this.objectColumns !== undefined) this.sheetColumns.set(finishedName, this.objectColumns)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
             await this.writer.completeSheet()

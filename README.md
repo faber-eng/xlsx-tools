@@ -1,6 +1,10 @@
+<p align="center"><img src="https://raw.githubusercontent.com/faber-eng/xlsx-tools/main/assets/logo.svg" width="96" alt="xlsx-tools logo"></p>
+
 # @faber-eng/xlsx-tools
 
 Make Excel (`.xlsx`) files from HTML tables in Node.js, and read large `.xlsx` and `.xls` files row by row. The reader also opens the HTML, XML and text files that programs save with an `.xls` name.
+
+Docs: <https://xlsx-tools.faberengineering.tech/docs/>. Roadmap: <https://xlsx-tools.faberengineering.tech/roadmap/>.
 
 - **Use the HTML that you have.** Your table and its CSS styles become the Excel file. `colspan` and `rowspan` become merged cells.
 - **Large files, low memory.** The library writes the file in parts. 1,000,000 rows take about 8 seconds. Memory use does not grow with the number of rows.
@@ -666,6 +670,7 @@ Options: all writer options (but not `detectNumbers`) and these:
 | `objectColumns` | the keys of the first object | `writeObjects` columns: `key`, `header`, `type`, `format`, `style`, `list`. |
 | `types` | `false` | JSON has its own types, so a string stays text. With `true`, a number in a string becomes a number (`007` stays text), and a column whose first value looks like a date gets the date type. |
 | `maxRecordBytes` | 16,777,216 | The most bytes of one object. |
+| `extraKeys` | `'error'` | `'error'` or `'ignore'`. What to do with a key that the first object does not have. It has an effect only when you do not set `objectColumns`. |
 | `sheetOverflow` | `'error'` | The same as for CSV. |
 
 - The input is UTF-8. A scanner finds each top-level object. `JSON.parse` reads only that object.
@@ -687,7 +692,7 @@ Options: all writer options (but not `detectNumbers`) and these:
 
 ### Errors
 
-The functions throw `ConvertError` for bad CSV or JSON, a bad option or an input limit. `error.code` is one of `BAD_OPTION`, `BAD_CSV`, `BAD_JSON`, `BAD_VALUE`, `FIELD_TOO_LONG`, `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` and `TOO_DEEP`. `error.record` is the number of the CSV record or JSON object. Reading an `.xlsx` file can throw `XlsxReadError`. A full sheet throws `SheetRowLimitError`.
+The functions throw `ConvertError` for bad CSV or JSON, a bad option or an input limit. `error.code` is one of `BAD_OPTION`, `BAD_CSV`, `BAD_JSON`, `BAD_VALUE`, `FIELD_TOO_LONG`, `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE`, `TOO_DEEP` and `UNKNOWN_KEY`. `error.record` is the number of the CSV record or JSON object. Reading an `.xlsx` file can throw `XlsxReadError`. A full sheet throws `SheetRowLimitError`.
 
 ### Memory of the conversions
 
@@ -746,6 +751,7 @@ xlsx-tools sheets orders.xlsx
 | `--format <json\|ndjson>`, `--arrays`, `--header-row <number>` | JSON output. |
 | `--no-header`, `--no-types`, `--encoding <name>` | CSV input. `--no-header` also turns off the header style for a workbook file to `.xlsx`. `--no-types` also gives text cells for HTML and tab-separated input. |
 | `--types` | JSON input: type the text. |
+| `--extra-keys <error\|ignore>` | JSON input. What to do with a key that the first object does not have. The default is `error`: the command stops with `UNKNOWN_KEY`. `ignore` does not write the key. |
 | `--utc`, `--serial-dates` | Dates in UTC. The serial number of a date cell. |
 | `--sheet-overflow <error\|new-sheet>` | `.xlsx` output with a full sheet. |
 | `--max-uncompressed-bytes <number>` | The limit for the bytes that the reader inflates from an `.xlsx` file, or takes from an `.xls`, HTML, SpreadsheetML or tab-separated file. Use it for files from users. |

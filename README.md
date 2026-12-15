@@ -1085,14 +1085,14 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Images"] --> s6["6. Charts"] --> s6b["6b. Read formulas"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Charts"] --> s6b["6b. Read formulas"] --> s7["7. Fill templates"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b finished
-    class s5,s6,s6b,s7 planned
+    class done,s1,s2,s3,s4,s4b,s5 finished
+    class s6,s6b,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2

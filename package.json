@@ -65,7 +65,7 @@
     "bugs": {
         "url": "https://github.com/faber-eng/xlsx-tools/issues"
     },
-    "homepage": "https://github.com/faber-eng/xlsx-tools#readme",
+    "homepage": "https://xlsx-tools.faberengineering.tech/",
     "engines": {
         "node": ">=14.0.0"
     }

@@ -14,3 +14,17 @@
 | shared strings, 1,000,000 rows | 7.42, 7.42, 7.57, 7.92, 7.47 | 7.47 | 192 |
 
 The run noise on this machine is about 5%. One plain run was an outlier at 9.11 seconds.
+
+**Chunk 3, the `.xlsx` reader:**
+- `src/sheet-rows.ts` reads `<f>` only with `formulas: true`. Without the option, `open('f')` does nothing and the scanner does not decode the text.
+- Speed with the code, 1,000,000 rows, 5 runs, median, alternate runs of main (da81567) and the branch on one machine:
+
+| Input | Main (seconds) | Branch (seconds) |
+|---|---|---|
+| plain | 6.89 | 6.85 |
+| shared strings | 6.63 | 6.61 |
+
+- A shared master with text is always stored, also when it has no `ref`. A missing or bad `ref` means the last row is 1,048,576. A dependant with text uses its own text.
+- The eviction lists hold one entry for each master that changes its last row. When they pass 131,072 entries, the reader builds them again from the live table (at most 65,536 entries).
+- `formulas` is not in `ReadOptions`, so `xlsxToCsv`, `xlsxToJson` and `xlsToXlsx` never read formulas. The conversions pass `formulas: false` to the reader.
+- The overloads are in this order: `formulas: true` (with `FormulaValue`), `formulas: false`, `formulas: boolean` (with `FormulaValue`), and the old signature. The old signature is last, so `Parameters<typeof readRows>` stays the same. A variable with the type `formulas?: boolean` matches the old signature.

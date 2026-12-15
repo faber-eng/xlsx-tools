@@ -28,6 +28,7 @@ Each version has these sections when they apply:
 - With `formulas: true`, a `<f>` element inside the text of an inline string or a value ended the capture of the text. The text `ab<f/>cd` gave `ab`. It now gives `abcd`, as without the option.
 - The R1C1 converter can make 8 times as many characters as it reads, not 5 times. The comment now says 8, and the output is flat.
 - A test of the zip header time was not deterministic.
+- On macOS, the command line tool showed `write ENOTCONN` and ended with exit code 1 when the reader closed its output early, for example with `head`. It now ends with exit code 0, as with `EPIPE`.
 - The table of shared formulas kept the text of a master as a part of the XML chunk. Each chunk with a live master stayed in memory. The reader now copies the text, and counts 320 bytes for each group.
 
 ### Changed

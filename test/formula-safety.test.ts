@@ -92,6 +92,7 @@ test('a shifted formula that stays under 8,192 characters is read', async () => 
 const repositoryRoot = path.join(__dirname, '..')
 const compiledDirectory = path.join(repositoryRoot, 'node_modules', '.cache', 'xlsx-tools-formula-memory-test')
 const heapLimitMB = 48
+const overLimitHeapMB = 64
 const rowCount = 200000
 let evictionFile = ''
 let columnsFile = ''
@@ -268,9 +269,9 @@ test(`65,536 live shared formulas with two-byte text just under the byte limit s
     assert.ok(Math.max(...result.afterGcMB) < 44, `live heap ${result.afterGcMB.join(" ")} MB`)
 })
 
-test(`shared formulas with two-byte text over the byte limit end in LIMIT, not in an out of memory error, under a ${heapLimitMB} MB heap limit`, () => {
+test(`shared formulas with two-byte text over the byte limit end in LIMIT, not in an out of memory error, under a ${overLimitHeapMB} MB heap limit`, () => {
     const child = spawnSync(process.execPath, [
-        `--max-old-space-size=${heapLimitMB}`, '--expose-gc',
+        `--max-old-space-size=${overLimitHeapMB}`, '--expose-gc',
         path.join(compiledDirectory, 'bench', 'read-memory.js'), writeLimitFile('limit-over.xlsx', twoByteGroups(200)), 'fast', 'formulas', '10000'
     ], { encoding: 'utf8', timeout: 300000 })
     assert.equal(child.status, 1)

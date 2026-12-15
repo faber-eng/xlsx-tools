@@ -304,7 +304,8 @@ function describe(error: unknown): string {
 }
 
 function isBrokenPipe(error: unknown): boolean {
-    return (error as { code?: unknown } | undefined)?.code === 'EPIPE'
+    const code = (error as { code?: unknown } | undefined)?.code
+    return code === 'EPIPE' || code === 'ENOTCONN'
 }
 
 /** Runs the command line. Returns the exit code: 0 done, 1 conversion error, 2 usage error. */

@@ -1060,7 +1060,7 @@ await writer.end()
 
 - A column letter, for example `'B'`. The chart uses all data rows of the data sheet. The writer sets the last row when the data sheet closes, so you do not need to know the row count.
 - A range of one column or one row, for example `'B2:B13'` or `'B3:E3'`. Use capital letters and no sheet name. A range of more than one column and more than one row causes an error.
-- `{ key: 'revenue' }`. This is the column of that `writeObjects` key. Call `writeObjects` first. A key means the column where it was first placed. If a later `writeObjects` call on the same sheet places the key in another column, the key is ambiguous and causes `BAD_RANGE`. The writer keeps the keys of all finished sheets together up to 1,048,576 characters (each key also counts one more). Past this limit, a key of a later sheet causes `BAD_RANGE`. Use a column letter then.
+- `{ key: 'revenue' }`. This is the column of that `writeObjects` key. Call `writeObjects` first. A key means the column where it was first placed. If a later `writeObjects` call on the same sheet places the key in another column, the key is ambiguous and causes `BAD_RANGE`. If a later call puts a different key in a column, both keys are ambiguous. The writer keeps the keys of all finished sheets together up to 1,048,576 units (each key counts its length in UTF-16 units plus 32). Past this limit, a key of a later sheet causes `BAD_RANGE`. Use a column letter then.
 
 The name of a series is the last header cell of its column, when the sheet has header rows. Set `name` to use your own text. A range has no automatic name.
 

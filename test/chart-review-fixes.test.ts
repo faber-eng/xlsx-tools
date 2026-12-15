@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { Writable } from 'stream'
+import { spawnSync } from 'child_process'
+import * as path from 'path'
 import { strFromU8, unzipSync } from 'fflate'
 import { ChartError, createXlsxWriter } from '../index'
 import { WorkbookLimitError } from '../src/workbook-limits'
@@ -105,4 +107,60 @@ test('sheet names are unique without regard to case', async () => {
     const writer = createXlsxWriter(discard())
     await writer.addSheet('Data')
     await assert.rejects(writer.addSheet('dATA'), /already exists/)
+})
+
+async function chartOnKey(writer: ReturnType<typeof createXlsxWriter>, key: string, cell: string): Promise<void> {
+    await writer.addChart({ type: 'column', cell, dataSheet: 'Data', series: [{ values: { key } }] })
+}
+
+function isAmbiguous(error: unknown): boolean {
+    return error instanceof ChartError && error.code === 'BAD_RANGE' && /more than one column/.test(error.message)
+}
+
+async function swappedKeysWriter(closeSheet: boolean): Promise<ReturnType<typeof createXlsxWriter>> {
+    const writer = createXlsxWriter(discard())
+    await writer.addSheet('Data')
+    await writer.writeObjects([{ a: 1, b: 2 }])
+    await writer.writeObjects([{ c: 3, b: 4 }], [{ key: 'c' }, { key: 'b' }])
+    if (closeSheet) await writer.addSheet('Sum', { position: 0 })
+    return writer
+}
+
+test('two different keys in one column make both keys ambiguous', async () => {
+    for (const closeSheet of [true, false]) {
+        await assert.rejects((async () => chartOnKey(await swappedKeysWriter(closeSheet), 'a', 'B2'))(), isAmbiguous)
+        await assert.rejects((async () => chartOnKey(await swappedKeysWriter(closeSheet), 'c', 'B2'))(), isAmbiguous)
+        const writer = await swappedKeysWriter(closeSheet)
+        await chartOnKey(writer, 'b', 'B2')
+        await writer.end()
+    }
+})
+
+test('each stored key costs its length plus 32 units, so many short keys reach the workbook limit', async () => {
+    const writer = createXlsxWriter(discard())
+    for (let sheet = 0; sheet < 4; sheet++) {
+        await writer.addSheet('Data' + sheet)
+        const columns: { key: string }[] = []
+        for (let index = 0; index < 16384; index++) columns.push({ key: String.fromCharCode(0x4e00 + index) })
+        await writer.writeObjects([{}], columns)
+    }
+    await writer.addSheet('Sum', { position: 0 })
+    const early = String.fromCharCode(0x4e00)
+    await writer.addChart({ type: 'column', cell: 'B2', dataSheet: 'Data0', series: [{ values: { key: early } }] })
+    await assert.rejects(
+        writer.addChart({ type: 'column', cell: 'B20', dataSheet: 'Data3', series: [{ values: { key: early } }] }),
+        (error: unknown) => error instanceof ChartError && error.code === 'BAD_RANGE' && /column letter/.test(error.message)
+    )
+})
+
+test('1,048,576 one-character keys over 64 sheets keep the heap small, and a stored key does not keep its parent string', () => {
+    const script = path.join(__dirname, '..', 'bench', 'chart-key-heap.ts')
+    const register = require.resolve('ts-node/register/transpile-only')
+    const run = (mode: string): Record<string, number> => {
+        const child = spawnSync(process.execPath, ['--expose-gc', '-r', register, script, mode], { encoding: 'utf8', timeout: 120000 })
+        assert.equal(child.status, 0, child.stderr)
+        return JSON.parse(child.stdout.trim().split('\n').pop() as string)
+    }
+    assert.ok(run('many').heapMB < 8, 'the key maps use too much heap')
+    assert.ok(run('sliced').retainedMB < 20, 'a stored key keeps a large parent string alive')
 })

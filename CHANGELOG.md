@@ -9,6 +9,16 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.21.1 (2026-12-15)
+
+### Fixed
+
+The security review of the Go port found these errors. They were also in 0.21.0.
+
+- Two different keys in one column gave a wrong chart without an error. For example, `writeObjects` with the columns `a` and `b`, then `writeObjects` with the columns `c` and `b`: a chart with `{ key: 'a' }` and a chart with `{ key: 'c' }` both read column A. A chart with a key now throws `BAD_RANGE` when a different key is in the same column of the data sheet. Use a column letter then.
+- The limit for the keys of closed sheets counted characters, not memory. 1,048,576 keys of one character over 64 sheets used 17 MB of heap. Each stored key now counts its length plus 32 units, and the same keys use 2 MB. The limit of 1,048,576 units is the same. Past the limit, `addChart` with a `{ key }` of a closed sheet throws `BAD_RANGE`. Use a column letter then.
+- A stored key is now a flat copy of the string. A key that is a part of a large string cannot keep that string in memory.
+
 ## 0.21.0 (2026-12-15)
 
 ### Added

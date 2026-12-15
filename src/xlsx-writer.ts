@@ -219,11 +219,21 @@ function columnsFromKeys(objects: readonly Record<string, unknown>[]): ObjectCol
 }
 
 export const MAX_STORED_KEY_UNITS = 1048576
+const STORED_KEY_OVERHEAD_UNITS = 32
 const AMBIGUOUS_COLUMN = -1
 
 interface SheetKeys {
     readonly columns: Map<string, number>
+    readonly keyOfColumn: Map<number, string>
     incomplete: boolean
+}
+
+function newSheetKeys(): SheetKeys {
+    return { columns: new Map(), keyOfColumn: new Map(), incomplete: false }
+}
+
+function flatCopy(key: string): string {
+    return JSON.parse(JSON.stringify(key)) as string
 }
 
 function shortKey(key: string): string {
@@ -241,7 +251,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private closed = false
     private expectedRows: number | undefined
     private nextProgressRow = 100000
-    private openKeys: SheetKeys = { columns: new Map(), incomplete: false }
+    private openKeys: SheetKeys = newSheetKeys()
     private recordedColumns: readonly ObjectColumn[] | undefined
     private readonly closedKeys = new Map<string, SheetKeys>()
     private storedKeyUnits = 0
@@ -345,18 +355,21 @@ class StreamingXlsxWriter implements XlsxWriter {
         const stored = this.openKeys
         for (let index = 0; index < columns.length; index++) {
             const key = columns[index].key
-            const first = stored.columns.get(key)
-            if (first === undefined) {
-                const cost = key.length + 1
-                if (this.storedKeyUnits + cost > MAX_STORED_KEY_UNITS) {
-                    stored.incomplete = true
-                } else {
-                    this.storedKeyUnits += cost
-                    stored.columns.set(key, index)
-                }
-            } else if (first !== index) {
-                stored.columns.set(key, AMBIGUOUS_COLUMN)
+            const placed = stored.columns.get(key)
+            const holder = stored.keyOfColumn.get(index)
+            const conflict = holder !== undefined && holder !== key
+            if (conflict) stored.columns.set(holder, AMBIGUOUS_COLUMN)
+            if (placed !== undefined && placed !== index) stored.columns.set(key, AMBIGUOUS_COLUMN)
+            if (placed !== undefined && holder !== undefined) continue
+            const cost = key.length + STORED_KEY_OVERHEAD_UNITS
+            if (this.storedKeyUnits + cost > MAX_STORED_KEY_UNITS) {
+                stored.incomplete = true
+                continue
             }
+            this.storedKeyUnits += cost
+            const copy = flatCopy(key)
+            if (placed === undefined) stored.columns.set(copy, conflict ? AMBIGUOUS_COLUMN : index)
+            if (holder === undefined) stored.keyOfColumn.set(index, copy)
         }
     }
 
@@ -388,7 +401,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             this.headerWritten = false
             this.dataWritten = false
             this.objectColumns = undefined
-            this.openKeys = { columns: new Map(), incomplete: false }
+            this.openKeys = newSheetKeys()
             this.recordedColumns = undefined
             this.expectedRows = namesFirstSheet ? options.expectedRows ?? this.expectedRows : options.expectedRows
             this.log(`Sheet started: ${name}`)

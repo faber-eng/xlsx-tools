@@ -1,7 +1,12 @@
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
 import { Zip, strToU8 } from 'fflate'
 import { ByteSink } from './byte-sink'
+import { ChartDataSheet, chartPartXml } from './chart-part'
+import { ChartError, MAX_CHARTS, MAX_CHARTS_PER_SHEET, ResolvedChart } from './chart-types'
 import {
-    DrawingSheet, IMAGE_PADDING, POINTS_PER_PIXEL, PixelSize, alignedOffset, cellAnchorXml, drawingRelationshipsXml, fitBox, fitWidth, fixedAnchorXml,
+    DrawingSheet, IMAGE_PADDING, POINTS_PER_PIXEL, PixelSize, alignedOffset, cellAnchorXml, chartAnchorXml, drawingRelationshipsXml, fitBox, fitWidth, fixedAnchorXml,
     columnPixels, rowPixels, sheetRelationshipsXml, spanPixels
 } from './drawing-part'
 import { ImageType } from './image-header'
@@ -12,7 +17,7 @@ import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BY
 import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
-import { cellReference, columnName, escapeXml } from './xml'
+import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './xml'
 
 export const EXCEL_MAX_ROWS = 1048576
 export const DEFAULT_WIDTH_SAMPLE_ROWS = 1000
@@ -168,6 +173,13 @@ interface SheetRecord {
     rows: number
     filterRange?: string
     drawingNumber?: number
+    headerRows: number
+}
+
+interface PendingChart {
+    number: number
+    chart: ResolvedChart
+    data: SheetRecord
 }
 
 interface OpenSheet {
@@ -188,6 +200,7 @@ interface OpenSheet {
     columnLists: ({ formula: string, firstRow: number, lastRow?: number } | undefined)[]
     widths: (number | undefined)[]
     drawing: DrawingSheet | undefined
+    charts: PendingChart[]
 }
 
 const xmlDeclaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -195,6 +208,7 @@ const spreadsheetNamespace = 'http://schemas.openxmlformats.org/spreadsheetml/20
 const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const drawingContentType = 'application/vnd.openxmlformats-officedocument.drawing+xml'
+const chartContentType = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml'
 const IMAGE_CONTENT_TYPES: Record<ImageType, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif' }
 const FIXED_ENTRY_COUNT = 5
 const MEDIA_BLOCK_LENGTH = 64 * 1024
@@ -217,11 +231,12 @@ function filterDefinedNames(tabs: SheetRecord[]): string {
     return names ? `<definedNames>${names}</definedNames>` : ''
 }
 
-function workbookParts(tabs: SheetRecord[], hasFormulas: boolean, mediaTypes: readonly ImageType[]): [string, string][] {
+function workbookParts(tabs: SheetRecord[], hasFormulas: boolean, mediaTypes: readonly ImageType[], chartCount: number): [string, string][] {
     let sheetOverrides = ''
     let drawingOverrides = ''
     let mediaDefaults = ''
     for (const type of mediaTypes) mediaDefaults += `<Default Extension="${type}" ContentType="${IMAGE_CONTENT_TYPES[type]}"/>`
+    for (let chart = 1; chart <= chartCount; chart++) drawingOverrides += `<Override PartName="/xl/charts/chart${chart}.xml" ContentType="${chartContentType}"/>`
     let sheetElements = ''
     let sheetRelationships = ''
     for (const tab of tabs) {
@@ -331,6 +346,9 @@ export function assertSheetName(name: string): void {
     if (invalid) {
         throw new Error(`Sheet name "${name}" is not valid. Use 1 to 31 characters, without [ ] : * ? / \\, without ' at the start or the end, and not "History".`)
     }
+    if (hasInvalidXmlCharacter(name)) {
+        throw new Error('The sheet name is not valid. It has a control character, a lone surrogate, U+FFFE or U+FFFF, which XML cannot hold. Remove the character.')
+    }
 }
 
 function assertSheetPosition(position: number): void {
@@ -423,6 +441,9 @@ export class WorkbookStreamWriter {
     private images: ImageStore | undefined
     private drawingSheets = 0
     private drawingCount = 0
+    private chartCount = 0
+    private drawingFolder: string | undefined
+    private drawingsDisposed = false
     private readonly zipLimit: number
     private readonly entryLimit: number
     private zipBytes = 0
@@ -481,6 +502,11 @@ export class WorkbookStreamWriter {
         return this.images
     }
 
+    /** The name of the open sheet, or `undefined` when no sheet is open. */
+    get openSheetName(): string | undefined {
+        return this.sheet?.record.name
+    }
+
     get sheetCount(): number {
         return this.tabs.length
     }
@@ -503,9 +529,9 @@ export class WorkbookStreamWriter {
 
         this.closeSheet()
         this.createdSheets++
-        const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0 }
+        const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0, headerRows: 0 }
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
-        if (this.images !== undefined && this.images.count > 0) this.checkEntryBudget(this.images.count)
+        this.checkSheetEntryBudget()
         const entry = this.addEntry(`xl/${sheetTarget(record.sheetId)}`)
         const fixedWidths = fixedColumnWidths(options)
         const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
@@ -526,7 +552,8 @@ export class WorkbookStreamWriter {
             columnCount: 0,
             columnLists: [],
             widths: [],
-            drawing: undefined
+            drawing: undefined,
+            charts: []
         }
         this.sheet = sheet
         this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
@@ -536,7 +563,9 @@ export class WorkbookStreamWriter {
 
     markHeaderRows(): void {
         const sheet = this.sheet
-        if (sheet) sheet.headerRows = sheet.record.rows
+        if (!sheet) return
+        sheet.headerRows = sheet.record.rows
+        sheet.record.headerRows = sheet.record.rows
     }
 
     assertCanWrite(additionalRows: number): void {
@@ -588,7 +617,7 @@ export class WorkbookStreamWriter {
         const mediaTypes = await this.writeMedia()
 
         this.addPart('xl/styles.xml', this.styles.toXml())
-        for (const [path, content] of workbookParts(this.tabs, this.hasFormulas, mediaTypes)) this.addPart(path, content)
+        for (const [path, content] of workbookParts(this.tabs, this.hasFormulas, mediaTypes, this.chartCount)) this.addPart(path, content)
         this.ending = true
         this.zip.end()
         this.throwZipFailure()
@@ -614,13 +643,51 @@ export class WorkbookStreamWriter {
     placeImage(media: number, size: PixelSize, alt: string | undefined, column: number, row: number, offsetX: number, offsetY: number): void {
         const sheet = this.openSheet()
         const drawing = this.drawingOf(sheet)
+        const offsets = this.anchorOffsets(sheet, column, offsetX, offsetY)
+        drawing.add(fixedAnchorXml(drawing.nextShapeId(), drawing.relationshipId(media), alt, column, row, offsets.x, offsets.y, size))
+    }
+
+    /** The name of the sheet that holds the data of a chart. The default is the open sheet. */
+    dataSheetName(name: string | undefined): string {
+        const sheet = this.openSheet()
+        if (name === undefined) return sheet.record.name
+        if (typeof name !== 'string') throw new ChartError('BAD_SHEET', 'dataSheet must be a sheet name')
+        const lowerCaseName = name.toLowerCase()
+        for (const tab of this.tabs) {
+            if (tab.name.toLowerCase() === lowerCaseName) return tab.name
+        }
+        throw new ChartError('BAD_SHEET', `The data sheet "${name.length > 64 ? name.slice(0, 64) + '...' : name}" does not exist. Use the open sheet or a sheet that is already complete.`)
+    }
+
+    /** Puts a chart with a fixed size on the open sheet. The chart part is written when the sheet closes. */
+    placeChart(chart: ResolvedChart, dataSheet: string): void {
+        const sheet = this.openSheet()
+        let data: SheetRecord | undefined
+        for (const tab of this.tabs) {
+            if (tab.name === dataSheet) data = tab
+        }
+        if (data === undefined) throw new ChartError('BAD_SHEET', 'The data sheet does not exist')
+        if (sheet.charts.length >= MAX_CHARTS_PER_SHEET) throw new ChartError('TOO_MANY_CHARTS', `A sheet holds ${MAX_CHARTS_PER_SHEET} charts at most.`)
+        if (this.chartCount >= MAX_CHARTS) throw new ChartError('TOO_MANY_CHARTS', `A workbook holds ${MAX_CHARTS} charts at most.`)
+        const entries = this.entryCount(this.images?.count ?? 0, 1)
+        if (entries > MAX_ZIP_ENTRIES) {
+            throw new ChartError('TOO_MANY_CHARTS', `The workbook would have ${entries} zip entries. The limit is ${MAX_ZIP_ENTRIES}, so that the reader can open the file. Use fewer charts, images or sheets.`)
+        }
+        const drawing = this.drawingOf(sheet)
+        const number = ++this.chartCount
+        const offsets = this.anchorOffsets(sheet, chart.column, chart.offsetX, chart.offsetY)
+        drawing.add(chartAnchorXml(
+            drawing.nextShapeId(), drawing.chartRelationshipId(number), chart.column, chart.row, offsets.x, offsets.y,
+            { width: chart.width, height: chart.height }
+        ))
+        sheet.charts.push({ number, chart, data })
+    }
+
+    private anchorOffsets(sheet: OpenSheet, column: number, offsetX: number, offsetY: number): { x: number, y: number } {
         const widths = sheet.fixedWidths ?? (sheet.sampleRows === undefined ? sheet.widths : undefined)
         const cellWidth = widths === undefined ? columnPixels(MAX_COLUMN_WIDTH) : columnPixels(widths[column])
         const cellHeight = rowPixels(MAX_ROW_HEIGHT)
-        drawing.add(fixedAnchorXml(
-            drawing.nextShapeId(), drawing.relationshipId(media), alt, column, row,
-            Math.min(offsetX, Math.max(0, cellWidth - 1)), Math.min(offsetY, Math.max(0, cellHeight - 1)), size
-        ))
+        return { x: Math.min(offsetX, Math.max(0, cellWidth - 1)), y: Math.min(offsetY, Math.max(0, cellHeight - 1)) }
     }
 
     async abort(error?: Error): Promise<void> {
@@ -662,25 +729,48 @@ export class WorkbookStreamWriter {
     }
 
     private disposeImages(): void {
+        this.drawingsDisposed = true
         this.sheet?.drawing?.close()
         this.images?.dispose()
+        if (this.drawingFolder !== undefined) {
+            fs.rmSync(this.drawingFolder, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
+            this.drawingFolder = undefined
+        }
+    }
+
+    private drawingDirectory(): string {
+        if (this.state === 'aborted' || this.drawingsDisposed) throw new Error('The writer is closed')
+        if (this.drawingFolder === undefined) {
+            this.drawingFolder = fs.mkdtempSync(path.join(this.imageOptions.tempDir ?? os.tmpdir(), 'xlsx-tools-drawings-'))
+        }
+        return this.drawingFolder
+    }
+
+    private entryCount(mediaCount: number, extraCharts: number): number {
+        const pending = this.sheet !== undefined && this.sheet.drawing === undefined ? 1 : 0
+        return FIXED_ENTRY_COUNT + this.tabs.length + 3 * (this.drawingSheets + pending) + mediaCount + this.chartCount + extraCharts
     }
 
     private checkEntryBudget(mediaCount: number): void {
-        const pending = this.sheet !== undefined && this.sheet.drawing === undefined ? 1 : 0
-        const entries = FIXED_ENTRY_COUNT + this.tabs.length + 3 * (this.drawingSheets + pending) + mediaCount
+        const entries = this.entryCount(mediaCount, 0)
         if (entries > MAX_ZIP_ENTRIES) {
             throw new ImageError('TOO_MANY_ENTRIES', `The workbook would have ${entries} zip entries. The limit is ${MAX_ZIP_ENTRIES}, so that the reader can open the file. Use fewer different images or fewer sheets.`)
         }
     }
 
+    private checkSheetEntryBudget(): void {
+        const entries = this.entryCount(this.images?.count ?? 0, 0)
+        if (entries <= MAX_ZIP_ENTRIES) return
+        if (this.images !== undefined && this.images.count > 0) this.checkEntryBudget(this.images.count)
+        throw new WorkbookLimitError(`The workbook would have ${entries} zip entries. The limit is ${MAX_ZIP_ENTRIES}, so that the reader can open the file. Use fewer sheets or fewer charts.`)
+    }
+
     private drawingOf(sheet: OpenSheet): DrawingSheet {
         if (sheet.drawing === undefined) {
-            const store = this.imageStore
             this.drawingSheets++
-            const drawing = new DrawingSheet(() => store.workDirectory(), `anchors-${sheet.record.sheetId}.tmp`)
+            const drawing = new DrawingSheet(() => this.drawingDirectory(), `anchors-${sheet.record.sheetId}.tmp`)
             sheet.drawing = drawing
-            this.checkEntryBudget(store.count)
+            this.checkEntryBudget(this.images?.count ?? 0)
         }
         return sheet.drawing
     }
@@ -696,6 +786,13 @@ export class WorkbookStreamWriter {
             this.throwZipFailure()
         }
         this.endDrawingEntry(sheet, drawing, entry)
+        for (const pending of sheet.charts) this.writeChart(pending)
+    }
+
+    private writeChart(pending: PendingChart): void {
+        const data: ChartDataSheet = { name: pending.data.name, rows: pending.data.rows, headerRows: pending.data.headerRows }
+        this.addPart(`xl/charts/chart${pending.number}.xml`, chartPartXml(pending.chart, data))
+        this.throwZipFailure()
     }
 
     private async writeDrawingFlowing(sheet: OpenSheet, drawing: DrawingSheet): Promise<void> {
@@ -706,6 +803,10 @@ export class WorkbookStreamWriter {
             await this.sink.flushed()
         }
         this.endDrawingEntry(sheet, drawing, entry)
+        for (const pending of sheet.charts) {
+            this.writeChart(pending)
+            await this.sink.flushed()
+        }
     }
 
     private startDrawingEntry(sheet: OpenSheet): NativeZipDeflate {
@@ -720,7 +821,7 @@ export class WorkbookStreamWriter {
         entry.push(new Uint8Array(0), true)
         this.throwZipFailure()
         this.addPart(`xl/worksheets/_rels/sheet${sheet.record.sheetId}.xml.rels`, sheetRelationshipsXml(number))
-        this.addPart(`xl/drawings/_rels/drawing${number}.xml.rels`, drawingRelationshipsXml(drawing.relationshipIds, media => this.mediaName(media)))
+        this.addPart(`xl/drawings/_rels/drawing${number}.xml.rels`, drawingRelationshipsXml(drawing.relationships, media => this.mediaName(media)))
         drawing.close()
     }
 

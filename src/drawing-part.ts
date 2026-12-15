@@ -20,6 +20,12 @@ const drawingHeader = xmlDeclaration
     + ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
     + ` xmlns:r="${relationshipNamespace}">`
 const drawingFooter = '</xdr:wsDr>'
+const chartNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
+
+export interface DrawingRelationship {
+    kind: 'image' | 'chart'
+    target: number
+}
 
 export interface PixelSize {
     width: number
@@ -130,6 +136,14 @@ export function cellAnchorXml(
         + '<xdr:clientData/></xdr:twoCellAnchor>'
 }
 
+function oneCellAnchor(column: number, row: number, offsetX: number, offsetY: number, size: PixelSize, shape: string): string {
+    return '<xdr:oneCellAnchor>'
+        + point('from', Math.min(column, LAST_COLUMN), offsetX, Math.min(row, LAST_ROW), offsetY)
+        + `<xdr:ext cx="${size.width * EMU_PER_PIXEL}" cy="${size.height * EMU_PER_PIXEL}"/>`
+        + shape
+        + '<xdr:clientData/></xdr:oneCellAnchor>'
+}
+
 /** The `<xdr:oneCellAnchor>` for a picture with a fixed size. The offsets are in pixels. */
 export function fixedAnchorXml(
     id: number,
@@ -141,17 +155,22 @@ export function fixedAnchorXml(
     offsetY: number,
     size: PixelSize
 ): string {
-    return '<xdr:oneCellAnchor>'
-        + point('from', Math.min(column, LAST_COLUMN), offsetX, Math.min(row, LAST_ROW), offsetY)
-        + `<xdr:ext cx="${size.width * EMU_PER_PIXEL}" cy="${size.height * EMU_PER_PIXEL}"/>`
-        + pictureXml(id, relationshipId, alt, size.width, size.height)
-        + '<xdr:clientData/></xdr:oneCellAnchor>'
+    return oneCellAnchor(column, row, offsetX, offsetY, size, pictureXml(id, relationshipId, alt, size.width, size.height))
+}
+
+/** The `<xdr:oneCellAnchor>` for a chart with a fixed size. The offsets are in pixels. */
+export function chartAnchorXml(id: number, relationshipId: number, column: number, row: number, offsetX: number, offsetY: number, size: PixelSize): string {
+    const shape = `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${id}" name="Chart ${id - 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
+        + `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="${size.width * EMU_PER_PIXEL}" cy="${size.height * EMU_PER_PIXEL}"/></xdr:xfrm>`
+        + `<a:graphic><a:graphicData uri="${chartNamespace}"><c:chart xmlns:c="${chartNamespace}" r:id="rId${relationshipId}"/></a:graphicData></a:graphic></xdr:graphicFrame>`
+    return oneCellAnchor(column, row, offsetX, offsetY, size, shape)
 }
 
 /** The anchors of one sheet. They go to a temporary file through a buffer of 64 KiB. A small drawing never touches the disk. */
 export class DrawingSheet {
     shapeCount = 0
-    readonly relationshipIds = new Map<number, number>()
+    readonly relationships: DrawingRelationship[] = []
+    private readonly imageIds = new Map<number, number>()
     private pending = ''
     private descriptor: number | undefined
     private file: string | undefined
@@ -164,12 +183,18 @@ export class DrawingSheet {
     }
 
     relationshipId(media: number): number {
-        let id = this.relationshipIds.get(media)
+        let id = this.imageIds.get(media)
         if (id === undefined) {
-            id = this.relationshipIds.size + 1
-            this.relationshipIds.set(media, id)
+            this.relationships.push({ kind: 'image', target: media })
+            id = this.relationships.length
+            this.imageIds.set(media, id)
         }
         return id
+    }
+
+    chartRelationshipId(chart: number): number {
+        this.relationships.push({ kind: 'chart', target: chart })
+        return this.relationships.length
     }
 
     add(xml: string): void {
@@ -229,10 +254,15 @@ export function sheetRelationshipsXml(drawingNumber: number): string {
         + '</Relationships>'
 }
 
-export function drawingRelationshipsXml(relationshipIds: ReadonlyMap<number, number>, mediaName: (media: number) => string): string {
+export function drawingRelationshipsXml(relationships: readonly DrawingRelationship[], mediaName: (media: number) => string): string {
     let items = ''
-    for (const [media, id] of relationshipIds) {
-        items += `<Relationship Id="rId${id}" Type="${relationshipNamespace}/image" Target="../media/${mediaName(media)}"/>`
+    for (let index = 0; index < relationships.length; index++) {
+        const relationship = relationships[index]
+        if (relationship.kind === 'image') {
+            items += `<Relationship Id="rId${index + 1}" Type="${relationshipNamespace}/image" Target="../media/${mediaName(relationship.target)}"/>`
+        } else {
+            items += `<Relationship Id="rId${index + 1}" Type="${relationshipNamespace}/chart" Target="../charts/chart${relationship.target}.xml"/>`
+        }
     }
     return xmlDeclaration + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items}</Relationships>`
 }

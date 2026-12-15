@@ -9,6 +9,7 @@ Make Excel (`.xlsx`) files from HTML tables in Node.js, and read large `.xlsx` a
 - **Read large files.** `for await (const row of readRows(file))` reads 1,000,000 rows with flat memory. It opens `.xlsx` files, Excel 97-2003 `.xls` files, and HTML tables, SpreadsheetML 2003 files and tab-separated text with an `.xls` name. See [Read files](#read-files).
 - **Convert files.** `.xlsx` to and from CSV and JSON with streams, `.xls` (and HTML, XML and text with an `.xls` name) to CSV, JSON and `.xlsx`, and the `xlsx-tools` command. See [Convert files](#convert-files).
 - **More than one sheet.** Write each sheet in turn. Put the tabs in any order.
+- **Pictures and charts.** Put PNG, JPEG and GIF pictures and column, bar, line and pie charts on a sheet, with flat memory. See [Pictures](#pictures) and [Charts](#charts).
 - **Send the file anywhere.** Write to a file, to an HTTP response, to Amazon S3, or to any Node.js stream.
 - **Small.** Two dependencies: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2). No browser.
 
@@ -218,7 +219,7 @@ Rules:
 
 - Each sheet has its own header, column widths, merged cells and row limit. All sheets use the same styles.
 - Write each sheet completely before you start the next sheet. You cannot go back to an earlier sheet.
-- Each sheet name must be different. Upper case and lower case letters count as the same.
+- Each sheet name must be different. Upper case and lower case letters count as the same. A name cannot hold a control character, a lone surrogate, U+FFFE or U+FFFF.
 - If you call `addSheet` before the first row, it names the first sheet.
 - A `rowspan` that is open at `addSheet` stops at the last row of its sheet.
 - An error in `addSheet`, for example a name that is already used, stops the export and removes the partial file.
@@ -1001,6 +1002,98 @@ A picture adds about 870 bytes of XML to the file before compression. A workbook
 - `convert`, `csvToXlsx` and the other conversions write no pictures. `convert` drops an `<img>` in HTML.
 - Pictures in cells (the Excel feature "Place in cell") are not supported. Excel 2016 to 2021 cannot show them.
 
+## Charts
+
+The writer puts column, bar, line and pie charts on a sheet. A chart reads the cells of a data sheet. The writer does not copy the data, so a chart uses no extra memory.
+
+```ts
+import { createXlsxWriter } from '@faber-eng/xlsx-tools'
+
+const writer = createXlsxWriter('report.xlsx', { sheetName: 'Sales' })
+await writer.writeObjects(sales, [
+    { key: 'month', header: 'Month' },
+    { key: 'revenue', header: 'Revenue', type: 'number' },
+    { key: 'cost', header: 'Cost', type: 'number' }
+])
+await writer.addChart({
+    type: 'column',
+    cell: 'F2',
+    categories: 'A',
+    series: [{ values: 'B' }, { values: 'C' }],
+    title: 'Revenue and cost',
+    yAxisTitle: 'Amount'
+})
+await writer.addSheet('Summary', { position: 0 })
+await writer.addChart({
+    type: 'pie',
+    cell: 'A1',
+    dataSheet: 'Sales',
+    categories: 'A',
+    series: [{ values: 'B' }],
+    dataLabels: 'percent'
+})
+await writer.end()
+```
+
+### Options
+
+| Option | Meaning |
+|---|---|
+| `type` | `'column'`, `'bar'`, `'line'` or `'pie'`. |
+| `grouping` | `'clustered'` (default) or `'stacked'`. Only for `column` and `bar`. |
+| `cell` | The cell of the top left corner, for example `'F2'`. |
+| `width`, `height` | The size in CSS pixels, from 1 to 65,535. The default is 480 by 288. |
+| `offsetX`, `offsetY` | The distance from the top left corner of the cell, in pixels. |
+| `dataSheet` | The sheet that holds the data. The default is the open sheet. |
+| `categories` | The category labels. Use the same forms as `values`. |
+| `series` | The series. Each one has `values`, and optional `name` and `color`. |
+| `title`, `xAxisTitle`, `yAxisTitle` | Texts of 255 characters at most. `xAxisTitle` is for the category axis. |
+| `legend` | `'right'` (default), `'bottom'`, `'top'`, `'left'` or `'none'`. |
+| `dataLabels` | `true` or `'value'` shows the values. `'percent'` shows percentages, and is only for `pie`. |
+| `numberFormat` | The number format of the value axis. A pie chart uses it for the labels. |
+| `gridlines` | Major gridlines of the value axis. The default is `true`. |
+| `markers` | Markers on a `line` chart. The default is `true`. |
+
+### Series data
+
+`values` and `categories` take one of these:
+
+- A column letter, for example `'B'`. The chart uses all data rows of the data sheet. The writer sets the last row when the data sheet closes, so you do not need to know the row count.
+- A range of one column or one row, for example `'B2:B13'` or `'B3:E3'`. Use capital letters and no sheet name. A range of more than one column and more than one row causes an error.
+- `{ key: 'revenue' }`. This is the column of that `writeObjects` key. Call `writeObjects` first. A key means the column where it was first placed. If a later `writeObjects` call on the same sheet places the key in another column, the key is ambiguous and causes `BAD_RANGE`. The writer keeps the keys of all finished sheets together up to 1,048,576 characters (each key also counts one more). Past this limit, a key of a later sheet causes `BAD_RANGE`. Use a column letter then.
+
+The name of a series is the last header cell of its column, when the sheet has header rows. Set `name` to use your own text. A range has no automatic name.
+
+A series gets a color from the Office palette: `4472C4`, `ED7D31`, `A5A5A5`, `FFC000`, `5B9BD5`, `70AD47`, and then the same colors again. Set `color: '#RRGGBB'` to change it. A pie chart has no series color: Excel colors each slice.
+
+### The data sheet
+
+The data sheet must be the open sheet or a sheet that is already complete. The writer cannot point a chart at a sheet that does not exist yet. To make a summary sheet with the charts at the first tab, write the data sheet first. Then call `addSheet('Summary', { position: 0 })` and add the charts with `dataSheet: 'Sales'`.
+
+### No cached values
+
+The file has no cached chart values. Excel, LibreOffice and Google Sheets read the cells and draw the chart. **macOS Quick Look and Numbers show an empty chart**, because they do not read the cells. If your users open the file in one of these programs, do not use charts.
+
+### Errors
+
+A `ChartError` has a `code`. The error stops the export, like other errors of the writer.
+
+| Code | Cause |
+|---|---|
+| `BAD_RANGE` | A range is not a column or a range of one row or one column, or it is outside the sheet. Also a `{ key }` that the data sheet does not have, that is in more than one column, or that the writer did not store (key limit). |
+| `BAD_SHEET` | `dataSheet` does not exist. |
+| `BAD_OPTION` | A wrong value, for example an unknown `type`, a text of more than 255 characters, or a color that is not `#RRGGBB`. |
+| `TOO_MANY_SERIES` | More than 255 series, or a pie chart without exactly one series. |
+| `TOO_MANY_CHARTS` | More than 64 charts on a sheet, or 4,096 in a workbook. |
+
+### Limits and memory
+
+- A chart is one more zip entry. Each sheet with charts also has a drawing and two relationship parts. The reader of this library opens at most 20,000 entries. `TOO_MANY_CHARTS` stops the writer before that limit, and each new sheet is also checked: `addSheet` throws `WorkbookLimitError` when the file would have more entries.
+- A chart and a picture on the same sheet share one drawing.
+- Each chart waits in memory as a small description until its sheet closes. The writer writes the chart part at that time. A test with 1,000,000 rows and 4 charts runs with a 48 MB heap. The time and the peak RSS are the same as for the file without charts.
+- The reader ignores charts. `readRows` gives the same rows with and without charts.
+- This version has no percent stacked, area, scatter or doughnut charts. It has no second axis, axis limits, trend lines, 3D, colors for single points, charts on their own sheet or cached values.
+
 ## Merged cells
 
 - `colspan` and `rowspan` become merged cells in Excel.
@@ -1024,7 +1117,7 @@ A picture adds about 870 bytes of XML to the file before compression. A workbook
 - **Number formats** have a maximum of 255 characters.
 - **1,048,576 merged cells in each sheet.** The writer keeps each merged cell until the end of the sheet, in 12 bytes. 1,000,000 merged cells use about 21 MB. More merged cells cause an error. Start a new sheet with `addSheet`, or use fewer `colspan` and `rowspan` cells.
 - **Formulas** have 8,192 characters at most. **Links** have 255 characters at most. **Dropdown lists** have 255 characters at most. See [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists).
-- **No charts.** See [Pictures](#pictures) for the limits of pictures. The reader reads `.xlsx` files, Excel 97-2003 `.xls` files (BIFF8), HTML tables, SpreadsheetML 2003 files and tab-separated text. It does not read older `.xls` files, `.xlsb` files, files with a password, or text in an encoding other than UTF-8, UTF-16 and windows-1252. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
+- **Charts** have 255 series, and a sheet has 64 charts. See [Charts](#charts). See [Pictures](#pictures) for the limits of pictures. The reader reads `.xlsx` files, Excel 97-2003 `.xls` files (BIFF8), HTML tables, SpreadsheetML 2003 files and tab-separated text. It does not read older `.xls` files, `.xlsb` files, files with a password, or text in an encoding other than UTF-8, UTF-16 and windows-1252. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
 
 ## Memory
 
@@ -1071,7 +1164,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Today the library writes `.xlsx` files and reads `.xlsx` and `.xls` files and the HTML, XML and text files with an `.xls` name. It also converts them to and from CSV and JSON. The next steps add images and charts, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
+Today the library writes `.xlsx` files and reads `.xlsx` and `.xls` files and the HTML, XML and text files with an `.xls` name. It also converts them to and from CSV and JSON. The next steps read formulas and fill templates, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
 
 ```mermaid
 flowchart TB
@@ -1085,20 +1178,24 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Charts"] --> s6b["6b. Read formulas"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Read formulas"] --> s7["7. Fill templates"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5 finished
-    class s6,s6b,s7 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6 finished
+    class s6b,s7 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
 ```
 
-Not planned: `.xlsb` and other old formats, writing `.xls`, chart types other than bar, line and pie, pivot tables, a formula calculation engine, and the browser.
+Not planned: `.xlsb` and other old formats, writing `.xls`, pivot tables, a formula calculation engine, and the browser.
+
+## Upgrade from 0.20
+
+Charts are new. `XlsxWriter` has `addChart`. The package exports the class `ChartError` and the types `AddChartOptions`, `ChartData`, `ChartErrorCode`, `ChartGrouping`, `ChartLegend`, `ChartSeriesOptions` and `ChartType`. A workbook without charts does not change. The output is byte for byte the same, also for a workbook with pictures. A chart-only workbook has no `images` in its result. The file has no cached chart values, so macOS Quick Look and Numbers show an empty chart.
 
 ## Upgrade from 0.19
 

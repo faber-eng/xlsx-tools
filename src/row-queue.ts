@@ -1,4 +1,5 @@
 import { CellValue } from './cell-values'
+import type { ReadCellValue } from './object-values'
 import type { ReadRow } from './xlsx-reader'
 
 export const MAX_QUEUED_CELLS = 1048576
@@ -7,14 +8,14 @@ export const MAX_QUEUED_CELLS = 1048576
  * The rows that a handler made from one block, waiting for the caller. The handler sets `pauseRequested` when the rows hold
  * `MAX_QUEUED_CELLS` slots, so the queue does not grow with the column numbers of the cells. A gap of missing rows is a count.
  */
-export class RowQueue {
+export class RowQueue<V extends ReadCellValue = CellValue> {
     readonly numbers: number[] = []
-    readonly values: CellValue[][] = []
+    readonly values: V[][] = []
     readonly gaps: number[] = []
     cells = 0
     pauseRequested = false
 
-    push(number: number, values: CellValue[], gap: number): void {
+    push(number: number, values: V[], gap: number): void {
         this.numbers.push(number)
         this.values.push(values)
         this.gaps.push(gap)
@@ -31,7 +32,7 @@ export class RowQueue {
     }
 }
 
-export async function* yieldQueued(queue: RowQueue): AsyncGenerator<ReadRow, void, undefined> {
+export async function* yieldQueued<V extends ReadCellValue = CellValue>(queue: RowQueue<V>): AsyncGenerator<ReadRow<V>, void, undefined> {
     const count = queue.numbers.length
     if (count === 0) return
     let previous = queue.numbers[0] - queue.gaps[0] - 1

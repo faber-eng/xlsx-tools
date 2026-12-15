@@ -104,7 +104,7 @@ export async function xlsxToCsv(source: XlsxSource, destination: string | Writab
     })
     return runConversion(source, destination, options.sheet, options, async (workbook, output) => {
         if (options.bom === true) output.write('﻿')
-        const rows = workbook.rows(options.sheet, options)
+        const rows = workbook.rows(options.sheet, { ...options, formulas: false })
         let count = 0
         for await (const row of rows) {
             output.write(fields.row(row.values))
@@ -169,14 +169,14 @@ export async function xlsxToJson(source: XlsxSource, destination: string | Writa
         const separator = ndjson ? '' : ',\n'
         const end = ndjson ? '\n' : ''
         if (arrays) {
-            for await (const row of workbook.rows(options.sheet, options)) {
+            for await (const row of workbook.rows(options.sheet, { ...options, formulas: false })) {
                 output.write((count === 0 ? first : separator) + arrayText(row.values, timeZone, row.number) + end)
                 count++
                 if (output.full) await output.flush()
             }
         } else {
             const objects = new ObjectText()
-            for await (const row of keyedRows(workbook.rows(options.sheet, options), options.headerRow)) {
+            for await (const row of keyedRows(workbook.rows(options.sheet, { ...options, formulas: false }), options.headerRow)) {
                 output.write((count === 0 ? first : separator) + objects.text(row, timeZone, count + 1) + end)
                 count++
                 if (output.full) await output.flush()

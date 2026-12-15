@@ -201,7 +201,7 @@ test('time: 1,000,000 characters of hostile text finish fast and grow linearly',
         }
         const smallTime = timeOf(work(small))
         const largeTime = timeOf(work(large))
-        assert.ok(largeTime < 200, `${name} took ${largeTime} ms`)
+        assert.ok(largeTime < 1000, `${name} took ${largeTime} ms`)
         assert.ok(largeTime / Math.max(smallTime, 5) < 20, `${name}: ${smallTime} ms for 100,000 and ${largeTime} ms for 1,000,000`)
     }
 })

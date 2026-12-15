@@ -265,7 +265,7 @@ function twoByteGroups(characters: number): string {
 test(`65,536 live shared formulas with two-byte text just under the byte limit stay under a ${heapLimitMB} MB heap limit`, () => {
     const result = readInChild(writeLimitFile('limit-both.xlsx', twoByteGroups(60)), 10000)
     assert.equal(result.rows, 65536)
-    assert.ok(result.peakHeapMB < 47, `peak heap ${result.peakHeapMB} MB`)
+    assert.ok(Math.max(...result.afterGcMB) < 44, `live heap ${result.afterGcMB.join(" ")} MB`)
 })
 
 test(`shared formulas with two-byte text over the byte limit end in LIMIT, not in an out of memory error, under a ${heapLimitMB} MB heap limit`, () => {

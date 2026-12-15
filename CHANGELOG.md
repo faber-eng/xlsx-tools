@@ -23,6 +23,12 @@ Each version has these sections when they apply:
 
 ### Fixed
 
+- Security review of the formula readers. A shared formula that expands to long text could use more than 1 GB of memory from a 2 KB file. The process then stopped with an out of memory error. The reader now makes each shifted text flat (1 byte for each character, not 6). The row queue now pauses at 4,194,304 characters of text, and not only at 1,048,576 cells. A shifted formula over 8,192 characters now causes `LIMIT`. The writer cannot write it and Excel cannot open it.
+- The writer wrote an array formula that was not in the top left cell of its range. It also wrote overlapping array ranges and formulas inside an array range. Excel cannot open a file with an overlap or a formula inside a range. The writer now throws an `Error` for each of them. The readers (`.xlsx` and SpreadsheetML) apply the same rules and throw `BAD_VALUE`. A file that you read with `formulas: true` no longer fails later when you write it again.
+- With `formulas: true`, a `<f>` element inside the text of an inline string or a value ended the capture of the text. The text `ab<f/>cd` gave `ab`. It now gives `abcd`, as without the option.
+- The R1C1 converter can make 8 times as many characters as it reads, not 5 times. The comment now says 8, and the output is flat.
+- The text of a formula no longer keeps the XML chunk of the parser in memory.
+- A test of the zip header time was not deterministic.
 - The table of shared formulas kept the text of a master as a part of the XML chunk. Each chunk with a live master stayed in memory. The reader now copies the text, and counts 320 bytes for each group.
 
 ### Changed

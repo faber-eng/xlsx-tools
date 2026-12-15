@@ -54,7 +54,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/text-encoding.ts` | Encoding labels, the windows-1252 table, UTF-8 validation, UTF-16 to UTF-8 temporary file. |
 | `src/text-file.ts` | Opens a text source: the byte range after the byte order mark, and the temporary UTF-8 file for UTF-16. |
 | `src/text-range.ts` | `rangeChunks` reads a byte range in blocks of 64 KiB and counts the bytes against `maxUncompressedBytes`. |
-| `src/row-queue.ts` | `RowQueue`: the rows of a block, with a budget of 1,048,576 cell slots. The parser pauses at the budget. Used by the `.xlsx`, SpreadsheetML and HTML readers. |
+| `src/row-queue.ts` | `RowQueue`: the rows of a block, with a budget of 1,048,576 cell slots and 4,194,304 characters of text. The parser pauses at the budget. Used by the `.xlsx`, SpreadsheetML and HTML readers. |
 | `src/spreadsheetml-index.ts` | The SpreadsheetML pre-pass: the byte range of each worksheet, the date system and the date styles. |
 | `src/spreadsheetml-rows.ts` | Turns the `Row`, `Cell` and `Data` elements of one worksheet into rows. |
 | `src/spreadsheetml-reader.ts` | `SpreadsheetMlWorkbookReader`. |
@@ -69,6 +69,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/sheet-rows.ts` | Turns `sheetData` events into rows and cell values. |
 | `src/shared-strings.ts` | The packed shared string table with a byte limit. |
 | `src/read-styles.ts` | One byte for each cell style: is it a date. |
+| `src/array-areas.ts` | The array range rules (top left cell, size, no overlap, no formula inside) for the writer and the readers. One number for each column. |
 | `src/formula-references.ts` | The formula tokenizer: finds each A1 reference, shifts a shared formula to its cell, converts R1C1 to A1, counts the bytes of a compiled formula. |
 | `src/object-values.ts` | `FormulaValue`, `LinkValue`, `ImageValue` and the helpers `formula`, `link` and `image`. The reader gives a `FormulaValue` with `formulas: true`. |
 | `src/read-values.ts` | Date formats, serial numbers, `_xHHHH_` escapes. |

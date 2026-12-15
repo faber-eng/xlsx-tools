@@ -69,6 +69,8 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/sheet-rows.ts` | Turns `sheetData` events into rows and cell values. |
 | `src/shared-strings.ts` | The packed shared string table with a byte limit. |
 | `src/read-styles.ts` | One byte for each cell style: is it a date. |
+| `src/formula-references.ts` | The formula tokenizer: finds each A1 reference, shifts a shared formula to its cell, converts R1C1 to A1, counts the bytes of a compiled formula. |
+| `src/object-values.ts` | `FormulaValue`, `LinkValue`, `ImageValue` and the helpers `formula`, `link` and `image`. The reader gives a `FormulaValue` with `formulas: true`. |
 | `src/read-values.ts` | Date formats, serial numbers, `_xHHHH_` escapes. |
 | `src/xlsx-read-error.ts` | `XlsxReadError` and its codes. |
 | `cli.ts` | The `xlsx-tools` command: `convert` and `sheets`. Built to `dist/cli.js`. |
@@ -102,7 +104,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 - `test/xlsx-reader-safety.test.ts` has the bad input tests and the 48 MB memory tests of the reader. `test/xls-reader-safety.test.ts` does the same for `.xls`. `test/xls-parity.test.ts` compares `.xls` with `.xlsx` files that Excel saved.
 - `test/text-detect.test.ts`, `html-reader.test.ts`, `spreadsheetml-reader.test.ts`, `tsv-reader.test.ts`, `html-tokenizer.test.ts`, `xml-scanner.test.ts` and `html-entities.test.ts` test the text readers. `text-parity.test.ts` compares SpreadsheetML with the `.xlsx` files that Excel 2016 saved. `text-reader-safety.test.ts` has the hostile files and the 48 MB memory tests. `max-cells.test.ts` tests the `maxCells` limit with a hostile file of each format. `text-fuzz.test.ts` mutates the fixtures with a fixed seed. `TEXT_FUZZ_ITERATIONS` sets the number of mutants (default 1,500). `test/fixtures/read/make-text-fixtures.ps1` needs Excel and makes the files in `test/fixtures/read/text/`. `make-hand-text-fixtures.js` makes the small hand-made files.
 - `test/convert-*.test.ts` test the conversions. `convert-memory.test.ts` runs 200,000 rows each way with a 48 MB heap. It also stops the destination for 400 ms. `convert-cli.test.ts` compiles `cli.ts` and runs it, also with a closed reader (EPIPE).
-- `test/charts.test.ts` and `test/chart-security.test.ts` test the chart XML, the ranges, the limits and the temporary files. `test/chart-memory.test.ts` writes 1,000,000 rows with 4 charts with a 48 MB heap. `test/excel/make-chart-fixtures.ts` and `test/excel/check-charts.ps1` open every chart type in Excel and check the repair log, `ChartType` and the point count. They need Excel and do not run with `npm test`.
+- `test/charts.test.ts` and `test/chart-security.test.ts` test the chart XML, the ranges, the limits and the temporary files. `test/chart-memory.test.ts` writes 1,000,000 rows with 4 charts with a 48 MB heap. `test/excel/make-chart-fixtures.ts` and `test/excel/check-charts.ps1` open every chart type in Excel and check the fix log, `ChartType` and the point count. They need Excel and do not run with `npm test`.
 - The layout test splits the same rows into batches of different sizes. The output must be the same for all sizes.
 
 ## Decisions

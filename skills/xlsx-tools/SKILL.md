@@ -147,13 +147,13 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - The reader finds the format from the first bytes, not from the file name. `openWorkbook(source).format` is `'xlsx'`, `'xls'`, `'html'`, `'spreadsheetml'` or `'tsv'`.
 - Always use `for await`. Do not collect all rows in an array: memory then grows with the file.
 - `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
-- Options: `sheet` (name or index, default the first), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `types` (default true, see below), `maxSharedStringBytes` (default 256 MiB), and `headerRow` for `readObjects`.
+- Options: `sheet` (name or index, default the first), `formulas` (default false, see below), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `types` (default true, see below) and `maxSharedStringBytes` (default 256 MiB). `readObjects` also takes `headerRow`.
 - Set `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars` and `maxCells` for files from users. `maxSourceBytes` limits the size of the source. A `Readable` goes to a temporary file, and the copy stops at the limit with `LIMIT`. The default is no limit.
 - `maxUncompressedBytes` limits the inflated bytes of all zip entries together. For `.xls` it limits the bytes that the reader takes from the file streams. For HTML, SpreadsheetML and tab-separated files it limits the bytes that the reader reads from the file, in all passes. The default is no limit.
 - `maxTextChars` limits the total text that the workbook gives out, in UTF-16 code units, across all `rows()` calls. A shared string that many cells use counts for each cell. Past the limit the reader throws `LIMIT`. The default is no limit. Example for a server: `{ maxSourceBytes: 50_000_000, maxUncompressedBytes: 500_000_000, maxTextChars: 200_000_000, maxCells: 200_000_000 }`.
 - `maxCells` limits the cell slots that the workbook gives out, across all `rows()` calls, for all formats. A row has one slot for each column up to its last cell, so one cell in column XFD is 16,384 slots. Past the limit the reader throws `LIMIT`. The default is no limit. The command option is `--max-cells`.
 - An HTML file that ends inside a comment, a `<script>` or `<style>` element, a `<plaintext>` element or a quoted attribute value fails with `BAD_XML`.
-- A formula cell gives its saved result. The reader gives no formula text.
+- A formula cell gives its saved result. For the formula text, see "Read formulas" below.
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
 - Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open files with a password (`ENCRYPTED`).
 - `.xls` files are BIFF8 only (Excel 97-2003). A sheet has 65,536 rows and 256 columns at most. A damaged file causes `BAD_XLS`.
@@ -163,6 +163,26 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - Tab-separated text: one sheet, `Sheet1`. Comma-separated text does not open.
 - Types for HTML and tab-separated text: with `types: true` (the default) the reader gives a number for plain numbers (up to 11 digits, no leading zero). It gives a boolean for `TRUE` and `FALSE` and a `Date` for ISO dates. `007`, `1.234,56`, `12%` and `15/03/2021` stay text. The Excel attributes `x:num`, `x:str`, `x:bool` and `x:err` and the CSS property `mso-number-format` win over these rules. Set `types: false` for all text.
 - A chart sheet or a macro sheet is in `sheets`, but `rows()` of it causes `UNSUPPORTED`. A cell for a row that the reader already gave causes `UNSUPPORTED`. The reader sorts a window of 1,024 rows.
+
+## Read formulas
+
+```ts
+import { readRows, FormulaValue } from '@faber-eng/xlsx-tools'
+
+for await (const row of readRows('in.xlsx', { formulas: true })) {
+    for (let column = 0; column < row.values.length; column++) {
+        const value = row.values[column]
+        if (value instanceof FormulaValue) console.log(value.formula, value.result, value.array)
+    }
+}
+```
+
+- With `formulas: true`, a formula cell is a `FormulaValue` with `formula` (A1, no leading `=`), `result` (the saved value, `null` when none) and `array` (the range, for an array formula only). The row type is `CellValue | FormulaValue`. With no option, the type and the output do not change.
+- `.xlsx` and SpreadsheetML give formulas. `.xls`, HTML and tab-separated text accept the option and give plain values. A data table cell gives its result.
+- The reader makes the text of each shared formula for its own cell. A reference with `$` does not move.
+- Limits: 8,192 characters in `.xlsx`, 32,768 in SpreadsheetML, 65,536 shared masters and 32 MiB of shared data. The text counts against `maxTextChars`. A shared formula with no master, a bad `ref` or a bad array range cause `BAD_VALUE`. A limit causes `LIMIT`.
+- Write back: `writeRows` and `writeObjects` accept a `FormulaValue` and write a live formula with its result. An array formula needs `array` (a cell or a range such as `C2:C4` that contains the formula cell, 1,048,576 cells at most). Write the other cells of the range yourself. A cell cannot have a `FormulaValue` and `formula`.
+- `xlsxToCsv`, `xlsxToJson`, `xlsToXlsx` and the command line tool keep only the results.
 
 ## Convert files
 

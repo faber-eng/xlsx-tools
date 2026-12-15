@@ -1,8 +1,8 @@
-# Read formulas: baseline before the change
+# Read formulas
 
-**Date:** 2026-12-15 · **Milestone:** 0.22.0 (draft)
+**Date:** 2026-12-15 · **Milestone:** 0.22.0
 
-**Context:** Step 6b adds the option `formulas` to the readers. Without the option, no output may change, and the speed must stay the same. This note holds the baseline from main at 0.21.1 (7020eb2).
+**Context:** Step 6b adds the option `formulas` to the readers. Without the option, no output may change, and the speed must stay the same. This note holds the decisions, the limits and the numbers. The baseline is from main at 0.21.1 (7020eb2).
 
 **Baseline:**
 - `test/support/read-hashes.json` holds one SHA-256 hash for each read fixture, option set, sheet and output kind (rows and objects). `test/read-hashes.test.ts` computes them again and compares. To make the file again after a wanted change, run the test with `UPDATE_READ_HASHES=1`.
@@ -32,13 +32,13 @@ The run noise on this machine is about 5%. One plain run was an outlier at 9.11 
 **Chunk 4, the SpreadsheetML reader:**
 - With `formulas: true`, a `Cell` with `ss:Formula` gives a `FormulaValue`. The formula is the R1C1 text without the leading `=`, converted to A1 for the real row and column of the cell (`MergeAcross` and `Index` are already applied). The result is the `Data` value, typed as without the option. A cell with no `Data` gives the result `null`. An empty formula gives the plain value.
 - `ss:ArrayRange` gives `FormulaValue.array` in A1. A range that is not one or two cells, or that leaves the sheet, fails with `BAD_VALUE`.
-- Limits: 32,768 characters for `ss:Formula` (`LIMIT`). The A1 text and a text result count against `maxTextChars` and the row text limit. A SpreadsheetML formula has no shared table, so no other table is added.
+- Limits: 32,768 characters for `ss:Formula` (`LIMIT`). The A1 text and a text result count against `maxTextChars` and the row text limit. A SpreadsheetML formula has no shared table, so the reader adds no other table.
 - Without the option the handler does not read the two attributes and does not allocate.
 - HTML, tab-separated text and `.xls` accept `formulas: true` and give plain values. `test/spreadsheetml-formulas.test.ts` asserts this for all three.
 - `test/text-fuzz.test.ts` has a SpreadsheetML formula seed, formula insertions, and a third read of each sheet with `formulas: true`.
 
 **Chunk 7, safety and speed proof:**
-- Reader fuzz (`test/formula-fuzz.test.ts`, `FORMULA_FUZZ_ITERATIONS`, default 20,000, `FORMULA_FUZZ_SEED`): it changes `<f>` elements of the eight sheets of `formulas.xlsx` (`t`, `si`, `ref`, text, order, huge `si`, many masters, missing masters, overlapping ranges, cuts, byte flips) and `ss:Formula` and `ss:ArrayRange` of `formulas.xml`. Each file is read three times (rows with formulas, objects with formulas, rows without). Limits: only `XlsxReadError`, 2,000 ms for each file, 64 MB of heap growth.
+- Reader fuzz (`test/formula-fuzz.test.ts`, `FORMULA_FUZZ_ITERATIONS`, default 20,000, `FORMULA_FUZZ_SEED`). It changes `<f>` elements of the eight sheets of `formulas.xlsx` (`t`, `si`, `ref`, text, order, huge `si`, many masters, missing masters, overlapping ranges, cuts, byte flips) and `ss:Formula` and `ss:ArrayRange` of `formulas.xml`. The fuzz test reads each file three times (rows with formulas, objects with formulas, rows without). Limits: only `XlsxReadError`, 2,000 ms for each file, 64 MB of heap growth.
 - Run of 200,000 mutants (four shards of 50,000, seeds 7919 to 31676): no failure. Slowest file 164 ms. Heap growth after a forced collection at most 16 MB. Outcomes for each 50,000: about 37,000 `BAD_XML`, 19,500 `BAD_VALUE`, 4,600 `LIMIT`, 10 to 18 `UNSUPPORTED`.
 - Bug 1: the table kept the text of a master as a slice of the decoded XML chunk. Every chunk with a live master stayed in memory, so the table held about the whole sheet text. 65,536 masters with 207-character two-byte text ran out of memory at 48 MB, below the `LIMIT` of 32 MiB. The reader now copies the text of a master (`registerShared`).
 - Bug 2: the rule counted 64 bytes for each group. The measured cost is about 320 bytes (Map entry, entry object, compiled object, `Int32Array`, eviction list). The rule counts 320 now (`compiledFormulaBytes`). The Go port must use the same number.
@@ -61,3 +61,11 @@ The run noise on this machine is about 5%. One plain run was an outlier at 9.11 
 | read, plain formulas, `formulas: true` | 8.08, 7.93, 8.15 | 81 | 55.4 |
 | read, shared formulas, `formulas: true` | 7.32, 7.38, 7.44 | 112 | 36.9 |
 | write, 1,000,000 rows of `FormulaValue` cells | 12.02, 11.84, 11.97 | 126 | 55.4 |
+
+**Decisions:**
+- Types are overloads. `FormulaValue` is in the cell type only with `formulas: true`. `CellValue` does not change.
+- The conversions and the command line tool keep results only. There is no `--formulas` flag.
+- Array formulas: the reader gives `FormulaValue.array` and the writer writes `t="array"` with the range. The range must contain the cell of the formula and must have at most 1,048,576 cells. The caller writes the other cells of the range.
+- The writer writes a shared formula as a plain formula in each cell.
+- `.xls`, HTML and tab-separated text accept the option and give plain values.
+- Go port: v0.12.0 must use the same limits (65,536 masters, 320 bytes for each master, 32 MiB), the same overload rules and the same text.

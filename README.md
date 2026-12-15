@@ -21,9 +21,21 @@ Docs: <https://xlsx-tools.faberengineering.tech/docs/>. Roadmap: <https://xlsx-t
 
 ```sh
 npm install @faber-eng/xlsx-tools
+bun add @faber-eng/xlsx-tools
+pnpm add @faber-eng/xlsx-tools
+yarn add @faber-eng/xlsx-tools
 ```
 
-You need Node.js 14 or later.
+You need Node.js 22 or later, or Bun.
+
+To run the command line tool with no install:
+
+```sh
+npx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
+bunx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
+pnpm dlx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
+yarn dlx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
+```
 
 ## Start
 
@@ -365,6 +377,7 @@ A `break`, a `return` or an error closes the file and all streams. Use `for awai
 | `maxTextChars` | no limit | The limit for the total text that the workbook gives out, in UTF-16 code units (the `length` of the strings). The reader adds the length of each text cell, from a shared string or from inline text, each time a row gives it out. It counts across all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxTextChars`. It stops a small file that repeats one long string in many cells. Set it on a server that reads files from users. |
 | `maxCells` | no limit | The limit for the cell slots that the workbook gives out. A row has one slot for each column up to its last cell, with the empty cells before it. A cell in column XFD is 16,384 slots. The reader adds the slots of each row each time a row gives it out. It counts across all `rows()` calls of one open workbook, for all formats. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxCells`. It stops a small file that makes many slots. One example is an HTML table with a `rowspan` of 65,534 on 16,384 columns, and then many short rows. Set it on a server that reads files from users. |
 | `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. For an `.xls` file, it limits the bytes that the reader takes from the file streams. It counts all passes and all sheets of one open workbook. For an HTML, SpreadsheetML or tab-separated file, it limits the bytes that the reader reads from the file. It counts all passes: the pre-pass, the conversion of UTF-16 text and each `rows()` call. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
+| `formulas` | `false` | With `true`, a formula cell is a `FormulaValue` with the formula text and the saved result. See [Read formulas](#read-formulas). |
 | `headerRow` | the first row with a value | `readObjects` only. The row number of the header. |
 
 ### Values
@@ -376,12 +389,89 @@ A `break`, a `return` or an error closes the file and all streams. Use `for awai
 | Number with a date or time format | `Date` (or the number, with `dates: false`) |
 | `TRUE` or `FALSE` | `boolean` |
 | Error such as `#DIV/0!` | the error text as a `string` |
-| Formula | the result that the file saved. The reader gives no formula text. |
+| Formula | the result that the file saved. With `formulas: true`, a [`FormulaValue`](#read-formulas) with the formula text and the result. |
 | Empty cell | `null` |
 
 An `.xls` file gives the same values as the same workbook saved as `.xlsx`. A row has no empty cells at its end. A time without a date gives a `Date` on 1899-12-30. The 1904 date system works. The reader decodes `_x000D_` escapes and the 5 XML names and numeric references. It does not accept a DTD or custom entities.
 
 `readObjects` uses the header row for the keys. An empty header gives the column letter, for example `C`. A duplicate header gives `name_2`, `name_3`. Cells after the last header are not in the object. The reader skips rows before the header and rows with no value.
+
+### Read formulas
+
+By default, a formula cell gives its saved result. With `formulas: true`, `readRows`, `readObjects` and `workbook.rows()` give a `FormulaValue` for each formula cell. Other cells do not change.
+
+```ts
+import { readRows, FormulaValue } from '@faber-eng/xlsx-tools'
+
+for await (const row of readRows('in.xlsx', { formulas: true })) {
+    for (let column = 0; column < row.values.length; column++) {
+        const value = row.values[column]
+        if (value instanceof FormulaValue) {
+            console.log(row.number, column, value.formula, value.result)
+        }
+    }
+}
+```
+
+A `FormulaValue` has these fields:
+
+| Field | Meaning |
+|---|---|
+| `formula` | The formula text in A1 notation, with no leading `=`, for example `SUM(B2:B9)`. The text is in en-US form: function names in English and `,` between arguments. |
+| `result` | The saved result, typed as without the option: `string`, `number`, `boolean`, `Date`, an error text, or `null` when the file has no saved result. |
+| `array` | Only for an array formula: the range, for example `C2:C4`. The formula is in one cell of the range. The other cells of the range give plain values. |
+
+The type of the rows follows the option. With `formulas: true`, a cell has the type `CellValue | FormulaValue`. With no option, or with `false`, the type is `CellValue` and does not change. A variable of the type `boolean` gives the wider type.
+
+These formats give formulas:
+
+| Format | Formula text |
+|---|---|
+| `.xlsx` | Plain, shared and array formulas. The reader makes the text of each shared dependant. A cell of a data table gives its result only. |
+| SpreadsheetML 2003 | `ss:Formula` in R1C1 notation. The reader converts it to A1 for the real row and column of the cell. `ss:ArrayRange` gives `array`. |
+| `.xls`, HTML, tab-separated text | These formats accept the option and give plain values, as before. |
+
+Rules:
+
+- A shared formula is one master cell and many cells that use its text. The reader moves each relative reference to the row and column of the cell. A reference with `$` does not move. Text in quotes and the name in `INDIRECT("A1")` are text, so they do not move. This is the same as Excel.
+- The reader keeps the master of each shared formula until its last row, so memory stays flat. It keeps 65,536 masters and 32 MiB of formula data at most.
+- A formula has 8,192 characters at most in `.xlsx` and 32,768 characters in SpreadsheetML (R1C1 text). The formula text counts against `maxTextChars` and against the text limit of one row.
+- A shared formula without a master before it, a bad `ref`, and a bad array range cause `BAD_VALUE`. Past a limit, the reader throws `LIMIT`. The error is an `XlsxReadError`. See [Errors](#errors).
+- `readObjects` uses the result of a formula cell in the header row as the key.
+- The speed does not change without the option. With the option, 1,000,000 rows of 5 formula cells read in about 8 seconds with 81 MB of memory. With shared formulas it takes about 7.4 seconds with 112 MB.
+
+#### Write the formulas again
+
+`writeRows` and `writeObjects` accept a `FormulaValue` as the value of a cell. The writer writes a live formula with its saved result. A read, then a write of the same values keeps the formulas.
+
+```ts
+import { createXlsxWriter, readRows } from '@faber-eng/xlsx-tools'
+
+const writer = createXlsxWriter('copy.xlsx')
+const batch = []
+for await (const row of readRows('in.xlsx', { formulas: true })) {
+    const cells = []
+    for (let column = 0; column < row.values.length; column++) {
+        cells.push({ value: row.values[column] })
+    }
+    batch.push({ cells })
+    if (batch.length === 1000) {
+        await writer.writeRows(batch)
+        batch.length = 0
+    }
+}
+if (batch.length > 0) await writer.writeRows(batch)
+await writer.end()
+```
+
+- The writer writes each shared formula as a plain formula in each cell.
+- An array formula needs `array`. The writer writes `t="array"` and the range on the cell. The range is a cell or a range such as `C2:C4`. It must be in the sheet and have 1,048,576 cells at most. It must contain the cell of the formula. Write the other cells of the range yourself. A bad range throws an `Error`.
+- A cell cannot have a `FormulaValue` and a `formula`. Use one of them.
+- A formula that you write has 8,192 characters at most.
+
+#### Conversions keep the results
+
+`xlsxToCsv`, `xlsxToJson` and `xlsToXlsx` never read formulas. They write the saved results, as before. The command line tool has no option for formulas.
 
 ### Read an .xls file
 
@@ -727,10 +817,13 @@ SheetJS finished both runs, with 14 to 15 times more memory. The memory test ([`
 
 ## Command line
 
-The package has a command, `xlsx-tools`. It needs Node.js 18.3 or later. It has no other dependency.
+The package has a command, `xlsx-tools`. It needs Node.js 22 or later, or Bun. It has no other dependency.
 
 ```sh
 npx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
+bunx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
+pnpm dlx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
+yarn dlx @faber-eng/xlsx-tools convert orders.xlsx orders.csv
 xlsx-tools convert orders.csv orders.xlsx
 xlsx-tools convert big.xlsx - --to ndjson | head
 xlsx-tools convert old.xls new.xlsx
@@ -1123,7 +1216,7 @@ A `ChartError` has a `code`. The error stops the export, like other errors of th
 - **Number formats** have a maximum of 255 characters.
 - **1,048,576 merged cells in each sheet.** The writer keeps each merged cell until the end of the sheet, in 12 bytes. 1,000,000 merged cells use about 21 MB. More merged cells cause an error. Start a new sheet with `addSheet`, or use fewer `colspan` and `rowspan` cells.
 - **Formulas** have 8,192 characters at most. **Links** have 255 characters at most. **Dropdown lists** have 255 characters at most. See [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists).
-- **Charts** have 255 series, and a sheet has 64 charts. See [Charts](#charts). See [Pictures](#pictures) for the limits of pictures. The reader reads `.xlsx` files, Excel 97-2003 `.xls` files (BIFF8), HTML tables, SpreadsheetML 2003 files and tab-separated text. It does not read older `.xls` files, `.xlsb` files, files with a password, or text in an encoding other than UTF-8, UTF-16 and windows-1252. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
+- **Charts** have 255 series, and a sheet has 64 charts. See [Charts](#charts). See [Pictures](#pictures) for the limits of pictures. The reader reads `.xlsx` files, Excel 97-2003 `.xls` files (BIFF8), HTML tables, SpreadsheetML 2003 files and tab-separated text. It does not read older `.xls` files, `.xlsb` files, files with a password, or text in an encoding other than UTF-8, UTF-16 and windows-1252. It gives formula text only with `formulas: true`, for `.xlsx` and SpreadsheetML. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
 
 ## Memory
 
@@ -1170,7 +1263,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Today the library writes `.xlsx` files and reads `.xlsx` and `.xls` files and the HTML, XML and text files with an `.xls` name. It also converts them to and from CSV and JSON. The next steps read formulas and fill templates, with the same flat memory. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
+Today the library writes `.xlsx` files and reads `.xlsx` and `.xls` files and the HTML, XML and text files with an `.xls` name. It also converts them to and from CSV and JSON. The next steps are automatic column width and more input encodings, templates, `.ods` files, and more sheet features, with the same flat memory. Then come a speed pass and the first stable version, 1.0.0. The full plan is in [`ROADMAP.md`](https://github.com/faber-eng/xlsx-tools/blob/main/ROADMAP.md).
 
 ```mermaid
 flowchart TB
@@ -1184,20 +1277,25 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Read formulas"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Column width,<br/>input encodings"] --> s7["7. Fill templates"]
+        s7 --> s8["8. Read .ods"] --> s9["9. Protection, comments,<br/>conditional formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6 finished
-    class s6b,s7 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b finished
+    class s6c,s7,s8,s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
 ```
 
 Not planned: `.xlsb` and other old formats, writing `.xls`, pivot tables, a formula calculation engine, and the browser.
+
+## Upgrade from 0.21
+
+Reading formulas is new. `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` take the option `formulas`. With `formulas: true`, a formula cell of an `.xlsx` or SpreadsheetML sheet is a `FormulaValue`. The package now exports `FormulaValue` as a class, so you can use `instanceof`. It also exports the types `ReadCellValue` and `FormulaReadOptions`. `writeRows` and `writeObjects` accept a `FormulaValue`, with `array` for an array formula. Without the option, the output of the reader does not change, and the speed is the same. `engines` is now `node >=22`.
 
 ## Upgrade from 0.20
 

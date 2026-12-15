@@ -9,12 +9,28 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
-## Unreleased
+## 0.22.0 (2026-12-15)
+
+### Added
+
+- Read formulas. `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` take the option `formulas`. With `formulas: true`, a formula cell is a `FormulaValue` with `formula` (A1 text, no leading `=`), `result` (the saved value, or `null`) and `array` (the range of an array formula). See [Read formulas](README.md#read-formulas).
+- `.xlsx` gives plain, shared and array formulas. The reader makes the text of each shared dependant for its own cell. A cell of a data table gives its result. SpreadsheetML 2003 gives `ss:Formula`, converted from R1C1 to A1, and `ss:ArrayRange`. `.xls`, HTML and tab-separated text accept the option and give plain values.
+- `FormulaValue` is now a class that you can import. The package also exports the types `ReadCellValue` and `FormulaReadOptions`. The read functions have overloads: `FormulaValue` is in the cell type only with `formulas: true`. The type `CellValue` and the old signatures do not change.
+- `writeRows` and `writeObjects` accept a `FormulaValue` as a cell value. The writer writes a live formula with its result. With `array`, it writes an array formula (`t="array"` and the range). A read and a write of the same values keep the formulas. A shared formula becomes a plain formula in each cell.
+- Limits: 8,192 characters for a formula in `.xlsx`, 32,768 in SpreadsheetML, 65,536 shared masters for each sheet and 32 MiB of shared formula data. The reader counts 320 bytes for each master. Formula text counts against `maxTextChars` and the text limit of one row. A bad shared or array reference causes `BAD_VALUE`. A limit causes `LIMIT`.
+- Tests: a hash test of all reader outputs, a fuzz test of the formula readers and heap tests under a 48 MB heap. A parity test compares the formulas with the text that Excel reports for two fixture files.
+- The CI runs on Node.js 22, 24 and 26 and on Bun, on Ubuntu, Windows and macOS.
+
+### Fixed
+
+- The table of shared formulas kept the text of a master as a part of the XML chunk. Each chunk with a live master stayed in memory. The reader now copies the text, and counts 320 bytes for each group.
 
 ### Changed
 
+- Without `formulas`, the output of the reader and the speed do not change. 1,000,000 plain rows read in 6.8 seconds, as before.
+- The conversions `xlsxToCsv`, `xlsxToJson` and `xlsToXlsx`, and the command line tool, never read formulas. They write the saved results, as before.
 - The `engines` field in `package.json` is now `node >=22`. CI runs the full test suite, each example and the command line tool on Bun and on Node.js 22, 24 and 26. These are the Node.js lines in support on 2026-12-15. Older Node.js versions are not tested. If you use an older version, update Node.js.
-- CI runs on Ubuntu, Windows and macOS. A pull request must pass CI before a release.
+- A pull request must pass CI before a release.
 
 ## 0.21.1 (2026-12-15)
 

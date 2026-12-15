@@ -21,7 +21,7 @@ Each version has these sections when they apply:
 - The writer builds every range from numbers that it parsed. No text of a caller goes into a formula element. The writer quotes and escapes sheet names.
 - The file has no cached chart values. Excel, LibreOffice and Google Sheets read the cells. macOS Quick Look and Numbers show an empty chart.
 - Pictures and charts of one sheet share one drawing part. A workbook with charts and no pictures makes no temporary file for pictures and has no `images` in its result.
-- Example `12-charts`. The script `test/excel/check-charts.ps1` opens each chart type in Excel and checks that Excel opens the file with no changes, the chart type and the number of points. It does not run with `npm test`.
+- Example `12-charts`. The script `test/excel/check-charts.ps1` opens each chart type in Excel. It checks that Excel opens the file with no changes, and it checks the chart type and the number of points. It does not run with `npm test`.
 - Tests: 1,000,000 rows with 4 charts run with a 48 MB heap and the time and the peak RSS do not change.
 
 ### Fixed

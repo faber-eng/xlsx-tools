@@ -9,6 +9,15 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.20.1 (2026-12-15)
+
+### Fixed
+
+The security review of the Go port found these errors. They were also in 0.20.0.
+
+- The reader read an image file path whole when the file system reported a small size. A named pipe, a growing file or a file with a wrong size (size 0) could use unbounded memory before the `maxImageBytes` check. The reader now opens the file one time, reads at most `maxImageBytes` + 1 bytes, and stops at once when the file is bigger than the limit. A test that reads a named pipe of 256 MiB used 514 MiB of memory before this fix and about 1 MiB after it.
+- A picture side could be bigger than the DrawingML maximum. A 1 by 65,535 pixel PNG with `addImage` width 65,535 and no height gave a height of 40,908,315,043,125 EMU. The maximum is 27,273,042,316,900 EMU. The writer now limits each side of the requested size to 65,535 pixels before it fits the picture to its cell. Files without such sizes do not change.
+
 ## 0.20.0 (2026-12-15)
 
 ### Added

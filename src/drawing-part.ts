@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { strToU8 } from 'fflate'
-import { capAltText } from './image-types'
+import { MAX_IMAGE_SIDE, capAltText } from './image-types'
 import { escapeXml } from './xml'
 
 export const EMU_PER_PIXEL = 9525
@@ -41,11 +41,24 @@ export function rowPixels(heightPoints: number): number {
     return Math.floor(Math.round(heightPoints * 20) / TWIPS_PER_PIXEL)
 }
 
+function clampSide(side: number): number {
+    return side > MAX_IMAGE_SIDE ? MAX_IMAGE_SIDE : side
+}
+
 export function requestedSize(naturalWidth: number, naturalHeight: number, width: number | undefined, height: number | undefined): PixelSize {
-    if (width !== undefined && height !== undefined) return { width, height }
-    if (width !== undefined) return { width, height: Math.max(1, Math.floor(naturalHeight * width / naturalWidth)) }
-    if (height !== undefined) return { width: Math.max(1, Math.floor(naturalWidth * height / naturalHeight)), height }
-    return { width: naturalWidth, height: naturalHeight }
+    let resultWidth = naturalWidth
+    let resultHeight = naturalHeight
+    if (width !== undefined && height !== undefined) {
+        resultWidth = width
+        resultHeight = height
+    } else if (width !== undefined) {
+        resultWidth = width
+        resultHeight = Math.max(1, Math.floor(naturalHeight * width / naturalWidth))
+    } else if (height !== undefined) {
+        resultWidth = Math.max(1, Math.floor(naturalWidth * height / naturalHeight))
+        resultHeight = height
+    }
+    return { width: clampSide(resultWidth), height: clampSide(resultHeight) }
 }
 
 export function fitWidth(width: number, height: number, boxWidth: number): PixelSize {

@@ -2,9 +2,11 @@ import { createHash, Hash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { promisify } from 'util'
 import { ImageHeaderError, ImageHeaderParser, ImageInfo, ImageType } from './image-header'
 import { ImageError, ImageSource, ResolvedImageOptions } from './image-types'
 
+const readAsync = promisify(fs.read)
 const BLOCK_SIZE = 64 * 1024
 const SMALL_FILE_BYTES = 1024 * 1024
 const MAX_CACHED_KEY_LENGTH = 65536
@@ -225,20 +227,28 @@ export class ImageStore {
     }
 
     private async readFile(file: string, ingest: Ingest, where: string): Promise<void> {
-        let handle: fs.promises.FileHandle | undefined
+        let descriptor: number | undefined
         try {
-            const size = fs.statSync(file).size
-            if (size <= SMALL_FILE_BYTES) {
-                ingest.push(fs.readFileSync(file))
-                return
+            descriptor = fs.openSync(file, 'r')
+            const stat = fs.fstatSync(descriptor)
+            if (stat.size > this.options.maxImageBytes) {
+                throw new ImageError('IMAGE_TOO_LARGE', `${where}: the file is ${stat.size} bytes. The limit is ${this.options.maxImageBytes} bytes (maxImageBytes).`)
             }
-            handle = await fs.promises.open(file, 'r')
-            if (size > this.options.maxImageBytes) {
-                throw new ImageError('IMAGE_TOO_LARGE', `${where}: the file is ${size} bytes. The limit is ${this.options.maxImageBytes} bytes (maxImageBytes).`)
+            if (stat.isFile() && stat.size > 0 && stat.size <= SMALL_FILE_BYTES) {
+                const capacity = Math.min(stat.size, this.options.maxImageBytes) + 1
+                const small = Buffer.allocUnsafe(capacity)
+                let filled = 0
+                while (filled < capacity) {
+                    const bytesRead = fs.readSync(descriptor, small, filled, capacity - filled, null)
+                    if (bytesRead === 0) break
+                    filled += bytesRead
+                }
+                ingest.push(small.subarray(0, filled))
+                if (filled < capacity) return
             }
             const block = Buffer.allocUnsafe(BLOCK_SIZE)
             for (;;) {
-                const { bytesRead } = await handle.read(block, 0, BLOCK_SIZE, null)
+                const { bytesRead } = await readAsync(descriptor, block, 0, BLOCK_SIZE, null)
                 if (bytesRead === 0) break
                 ingest.push(block.subarray(0, bytesRead))
             }
@@ -247,7 +257,11 @@ export class ImageStore {
             if (error instanceof ImageError) throw error
             throw new ImageError('IMAGE_SOURCE', `${where}: cannot read the image file "${file}": ${(error as Error).message}`, error)
         } finally {
-            await handle?.close().catch(() => {})
+            if (descriptor !== undefined) {
+                try {
+                    fs.closeSync(descriptor)
+                } catch {}
+            }
         }
     }
 }

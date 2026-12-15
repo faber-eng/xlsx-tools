@@ -5,6 +5,7 @@ import * as os from 'os'
 import * as path from 'path'
 import * as v8 from 'v8'
 import * as vm from 'vm'
+import { spawn } from 'child_process'
 import { Writable } from 'stream'
 import { strFromU8, unzipSync } from 'fflate'
 import { ImageError, ImageSource, WorkbookLimitError, createXlsxWriter } from '../index'
@@ -274,4 +275,91 @@ test('a big HTML chunk does not keep its text alive through slices of the input'
     const grown = process.memoryUsage().heapUsed - before
     await writer.end()
     assert.ok(grown < 24 * 1024 * 1024, `the heap grew by ${grown} bytes`)
+})
+
+function bigPngFile(folder: string, bytes: number): string {
+    const file = path.join(folder, 'big.png')
+    const header = buildPng(2, 2)
+    const descriptor = fs.openSync(file, 'w')
+    fs.writeSync(descriptor, header)
+    fs.ftruncateSync(descriptor, bytes)
+    fs.closeSync(descriptor)
+    return file
+}
+
+test('a file path whose stat size is wrong is still bounded by maxImageBytes', async () => {
+    const folder = tempFolder()
+    const file = bigPngFile(folder, 96 * 1024 * 1024)
+    const stat = realFs.statSync
+    const readWhole = realFs.readFileSync
+    const readSync = realFs.readSync
+    let wholeReads = 0
+    let bytesRead = 0
+    ;(realFs as { statSync: unknown }).statSync = ((target: fs.PathLike, ...rest: unknown[]) => {
+        const real = (stat as (...args: unknown[]) => fs.Stats)(target, ...rest)
+        if (target !== file) return real
+        return Object.create(real, { size: { value: 0 } })
+    }) as typeof fs.statSync
+    realFs.readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => {
+        if (args[0] === file) wholeReads++
+        return (readWhole as (...a: unknown[]) => unknown)(...args)
+    }) as typeof fs.readFileSync
+    realFs.readSync = ((...args: unknown[]) => {
+        const count = (readSync as (...a: unknown[]) => number)(...args)
+        bytesRead += count
+        return count
+    }) as typeof fs.readSync
+    try {
+        const writer = createXlsxWriter(discard(), { tempDir: folder, maxImageBytes: 1024 * 1024, onImageError: 'error' })
+        await writer.addSheet('S')
+        await assert.rejects(writer.addImage(file, { cell: 'A1' }), (error: unknown) => error instanceof ImageError && error.code === 'IMAGE_TOO_LARGE')
+        writer.abort()
+    } finally {
+        ;(realFs as { statSync: unknown }).statSync = stat
+        realFs.readFileSync = readWhole
+        realFs.readSync = readSync
+    }
+    assert.equal(wholeReads, 0)
+    assert.ok(bytesRead < 2 * 1024 * 1024, `the reader read ${bytesRead} bytes`)
+})
+
+const PIPE_SERVER = `
+const net = require('net')
+const header = Buffer.from(process.argv[1], 'base64')
+const filler = Buffer.alloc(64 * 1024)
+let sent = 0
+const server = net.createServer(socket => {
+    socket.on('error', () => {})
+    socket.on('close', () => console.log('sent ' + sent))
+    sent += header.length
+    socket.write(header)
+    const pump = () => {
+        while (sent < 256 * 1024 * 1024) {
+            sent += filler.length
+            if (!socket.write(filler)) return socket.once('drain', pump)
+        }
+        socket.end()
+    }
+    pump()
+})
+server.listen(process.argv[2], () => console.log('ready'))
+`
+
+test('a named pipe is read in blocks and stops at maxImageBytes', { skip: process.platform !== 'win32' }, async () => {
+    const pipeName = `\\\\.\\pipe\\xlsx-tools-image-${process.pid}-${Date.now()}`
+    const child = spawn(process.execPath, ['-e', PIPE_SERVER, buildPng(2, 2).toString('base64'), pipeName])
+    let output = ''
+    child.stdout.on('data', chunk => { output += chunk })
+    while (!output.includes('ready')) await pause(10)
+    try {
+        const writer = createXlsxWriter(discard(), { tempDir: tempFolder(), maxImageBytes: 1024 * 1024, onImageError: 'error' })
+        await writer.addSheet('S')
+        await assert.rejects(writer.addImage(pipeName, { cell: 'A1' }), (error: unknown) => error instanceof ImageError && error.code === 'IMAGE_TOO_LARGE')
+        writer.abort()
+        await pause(300)
+    } finally {
+        child.kill()
+    }
+    const sent = [...output.matchAll(/sent (\d+)/g)].map(match => Number(match[1]))
+    assert.ok(sent.length > 0 && Math.max(...sent) < 64 * 1024 * 1024, `the server sent ${sent.join(', ')} bytes`)
 })

@@ -1,5 +1,11 @@
 const invalidXmlCharacters = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
 
+const invalidXmlCharacter = new RegExp(invalidXmlCharacters.source)
+
+export function hasInvalidXmlCharacter(text: string): boolean {
+    return invalidXmlCharacter.test(text)
+}
+
 const xmlEntities: Record<string, string> = {
     '&': '&amp;',
     '<': '&lt;',

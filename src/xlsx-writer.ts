@@ -8,7 +8,7 @@ import { requestedSize } from './drawing-part'
 import { imageSide, resolveMedia, resolveRowImages, rowHasImage } from './image-cells'
 import { ImageOptions, ImageSource, resolveImageOptions } from './image-types'
 import { parseCellReference } from './image-anchor'
-import { AddChartOptions, resolveChart } from './chart-types'
+import { AddChartOptions, ChartError, resolveChart } from './chart-types'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
 import {
@@ -218,6 +218,18 @@ function columnsFromKeys(objects: readonly Record<string, unknown>[]): ObjectCol
     return columns
 }
 
+export const MAX_STORED_KEY_UNITS = 1048576
+const AMBIGUOUS_COLUMN = -1
+
+interface SheetKeys {
+    readonly columns: Map<string, number>
+    incomplete: boolean
+}
+
+function shortKey(key: string): string {
+    return key.length > 64 ? key.slice(0, 64) + '...' : key
+}
+
 class StreamingXlsxWriter implements XlsxWriter {
     private queue: Promise<unknown> = Promise.resolve()
     private readonly writer: WorkbookStreamWriter
@@ -229,7 +241,10 @@ class StreamingXlsxWriter implements XlsxWriter {
     private closed = false
     private expectedRows: number | undefined
     private nextProgressRow = 100000
-    private readonly sheetColumns = new Map<string, readonly ObjectColumn[]>()
+    private openKeys: SheetKeys = { columns: new Map(), incomplete: false }
+    private recordedColumns: readonly ObjectColumn[] | undefined
+    private readonly closedKeys = new Map<string, SheetKeys>()
+    private storedKeyUnits = 0
 
     constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number) {
         this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows })
@@ -269,6 +284,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             else if (!this.objectColumns && objects.length > 0) this.objectColumns = columnsFromKeys(objects)
             const active = this.objectColumns
             if (!active || active.length === 0) return
+            this.recordKeys(active)
             if (!this.headerWritten && !this.dataWritten) {
                 this.headerWritten = true
                 const rows = [objectHeaderRow(active)]
@@ -323,13 +339,38 @@ class StreamingXlsxWriter implements XlsxWriter {
         })
     }
 
-    private keyColumn(sheetName: string, key: string): number | undefined {
-        const columns = sheetName === this.writer.openSheetName ? this.objectColumns : this.sheetColumns.get(sheetName)
-        if (columns === undefined) return undefined
+    private recordKeys(columns: readonly ObjectColumn[]): void {
+        if (columns === this.recordedColumns) return
+        this.recordedColumns = columns
+        const stored = this.openKeys
         for (let index = 0; index < columns.length; index++) {
-            if (columns[index].key === key) return index
+            const key = columns[index].key
+            const first = stored.columns.get(key)
+            if (first === undefined) {
+                const cost = key.length + 1
+                if (this.storedKeyUnits + cost > MAX_STORED_KEY_UNITS) {
+                    stored.incomplete = true
+                } else {
+                    this.storedKeyUnits += cost
+                    stored.columns.set(key, index)
+                }
+            } else if (first !== index) {
+                stored.columns.set(key, AMBIGUOUS_COLUMN)
+            }
         }
-        return undefined
+    }
+
+    private keyColumn(sheetName: string, key: string): number | undefined {
+        const stored = sheetName === this.writer.openSheetName ? this.openKeys : this.closedKeys.get(sheetName)
+        if (stored === undefined) return undefined
+        const column = stored.columns.get(key)
+        if (column === AMBIGUOUS_COLUMN) {
+            throw new ChartError('BAD_RANGE', `The key "${shortKey(key)}" is in more than one column of the data sheet, because writeObjects got different column lists. Use a column letter such as "B".`)
+        }
+        if (column === undefined && stored.incomplete) {
+            throw new ChartError('BAD_RANGE', `The writer does not store the key "${shortKey(key)}" of this sheet. The keys of all sheets together are limited to ${MAX_STORED_KEY_UNITS} characters. Use a column letter such as "B".`)
+        }
+        return column
     }
 
     async addSheet(name: string, options: AddSheetOptions = {}): Promise<void> {
@@ -337,7 +378,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             if (this.closed) throw new Error('The writer is closed')
             assertExpectedRows(options.expectedRows, this.maxRows)
             const finishedName = this.writer.openSheetName
-            if (finishedName !== undefined && this.objectColumns !== undefined) this.sheetColumns.set(finishedName, this.objectColumns)
+            if (finishedName !== undefined && (this.openKeys.columns.size > 0 || this.openKeys.incomplete)) this.closedKeys.set(finishedName, this.openKeys)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
             await this.writer.completeSheet()
@@ -347,6 +388,8 @@ class StreamingXlsxWriter implements XlsxWriter {
             this.headerWritten = false
             this.dataWritten = false
             this.objectColumns = undefined
+            this.openKeys = { columns: new Map(), incomplete: false }
+            this.recordedColumns = undefined
             this.expectedRows = namesFirstSheet ? options.expectedRows ?? this.expectedRows : options.expectedRows
             this.log(`Sheet started: ${name}`)
             await this.writer.flushed()

@@ -17,7 +17,7 @@ import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BY
 import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
-import { cellReference, columnName, escapeXml } from './xml'
+import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './xml'
 
 export const EXCEL_MAX_ROWS = 1048576
 export const DEFAULT_WIDTH_SAMPLE_ROWS = 1000
@@ -346,6 +346,9 @@ export function assertSheetName(name: string): void {
     if (invalid) {
         throw new Error(`Sheet name "${name}" is not valid. Use 1 to 31 characters, without [ ] : * ? / \\, without ' at the start or the end, and not "History".`)
     }
+    if (hasInvalidXmlCharacter(name)) {
+        throw new Error('The sheet name is not valid. It has a control character, a lone surrogate, U+FFFE or U+FFFF, which XML cannot hold. Remove the character.')
+    }
 }
 
 function assertSheetPosition(position: number): void {
@@ -528,7 +531,7 @@ export class WorkbookStreamWriter {
         this.createdSheets++
         const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0, headerRows: 0 }
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
-        if (this.images !== undefined && this.images.count > 0) this.checkEntryBudget(this.images.count)
+        this.checkSheetEntryBudget()
         const entry = this.addEntry(`xl/${sheetTarget(record.sheetId)}`)
         const fixedWidths = fixedColumnWidths(options)
         const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
@@ -753,6 +756,13 @@ export class WorkbookStreamWriter {
         if (entries > MAX_ZIP_ENTRIES) {
             throw new ImageError('TOO_MANY_ENTRIES', `The workbook would have ${entries} zip entries. The limit is ${MAX_ZIP_ENTRIES}, so that the reader can open the file. Use fewer different images or fewer sheets.`)
         }
+    }
+
+    private checkSheetEntryBudget(): void {
+        const entries = this.entryCount(this.images?.count ?? 0, 0)
+        if (entries <= MAX_ZIP_ENTRIES) return
+        if (this.images !== undefined && this.images.count > 0) this.checkEntryBudget(this.images.count)
+        throw new WorkbookLimitError(`The workbook would have ${entries} zip entries. The limit is ${MAX_ZIP_ENTRIES}, so that the reader can open the file. Use fewer sheets or fewer charts.`)
     }
 
     private drawingOf(sheet: OpenSheet): DrawingSheet {

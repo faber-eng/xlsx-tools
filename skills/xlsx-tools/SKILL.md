@@ -185,6 +185,19 @@ await xlsToXlsx('old.xls', 'new.xlsx')                                   // valu
 - `.xls` to `.xlsx`: `xlsToXlsx` copies the values of one sheet (`sheet`, `sheetName`, `header`, `sheetOverflow`). It copies no formulas, styles or other sheets. `xlsxToCsv` and `xlsxToJson` also read `.xls` files.
 - Command line: `xlsx-tools convert in.xlsx out.csv`, `xlsx-tools convert old.xls new.xlsx`, `xlsx-tools convert big.xlsx - --to ndjson`, `xlsx-tools sheets in.xlsx`. Exit codes: 0 done, 1 conversion error, 2 usage error.
 
+## Pictures
+
+```ts
+import { createXlsxWriter, image } from '@faber-eng/xlsx-tools'
+
+await writer.addImage('logo.png', { cell: 'F1', alt: 'Logo' })
+await writer.writeObjects([{ name: 'Chair', photo: image('chair.jpg', { height: 60 }) }])
+```
+
+- PNG, JPEG and GIF. The source is a path, bytes, a `Readable` or a `data:` URI. In HTML, an `<img src="data:...">` in a cell works. Other `src` values need the `resolveImage(src)` option. The writer never opens a file or the network for an HTML `src`.
+- The writer skips a bad image and counts it in `result.skippedImages`. `onImageError: 'error'` throws `ImageError`. The limits are `maxImageBytes`, `maxImages`, `maxImageFiles` and `maxImageTotalBytes`. A workbook limit always throws.
+- Image bytes go to a temporary file in `tempDir`. Memory stays flat.
+
 ## More
 
 - README: https://github.com/faber-eng/xlsx-tools#readme

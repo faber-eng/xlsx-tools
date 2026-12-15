@@ -9,6 +9,27 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.20.0 (unreleased)
+
+### Added
+
+- Pictures. The writer puts PNG, JPEG and GIF pictures on a sheet, as floating DrawingML pictures that the writer anchors to a cell. They move and change size with the cell. See [Pictures](README.md#pictures).
+- `image(source, { width, height, alt })` for `writeObjects`, and `image: { source, width, height, alt }` on a `writeRows` cell. A source is bytes, a file path, a `Readable`, an async iterable or a `data:` URI. A row gets higher for a tall picture. A picture that is too wide or too high becomes smaller and keeps its shape.
+- `writer.addImage(source, { cell, width, height, offsetX, offsetY, alt })` puts a picture with a fixed size on the open sheet, for example a logo. The row heights do not change.
+- HTML: an `<img>` in a `<td>` or `<th>` makes a picture. The writer decodes only `data:` URIs. The new option `resolveImage(src)` gives the image for other `src` values. The writer never opens a file and never uses the network for an HTML `src`.
+- The options `tempDir`, `maxImageBytes` (16 MiB), `maxImages` (100,000), `maxImageFiles` (10,000), `maxImageTotalBytes` (1 GiB) and `onImageError` (`'skip'` or `'error'`).
+- `XlsxWriteResult.images` and `skippedImages`, present when you gave the writer an image.
+- The class `ImageError` with the codes `BAD_IMAGE`, `UNSUPPORTED_IMAGE`, `IMAGE_TOO_LARGE`, `IMAGE_SOURCE`, `TOO_MANY_IMAGES`, `TOO_MANY_IMAGE_FILES`, `IMAGE_TOTAL_TOO_LARGE` and `TOO_MANY_ENTRIES`.
+- The writer skips a bad single image by default. The cell text stays. With `onImageError: 'error'` it stops the export. A workbook limit always stops the export. The writer stops before it makes a file with more than 20,000 zip entries. The reader of this library refuses such a file.
+- The writer reads only the header of an image, with a streaming parser that never decodes pixels. It checks the PNG header checksum and the JPEG frame header. It refuses WebP, BMP, TIFF and SVG with a message that tells what to do.
+- The writer keeps no image bytes in memory. It writes each different image one time to a temporary file. The mode is `0600`. The writer removes the file at the end, on abort and on error. It finds equal images with SHA-256. The anchors of a sheet go to a second temporary file. The media parts use deflate level 1. A test writes 200,000 rows with 20,000 pictures with a 48 MB heap.
+- Example `11-images`.
+
+### Changed
+
+- An `<img>` in the HTML of `writeRows`, `writeChunk` and `writeHeader` now makes a picture when its `src` is a `data:` URI or `resolveImage` gives an image. Before, the writer ignored it. A workbook without pictures does not change, byte for byte.
+- The conversions (`convert`, `csvToXlsx`, `xlsToXlsx`) write no pictures.
+
 ## 0.19.2 (2026-12-14)
 
 ### Fixed

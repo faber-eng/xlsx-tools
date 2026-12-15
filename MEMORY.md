@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [Pictures are floating anchors with a temporary spool](memory/2026-12-15-images.md) — Floating DrawingML pictures, no picture-in-cell. The writer skips a bad image. A workbook limit throws. HTML decodes only `data:` URIs. No image bytes in memory: SHA-256 dedupe into a temporary file, anchors in a second file, media at the end.
 - [The reader opens HTML, SpreadsheetML and tab-separated text with own bounded parsers](memory/2026-12-14-text-workbooks.md) — One sheet for each table. No DOCTYPE, no entity, nothing fetched. A pre-pass records byte ranges. A row queue with a budget of 1,048,576 slots pauses the parser. Types by default for HTML and tab text. `maxCells` limits the cell slots. An unclosed comment, script or quote fails with `BAD_XML`.
 - [The .xls reader reads BIFF8 with random access and a sort window](memory/2026-12-14-xls-reader.md) — Sniff the magic bytes. Spool a stream to disk. The FAT in memory up to 8 MiB. Each chain walked one time. 1,024 pending rows at most. BIFF5 and passwords fail with a clear code.
 - [Conversion uses own CSV and JSON scanners and safe defaults](memory/2026-12-14-conversion-own-scanners.md) — Limits for each input buffer, end-to-end backpressure, `escapeFormulas` off, `sheetOverflow` `'error'`, the date text format.

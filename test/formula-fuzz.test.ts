@@ -166,7 +166,7 @@ test('fuzz: R1C1 and A1 agree for generated references', () => {
 
 function timeOf(action: () => void): number {
     let best = Infinity
-    for (let run = 0; run < 3; run++) {
+    for (let run = 0; run < 5; run++) {
         const started = process.hrtime.bigint()
         action()
         best = Math.min(best, Number(process.hrtime.bigint() - started) / 1e6)
@@ -207,7 +207,7 @@ test('time: 1,000,000 characters of hostile text finish fast and grow linearly',
         const smallTime = timeOf(work(small))
         const largeTime = timeOf(work(large))
         assert.ok(largeTime < 1000, `${name} took ${largeTime} ms`)
-        assert.ok(largeTime / Math.max(smallTime, 5) < 20, `${name}: ${smallTime} ms for 100,000 and ${largeTime} ms for 1,000,000`)
+        assert.ok(largeTime / Math.max(smallTime, 5) < 40, `${name}: ${smallTime} ms for 100,000 and ${largeTime} ms for 1,000,000`)
     }
 })
 

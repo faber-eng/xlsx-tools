@@ -1,5 +1,14 @@
 import { Zip, strToU8 } from 'fflate'
 import { ByteSink } from './byte-sink'
+import {
+    DrawingSheet, IMAGE_PADDING, POINTS_PER_PIXEL, PixelSize, alignedOffset, cellAnchorXml, drawingRelationshipsXml, fitBox, fitWidth, fixedAnchorXml,
+    columnPixels, rowPixels, sheetRelationshipsXml, spanPixels
+} from './drawing-part'
+import { ImageType } from './image-header'
+import { ImageStore } from './image-store'
+import { ImageError, ImageOptions, PlacedImage, ResolvedImageOptions, resolveImageOptions } from './image-types'
+import { MAX_ZIP_ENTRIES } from './zip-reader'
+import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
@@ -27,6 +36,8 @@ export interface GridCell {
     listLastRow?: number
     /** The writer writes no `<c>` element for this cell. */
     omitted?: boolean
+    image?: PlacedImage
+    imageColumns?: number
 }
 
 export interface ColumnOptions {
@@ -46,10 +57,14 @@ export interface SheetLayoutOptions {
     maxRowHeight?: number
 }
 
-export interface WorkbookWriterOptions extends SheetLayoutOptions {
+export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions {
     sheetName?: string
     widthSampleRows?: number
     maxRows?: number
+    /** @internal The test cap of the output size. The default is 4 GiB minus 1. */
+    maxZipBytes?: number
+    /** @internal The test cap of one uncompressed zip entry. The default is 4 GiB minus 1. */
+    maxEntryBytes?: number
 }
 
 export interface SheetOptions extends SheetLayoutOptions {
@@ -134,6 +149,10 @@ export interface SheetSummary {
 export interface WorkbookResult {
     rows: number
     sheets: SheetSummary[]
+    /** The number of pictures in the file. Present only when the writer got an image. */
+    images?: number
+    /** The number of images that the writer skipped. Present only when the writer got an image. */
+    skippedImages?: number
 }
 
 export class SheetRowLimitError extends Error {
@@ -148,6 +167,7 @@ interface SheetRecord {
     sheetId: number
     rows: number
     filterRange?: string
+    drawingNumber?: number
 }
 
 interface OpenSheet {
@@ -166,12 +186,20 @@ interface OpenSheet {
     headerRows: number
     columnCount: number
     columnLists: ({ formula: string, firstRow: number, lastRow?: number } | undefined)[]
+    widths: (number | undefined)[]
+    drawing: DrawingSheet | undefined
 }
 
 const xmlDeclaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const spreadsheetNamespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/2006/relationships'
+const drawingContentType = 'application/vnd.openxmlformats-officedocument.drawing+xml'
+const IMAGE_CONTENT_TYPES: Record<ImageType, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif' }
+const FIXED_ENTRY_COUNT = 5
+const MEDIA_BLOCK_LENGTH = 64 * 1024
+const MEDIA_COMPRESSION_LEVEL = 1
+const PIXELS_PER_CHARACTER = 7
 const worksheetContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'
 
 function sheetTarget(sheetId: number): string {
@@ -189,12 +217,16 @@ function filterDefinedNames(tabs: SheetRecord[]): string {
     return names ? `<definedNames>${names}</definedNames>` : ''
 }
 
-function workbookParts(tabs: SheetRecord[], hasFormulas: boolean): [string, string][] {
+function workbookParts(tabs: SheetRecord[], hasFormulas: boolean, mediaTypes: readonly ImageType[]): [string, string][] {
     let sheetOverrides = ''
+    let drawingOverrides = ''
+    let mediaDefaults = ''
+    for (const type of mediaTypes) mediaDefaults += `<Default Extension="${type}" ContentType="${IMAGE_CONTENT_TYPES[type]}"/>`
     let sheetElements = ''
     let sheetRelationships = ''
     for (const tab of tabs) {
         sheetOverrides += `<Override PartName="/xl/${sheetTarget(tab.sheetId)}" ContentType="${worksheetContentType}"/>`
+        if (tab.drawingNumber !== undefined) drawingOverrides += `<Override PartName="/xl/drawings/drawing${tab.drawingNumber}.xml" ContentType="${drawingContentType}"/>`
         sheetElements += `<sheet name="${escapeXml(tab.name)}" sheetId="${tab.sheetId}" r:id="rId${tab.sheetId}"/>`
         sheetRelationships += `<Relationship Id="rId${tab.sheetId}" Type="${relationshipNamespace}/worksheet" Target="${sheetTarget(tab.sheetId)}"/>`
     }
@@ -218,8 +250,10 @@ function workbookParts(tabs: SheetRecord[], hasFormulas: boolean): [string, stri
             + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             + '<Default Extension="xml" ContentType="application/xml"/>'
+            + mediaDefaults
             + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
             + sheetOverrides
+            + drawingOverrides
             + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             + '</Types>']
     ]
@@ -356,7 +390,11 @@ export function columnWidths(rows: GridCell[][]): number[] {
     const longest: number[] = []
     for (const row of rows) {
         for (let columnIndex = 0; columnIndex < row.length; columnIndex++) {
-            longest[columnIndex] = Math.max(longest[columnIndex] ?? 0, displayLength(row[columnIndex]))
+            const cell = row[columnIndex]
+            let length = displayLength(cell)
+            const image = cell.image
+            if (image !== undefined && (cell.imageColumns ?? 1) === 1) length = Math.max(length, Math.ceil(image.width / PIXELS_PER_CHARACTER))
+            longest[columnIndex] = Math.max(longest[columnIndex] ?? 0, length)
         }
     }
     const widths: number[] = new Array(longest.length)
@@ -381,6 +419,15 @@ export class WorkbookStreamWriter {
     private zipFailure: Error | undefined
     private hasFormulas = false
     private state: 'open' | 'finished' | 'aborted' = 'open'
+    private readonly imageOptions: ResolvedImageOptions
+    private images: ImageStore | undefined
+    private drawingSheets = 0
+    private drawingCount = 0
+    private readonly zipLimit: number
+    private readonly entryLimit: number
+    private zipBytes = 0
+    private directoryBytes = ZIP_END_RECORD_BYTES
+    private ending = false
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
@@ -394,12 +441,22 @@ export class WorkbookStreamWriter {
         }
         this.widthSampleRows = Math.max(1, options.widthSampleRows ?? DEFAULT_WIDTH_SAMPLE_ROWS)
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
+        this.imageOptions = resolveImageOptions(options)
 
+        this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES)
+        this.entryLimit = Math.min(options.maxEntryBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES)
         this.zip = new Zip((error, chunk) => {
+            if (this.zipFailure) return
             if (error) {
                 this.zipFailure = error
                 return
             }
+            const reserved = this.ending ? 0 : this.directoryBytes
+            if (this.zipBytes + chunk.length + reserved > this.zipLimit) {
+                this.zipFailure = this.zipLimitError()
+                return
+            }
+            this.zipBytes += chunk.length
             sink.write(chunk)
         })
     }
@@ -417,6 +474,13 @@ export class WorkbookStreamWriter {
         return this.maxRows - this.rowCount
     }
 
+    /** The store of the images. The writer makes it at the first image. */
+    get imageStore(): ImageStore {
+        this.assertOpen()
+        if (this.images === undefined) this.images = new ImageStore(this.imageOptions, media => this.checkEntryBudget(media))
+        return this.images
+    }
+
     get sheetCount(): number {
         return this.tabs.length
     }
@@ -428,6 +492,7 @@ export class WorkbookStreamWriter {
     startSheet(name: string, options: SheetOptions = {}): void {
         this.assertOpen()
         assertSheetName(name)
+        if (this.tabs.length >= MAX_SHEETS) throw new WorkbookLimitError(`The workbook has more than ${MAX_SHEETS} sheets. The reader of this library cannot open such a file.`)
         const lowerCaseName = name.toLowerCase()
         for (const tab of this.tabs) {
             if (tab.name.toLowerCase() === lowerCaseName) throw new Error(`A sheet with the name "${tab.name}" already exists`)
@@ -440,8 +505,8 @@ export class WorkbookStreamWriter {
         this.createdSheets++
         const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0 }
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
-        const entry = new NativeZipDeflate(`xl/${sheetTarget(record.sheetId)}`)
-        this.zip.add(entry)
+        if (this.images !== undefined && this.images.count > 0) this.checkEntryBudget(this.images.count)
+        const entry = this.addEntry(`xl/${sheetTarget(record.sheetId)}`)
         const fixedWidths = fixedColumnWidths(options)
         const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
         const sheet: OpenSheet = {
@@ -459,7 +524,9 @@ export class WorkbookStreamWriter {
             autoFilter: options.autoFilter === true,
             headerRows: 0,
             columnCount: 0,
-            columnLists: []
+            columnLists: [],
+            widths: [],
+            drawing: undefined
         }
         this.sheet = sheet
         this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
@@ -508,11 +575,21 @@ export class WorkbookStreamWriter {
     }
 
     async finish(): Promise<WorkbookResult> {
+        try {
+            return await this.finishWorkbook()
+        } finally {
+            this.disposeImages()
+        }
+    }
+
+    private async finishWorkbook(): Promise<WorkbookResult> {
         this.openSheet()
-        this.closeSheet()
+        await this.completeSheet()
+        const mediaTypes = await this.writeMedia()
 
         this.addPart('xl/styles.xml', this.styles.toXml())
-        for (const [path, content] of workbookParts(this.tabs, this.hasFormulas)) this.addPart(path, content)
+        for (const [path, content] of workbookParts(this.tabs, this.hasFormulas, mediaTypes)) this.addPart(path, content)
+        this.ending = true
         this.zip.end()
         this.throwZipFailure()
 
@@ -525,12 +602,32 @@ export class WorkbookStreamWriter {
         }
         const sheets: SheetSummary[] = []
         for (const tab of this.tabs) sheets.push({ name: tab.name, rows: tab.rows })
-        return { rows: this.totalRows, sheets }
+        const result: WorkbookResult = { rows: this.totalRows, sheets }
+        if (this.images !== undefined) {
+            result.images = this.images.placements
+            result.skippedImages = this.images.skipped
+        }
+        return result
+    }
+
+    /** Puts a picture with a fixed size on the open sheet. The row heights do not change. */
+    placeImage(media: number, size: PixelSize, alt: string | undefined, column: number, row: number, offsetX: number, offsetY: number): void {
+        const sheet = this.openSheet()
+        const drawing = this.drawingOf(sheet)
+        const widths = sheet.fixedWidths ?? (sheet.sampleRows === undefined ? sheet.widths : undefined)
+        const cellWidth = widths === undefined ? columnPixels(MAX_COLUMN_WIDTH) : columnPixels(widths[column])
+        const cellHeight = rowPixels(MAX_ROW_HEIGHT)
+        drawing.add(fixedAnchorXml(
+            drawing.nextShapeId(), drawing.relationshipId(media), alt, column, row,
+            Math.min(offsetX, Math.max(0, cellWidth - 1)), Math.min(offsetY, Math.max(0, cellHeight - 1)), size
+        ))
     }
 
     async abort(error?: Error): Promise<void> {
         if (this.state !== 'open') return
         this.state = 'aborted'
+        this.images?.cancel()
+        this.disposeImages()
         this.sheet = undefined
         this.zip.terminate()
         await this.sink.abort(error)
@@ -547,15 +644,134 @@ export class WorkbookStreamWriter {
         return this.sheet
     }
 
-    private addPart(path: string, content: string): void {
-        const entry = new NativeZipDeflate(path)
+    private addEntry(name: string, level?: number): NativeZipDeflate {
+        this.directoryBytes += ZIP_DIRECTORY_ENTRY_BYTES + Buffer.byteLength(name)
+        if (this.zipBytes + this.directoryBytes > this.zipLimit) throw this.zipLimitError()
+        const entry = new NativeZipDeflate(name, level, this.entryLimit)
         this.zip.add(entry)
+        return entry
+    }
+
+    private zipLimitError(): WorkbookLimitError {
+        return new WorkbookLimitError(`The .xlsx file would be more than ${this.zipLimit} bytes. A zip file without Zip64 cannot be bigger. Write fewer rows, fewer images or use more files.`)
+    }
+
+    private addPart(path: string, content: string): void {
+        const entry = this.addEntry(path)
         entry.push(strToU8(content), true)
     }
 
+    private disposeImages(): void {
+        this.sheet?.drawing?.close()
+        this.images?.dispose()
+    }
+
+    private checkEntryBudget(mediaCount: number): void {
+        const pending = this.sheet !== undefined && this.sheet.drawing === undefined ? 1 : 0
+        const entries = FIXED_ENTRY_COUNT + this.tabs.length + 3 * (this.drawingSheets + pending) + mediaCount
+        if (entries > MAX_ZIP_ENTRIES) {
+            throw new ImageError('TOO_MANY_ENTRIES', `The workbook would have ${entries} zip entries. The limit is ${MAX_ZIP_ENTRIES}, so that the reader can open the file. Use fewer different images or fewer sheets.`)
+        }
+    }
+
+    private drawingOf(sheet: OpenSheet): DrawingSheet {
+        if (sheet.drawing === undefined) {
+            const store = this.imageStore
+            this.drawingSheets++
+            const drawing = new DrawingSheet(() => store.workDirectory(), `anchors-${sheet.record.sheetId}.tmp`)
+            sheet.drawing = drawing
+            this.checkEntryBudget(store.count)
+        }
+        return sheet.drawing
+    }
+
+    private mediaName(media: number): string {
+        return `image${media + 1}.${this.imageStore.typeOf(media)}`
+    }
+
+    private writeDrawing(sheet: OpenSheet, drawing: DrawingSheet): void {
+        const entry = this.startDrawingEntry(sheet)
+        for (const piece of drawing.pieces()) {
+            entry.push(piece, false)
+            this.throwZipFailure()
+        }
+        this.endDrawingEntry(sheet, drawing, entry)
+    }
+
+    private async writeDrawingFlowing(sheet: OpenSheet, drawing: DrawingSheet): Promise<void> {
+        const entry = this.startDrawingEntry(sheet)
+        for (const piece of drawing.pieces()) {
+            entry.push(piece, false)
+            this.throwZipFailure()
+            await this.sink.flushed()
+        }
+        this.endDrawingEntry(sheet, drawing, entry)
+    }
+
+    private startDrawingEntry(sheet: OpenSheet): NativeZipDeflate {
+        const number = ++this.drawingCount
+        sheet.record.drawingNumber = number
+        const entry = this.addEntry(`xl/drawings/drawing${number}.xml`, MEDIA_COMPRESSION_LEVEL)
+        return entry
+    }
+
+    private endDrawingEntry(sheet: OpenSheet, drawing: DrawingSheet, entry: NativeZipDeflate): void {
+        const number = sheet.record.drawingNumber as number
+        entry.push(new Uint8Array(0), true)
+        this.throwZipFailure()
+        this.addPart(`xl/worksheets/_rels/sheet${sheet.record.sheetId}.xml.rels`, sheetRelationshipsXml(number))
+        this.addPart(`xl/drawings/_rels/drawing${number}.xml.rels`, drawingRelationshipsXml(drawing.relationshipIds, media => this.mediaName(media)))
+        drawing.close()
+    }
+
+    private async writeMedia(): Promise<ImageType[]> {
+        const store = this.images
+        const types: ImageType[] = []
+        if (store === undefined || store.count === 0) return types
+        const block = new Uint8Array(MEDIA_BLOCK_LENGTH)
+        for (let media = 0; media < store.count; media++) {
+            const type = store.typeOf(media)
+            if (!types.includes(type)) types.push(type)
+            const entry = this.addEntry(`xl/media/${this.mediaName(media)}`, MEDIA_COMPRESSION_LEVEL)
+            const length = store.lengthOf(media)
+            let offset = 0
+            while (offset < length) {
+                const read = store.readBlock(media, offset, block)
+                if (read === 0) throw new Error('The temporary file of the images is shorter than expected')
+                offset += read
+                entry.push(block.subarray(0, read), offset >= length)
+                this.throwZipFailure()
+                await this.sink.flushed()
+            }
+        }
+        types.sort()
+        return types
+    }
+
+    /** Completes the open sheet. The drawing of the sheet goes to the output with back pressure. */
+    async completeSheet(): Promise<void> {
+        const sheet = this.finishSheetXml()
+        if (sheet?.drawing === undefined) return
+        try {
+            await this.writeDrawingFlowing(sheet, sheet.drawing)
+        } finally {
+            sheet.drawing.close()
+        }
+    }
+
     private closeSheet(): void {
+        const sheet = this.finishSheetXml()
+        if (sheet?.drawing === undefined) return
+        try {
+            this.writeDrawing(sheet, sheet.drawing)
+        } finally {
+            sheet.drawing.close()
+        }
+    }
+
+    private finishSheetXml(): OpenSheet | undefined {
         const sheet = this.sheet
-        if (!sheet) return
+        if (!sheet) return undefined
         if (sheet.sampleRows) this.startSheetData(sheet)
 
         this.append('</sheetData>')
@@ -571,9 +787,11 @@ export class WorkbookStreamWriter {
             this.append('</mergeCells>')
         }
         this.append(dataValidationsXml(sheet, sheet.record.rows))
-        this.append('<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>')
+        const drawingElement = sheet.drawing === undefined ? '' : '<drawing r:id="rId1"/>'
+        this.append(`<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${drawingElement}</worksheet>`)
         this.flushPending(true)
         this.sheet = undefined
+        return sheet
     }
 
     private startSheetData(sheet: OpenSheet): void {
@@ -582,6 +800,7 @@ export class WorkbookStreamWriter {
 
         const widths: (number | undefined)[] = sheet.fixedWidths ?? columnWidths(rows)
         if (sheet.rowWidths) sheet.rowWidths = widths
+        sheet.widths = widths
         let hasWidth = false
         for (const width of widths) {
             if (width !== undefined) hasWidth = true
@@ -603,9 +822,11 @@ export class WorkbookStreamWriter {
     private appendRow(cells: GridCell[], rowIndex: number): void {
         const sheet = this.currentSheet()
         if (cells.length > sheet.columnCount) sheet.columnCount = cells.length
-        const height = sheet.rowWidths
+        let height = sheet.rowWidths
             ? rowHeightForWidths(cells, sheet.rowWidths, sheet.columnOverrides, sheet.maxRowHeight)
             : rowHeight(cells, sheet.maxRowHeight)
+        const hasImages = this.images !== undefined && this.rowHasImages(cells)
+        if (hasImages) height = Math.min(Math.max(height, this.imageRowHeight(sheet, cells)), sheet.maxRowHeight)
         let xml = `<row r="${rowIndex + 1}" ht="${height}" customHeight="1">`
         for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
             const cell = cells[columnIndex]
@@ -628,6 +849,45 @@ export class WorkbookStreamWriter {
             }
         }
         this.append(xml + '</row>')
+        if (hasImages) this.anchorRowImages(sheet, cells, rowIndex, height)
+    }
+
+    private rowHasImages(cells: GridCell[]): boolean {
+        for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
+            if (cells[columnIndex].image !== undefined) return true
+        }
+        return false
+    }
+
+    private imageRowHeight(sheet: OpenSheet, cells: GridCell[]): number {
+        let height = 0
+        for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
+            const cell = cells[columnIndex]
+            const image = cell.image
+            if (image === undefined) continue
+            const boxWidth = Math.max(1, spanPixels(sheet.widths, columnIndex, cell.imageColumns ?? 1) - 2 * IMAGE_PADDING)
+            const fitted = fitWidth(image.width, image.height, boxWidth)
+            height = Math.max(height, (fitted.height + 2 * IMAGE_PADDING) * POINTS_PER_PIXEL)
+        }
+        return height
+    }
+
+    private anchorRowImages(sheet: OpenSheet, cells: GridCell[], rowIndex: number, rowHeightPoints: number): void {
+        const drawing = this.drawingOf(sheet)
+        const boxHeight = Math.max(1, rowPixels(rowHeightPoints) - 2 * IMAGE_PADDING)
+        for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
+            const cell = cells[columnIndex]
+            const image = cell.image
+            if (image === undefined) continue
+            const boxWidth = Math.max(1, spanPixels(sheet.widths, columnIndex, cell.imageColumns ?? 1) - 2 * IMAGE_PADDING)
+            const widthFitted = fitWidth(image.width, image.height, boxWidth)
+            const size = fitBox(widthFitted.width, widthFitted.height, boxWidth, boxHeight)
+            const textAlign = cell.style?.textAlign
+            const vertical = cell.style?.verticalAlign ?? sheet.columnOverrides[columnIndex]?.verticalAlign
+            const x = IMAGE_PADDING + alignedOffset(boxWidth - size.width, textAlign === 'left' ? 'start' : textAlign === 'right' ? 'end' : 'middle')
+            const y = IMAGE_PADDING + alignedOffset(boxHeight - size.height, vertical === 'top' ? 'start' : vertical === 'bottom' ? 'end' : 'middle')
+            drawing.add(cellAnchorXml(drawing.nextShapeId(), drawing.relationshipId(image.media), image.alt, sheet.widths, columnIndex, rowIndex, x, y, size))
+        }
     }
 
     private cellStyleIndex(sheet: OpenSheet, style: CellStyle | undefined, columnIndex: number): number {

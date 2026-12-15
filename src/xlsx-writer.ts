@@ -1,9 +1,13 @@
-import { FormulaValue, LinkValue } from './object-values'
+import { FormulaValue, ImageValue, LinkValue } from './object-values'
 import { Writable } from 'stream'
 import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
 import { parseHtmlRows } from './html-rows'
 import { HtmlFragment, HtmlInput } from './html-template'
 import { CellType, CellTypingOptions, CellValue } from './cell-values'
+import { requestedSize } from './drawing-part'
+import { imageSide, resolveMedia, resolveRowImages, rowHasImage } from './image-cells'
+import { ImageOptions, ImageSource, resolveImageOptions } from './image-types'
+import { parseCellReference } from './image-anchor'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
 import {
@@ -28,7 +32,7 @@ export interface SheetLayout {
     maxRowHeight?: number
 }
 
-export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout {
+export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, ImageOptions {
     /** The name of the sheet. The default is "Sheet1". */
     sheetName?: string
     /** The number of rows that the writer uses to calculate the column widths. The default is 1000. */
@@ -46,6 +50,26 @@ export interface XlsxWriteResult {
     rows: number
     /** Each sheet in tab order, with its number of rows. */
     sheets: SheetSummary[]
+    /** The number of pictures in the file. Present only when you gave the writer an image. */
+    images?: number
+    /** The number of images that the writer skipped, for example a bad image or an `<img>` that `resolveImage` did not give. Present only when you gave the writer an image. */
+    skippedImages?: number
+}
+
+/** Options for `addImage`. */
+export interface AddImageOptions {
+    /** The cell of the top left corner, for example `A1`. */
+    cell: string
+    /** The width in CSS pixels. Without width and height, the picture has its natural size. */
+    width?: number
+    /** The height in CSS pixels. */
+    height?: number
+    /** The distance from the left edge of the cell, in CSS pixels. The default is 0. The writer keeps the picture inside the cell: a bigger value becomes the width of the cell. */
+    offsetX?: number
+    /** The distance from the top edge of the cell, in CSS pixels. The default is 0. The writer keeps the picture inside the cell: a bigger value becomes the height of the cell. */
+    offsetY?: number
+    /** The alternative text of the picture. The writer cuts it to 255 characters. */
+    alt?: string
 }
 
 export interface AddSheetOptions extends SheetLayout {
@@ -101,6 +125,12 @@ export interface XlsxWriter {
      * Use `formula()` and `link()` for formula and link cells. A plain object becomes JSON text, so data from users cannot make a formula.
      */
     writeObjects(objects: readonly Record<string, unknown>[], columns?: readonly ObjectColumn[]): Promise<void>
+    /**
+     * Puts a picture with a fixed size on the open sheet, for example a logo. The picture floats over the cells, and the row heights do not change.
+     * Call it after `addSheet`. Without an open sheet, the writer opens the default sheet.
+     * A bad image is skipped, or throws an `ImageError` with `onImageError: 'error'`.
+     */
+    addImage(source: ImageSource, options: AddImageOptions): Promise<void>
     /** Writes data rows from an HTML fragment that contains `<tr>` elements. */
     writeChunk(html: HtmlInput): Promise<void>
     /**
@@ -126,6 +156,12 @@ export function assertExpectedRows(expectedRows: number | undefined, maxRows: nu
 
 const ROWS_BETWEEN_FLUSHES = 256
 
+function pixelOffset(value: number | undefined, name: string): number {
+    if (value === undefined) return 0
+    if (!Number.isInteger(value) || value < 0 || value > 65535) throw new Error(`${name} must be a whole number from 0 to 65535`)
+    return value
+}
+
 function plainValue(value: unknown): CellValue {
     if (value === null || value === undefined) return null
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) return value
@@ -139,6 +175,8 @@ function objectCell(value: unknown, column: ObjectColumn): CellInput {
     if (value instanceof FormulaValue) {
         input.formula = value.formula
         input.value = value.result
+    } else if (value instanceof ImageValue) {
+        input.image = value.image
     } else if (value instanceof LinkValue) {
         input.link = value.url
         input.value = value.text
@@ -251,12 +289,29 @@ class StreamingXlsxWriter implements XlsxWriter {
         await this.guard(() => this.addRows(parseHtmlRows(html)))
     }
 
+    async addImage(source: ImageSource, options: AddImageOptions): Promise<void> {
+        await this.guard(async () => {
+            if (this.closed) throw new Error('The writer is closed')
+            const position = parseCellReference(options.cell)
+            const width = imageSide(options.width, 'width')
+            const height = imageSide(options.height, 'height')
+            const offsetX = pixelOffset(options.offsetX, 'offsetX')
+            const offsetY = pixelOffset(options.offsetY, 'offsetY')
+            const store = this.writer.imageStore
+            const media = await resolveMedia(source, store, `Image at ${options.cell}`)
+            if (media === undefined) return
+            const size = requestedSize(store.widthOf(media), store.heightOf(media), width, height)
+            this.writer.placeImage(media, size, options.alt, position.column, position.row, offsetX, offsetY)
+        })
+    }
+
     async addSheet(name: string, options: AddSheetOptions = {}): Promise<void> {
         await this.guard(async () => {
             if (this.closed) throw new Error('The writer is closed')
             assertExpectedRows(options.expectedRows, this.maxRows)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
+            await this.writer.completeSheet()
             const layout = sheetLayout(options, namesFirstSheet ? this.options : undefined)
             this.writer.startSheet(name, { ...layout, position: options.position })
             this.layout = new TableLayout(this.writer, this.options)
@@ -290,7 +345,12 @@ class StreamingXlsxWriter implements XlsxWriter {
         if (this.closed) throw new Error('The writer is closed')
         let rowsSinceFlush = 0
         for (const row of rows) {
-            this.layout.addRow(row)
+            if (rowHasImage(row)) {
+                if (this.closed) throw new Error('The writer is closed')
+                this.layout.addRow(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1))
+            } else {
+                this.layout.addRow(row)
+            }
             if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES) {
                 rowsSinceFlush = 0
                 await this.writer.flushed()
@@ -337,6 +397,7 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     assertExpectedRows(options.expectedRows, maxRows)
     if (options.sheetName !== undefined) assertSheetName(options.sheetName)
     assertSheetLayout(options)
+    resolveImageOptions(options)
     const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)
     return new StreamingXlsxWriter(sink, options, maxRows)
 }

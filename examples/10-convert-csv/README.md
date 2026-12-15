@@ -22,4 +22,4 @@ Output: `examples/output/10-convert-csv.xlsx` and four more files with the prefi
 - One CSV field has 32,767 characters at most. A record has 16,384 fields at most.
 - For a full sheet, use `sheetOverflow: 'newSheet'`. The default is an error.
 
-Previous: [09-read-rows](../09-read-rows/README.md)
+Previous: [09-read-rows](../09-read-rows/README.md). Next: [11-images](../11-images/README.md)

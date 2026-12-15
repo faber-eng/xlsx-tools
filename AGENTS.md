@@ -26,6 +26,12 @@ Run `npm test` and `npm run examples:check` before each commit.
 | `src/xlsx-writer.ts` | `createXlsxWriter`: the async streaming API. |
 | `src/workbook-writer.ts` | Writes the sheet XML row by row into a zip (`fflate` headers, `src/native-deflate.ts` compression). |
 | `src/style-registry.ts` | Stores each different style one time and writes `styles.xml`. |
+| `src/image-header.ts` | `ImageHeaderParser`: reads the type and size of a PNG, JPEG or GIF from its header, in chunks. Never decodes pixels. |
+| `src/image-types.ts` | Image option types, `ImageError` and its codes, the defaults of the limits. |
+| `src/image-store.ts` | `ImageStore`: streams each image to a temporary file, SHA-256 dedupe, the tables and the limits. |
+| `src/image-cells.ts` | Resolves the images of a row before the layout. Skip or throw. HTML `<img>` sources. |
+| `src/image-anchor.ts` | Parses a cell reference such as `A1` for `addImage`. |
+| `src/drawing-part.ts` | Pixel and EMU math, anchor XML, the per-sheet anchor spool, the drawing and relationship parts. |
 | `src/table-layout.ts` | Puts cells into columns. Keeps open rowspans between batches. |
 | `src/html-rows.ts` | Reads `<tr>`, `<td>` and `<th>` with the `htmlparser2` SAX parser. It does not make a DOM. |
 | `src/css-style.ts` | Reads the `style` and `class` attributes. |

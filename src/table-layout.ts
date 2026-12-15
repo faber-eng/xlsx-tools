@@ -1,5 +1,7 @@
 import { CellType, CellTypingOptions, CellValue, ColumnFormat, toGridCell } from './cell-values'
 import { linkFormula, linkStyle, listFormula, normalizeFormula, safeLink } from './cell-features'
+import { ResolvedImageCell } from './image-cells'
+import { CellImage } from './image-types'
 import { CellStyle } from './style-registry'
 import { EXCEL_MAX_ROWS, GridCell } from './workbook-writer'
 
@@ -20,6 +22,8 @@ export interface CellInput {
     listFormula?: string
     /** In a header cell with `list` or `listFormula`: the last row of the dropdown range, up to 1,048,576. The range then does not depend on the rows that you write. */
     listLastRow?: number
+    /** A picture over the cell. The picture floats over the sheet. The cell keeps its value. Only `createXlsxWriter` writes pictures. */
+    image?: CellImage
 }
 
 export interface RowInput {
@@ -66,7 +70,7 @@ function sparseCells(cells: (GridCell | undefined)[]): GridCell[] {
     const result: GridCell[] = new Array(cells.length)
     for (let index = 0; index < cells.length; index++) {
         const cell = cells[index]
-        const empty = cell === undefined || ((cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined)
+        const empty = cell === undefined || ((cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined && cell.image === undefined)
         result[index] = empty ? { value: null, omitted: true } : cell
     }
     return result
@@ -121,6 +125,11 @@ export class TableLayout {
             while (columnSpan < requestedColumns && cells[column + columnSpan] === undefined) columnSpan++
 
             const cell = row.header ? this.headerCell(input, rowIndex, column, columnSpan) : this.bodyCell(input, rowIndex, column)
+            const placed = (input as ResolvedImageCell).resolvedImage
+            if (placed !== undefined) {
+                cell.image = placed
+                cell.imageColumns = columnSpan
+            }
             cells[column] = cell
             for (let offset = 1; offset < columnSpan; offset++) {
                 const filler: GridCell = { value: '', style: cell.style }

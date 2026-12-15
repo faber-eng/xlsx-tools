@@ -86,6 +86,7 @@ The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) fo
 | [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets) | More than one sheet. Tab order. Split large data into sheets. |
 | [07-numbers-and-dates](https://github.com/faber-eng/xlsx-tools/tree/main/examples/07-numbers-and-dates) | Number, date and true/false columns with Excel formats. |
 | [10-convert-csv](https://github.com/faber-eng/xlsx-tools/tree/main/examples/10-convert-csv) | Convert between `.xlsx`, CSV and JSON. |
+| [11-images](https://github.com/faber-eng/xlsx-tools/tree/main/examples/11-images) | Pictures in cells and a logo on a sheet. |
 
 ## Speed and memory
 
@@ -914,6 +915,92 @@ await writer.writeObjects(
 - After `addSheet`, the next `writeObjects` writes a new header.
 - `writeObjects` waits for the output after each 256 rows, as `writeRows` does.
 
+## Pictures
+
+The writer puts PNG, JPEG and GIF pictures on a sheet. A picture floats over the cells. The writer anchors it to a cell, so it moves and changes size with the cell.
+
+```ts
+import { createXlsxWriter, image } from '@faber-eng/xlsx-tools'
+
+const writer = createXlsxWriter('products.xlsx', { tempDir: '/var/tmp' })
+await writer.addSheet('Products')
+await writer.addImage('logo.png', { cell: 'F1', alt: 'Company logo' })
+await writer.writeObjects([
+    { name: 'Chair', photo: image('photos/chair.jpg', { height: 60, alt: 'A chair' }) },
+    { name: 'Desk', photo: image(deskBytes) }
+])
+const result = await writer.end()
+console.log(result.images, result.skippedImages)
+```
+
+### Sources
+
+A source is one of these:
+
+- A `Uint8Array` or `Buffer`.
+- A file path.
+- A `Readable` or an async iterable of `Uint8Array`.
+- A `data:image/png;base64,...` string.
+
+Do not change a `Buffer` after you give it to the writer. The writer knows the `Buffer` object and does not read it again.
+
+### Where to put a picture
+
+- **In a cell.** Use `image(source, options)` as a value in `writeObjects`. For `writeRows`, set `image: { source, width, height, alt }` on a cell. The cell keeps its own value. Use an empty value for a cell that has only a picture.
+- **On the sheet.** `await writer.addImage(source, { cell, width, height, offsetX, offsetY, alt })` puts a picture with a fixed size at a cell, for example a logo. The row heights do not change. Call it after `addSheet`.
+- **In HTML.** An `<img>` in a `<td>` or `<th>` makes a picture. The writer reads `src`, `width`, `height` and `alt`. It uses the first `<img>` of a cell.
+
+### Size and position
+
+- A size is in CSS pixels at 96 DPI. Without a size, the picture has its natural size. With one size, the other size follows the shape of the image. With both sizes, the picture gets that shape.
+- A picture in a cell never becomes bigger. It becomes smaller to fit the width of the cell and the height of the row. It keeps its shape.
+- A row gets higher when the picture needs more room. The `maxRowHeight` limit still applies. If the row is too low for the picture, the picture becomes smaller.
+- The `textAlign` and `verticalAlign` of the cell set the position of the picture in the cell. The default is the center.
+- With `colspan`, the picture can use the width of all the spanned columns. With `rowspan`, only the first row counts.
+- With automatic column widths, a picture counts as 7 pixels for each character, up to 50 characters. With fixed widths, the picture becomes smaller to fit.
+- The writer ignores the orientation in the EXIF data of a JPEG file.
+
+### HTML images
+
+- The writer decodes only `data:` URIs. Other `src` values go to the function `resolveImage(src)`, if you set it. It returns a source, or nothing to skip the image.
+- The writer never opens a file and never uses the network for an HTML `src`. Your `resolveImage` function can do it.
+- The writer ignores the MIME type of a `data:` URI. The bytes decide the type.
+- The writer calls `resolveImage` one time for each different `src` and remembers the result, also a skip. It remembers `maxImageFiles` values of `src` at most.
+- Without `resolveImage`, the writer skips each `<img>` that is not a `data:` URI. The cell text stays. If the cell has no text, the `alt` text becomes the cell text.
+
+```ts
+const writer = createXlsxWriter('out.xlsx', {
+    resolveImage: src => src.startsWith('/photos/') ? `photos/${src.slice(8)}` : undefined
+})
+```
+
+### Bad images
+
+- The writer skips a bad image. The cell text stays, and `result.skippedImages` counts the image. An image is bad when it has a wrong header, an unsupported type (WebP, BMP, TIFF, SVG), more bytes than `maxImageBytes`, or a source that fails.
+- With `onImageError: 'error'`, a bad image stops the export with an `ImageError`. `error.code` is `BAD_IMAGE`, `UNSUPPORTED_IMAGE`, `IMAGE_TOO_LARGE` or `IMAGE_SOURCE`. An invalid option or size causes a normal `Error`.
+- The writer reads only the header of an image. It does not decode the pixels. It checks the signature, the size and the header checksum. A file with a good header and bad pixel data stays in the workbook.
+
+### Limits
+
+| Option | Default | Meaning |
+|---|---|---|
+| `maxImageBytes` | 16 MiB | The size of one image. The writer checks the length of a `data:` URI before it decodes the URI. |
+| `maxImages` | 100,000 | The pictures in the workbook, with the skipped pictures. |
+| `maxImageFiles` | 10,000 | The different images in the workbook. |
+| `maxImageTotalBytes` | 1 GiB | The bytes of the different images. The maximum is 4,000,000,000. |
+
+A workbook limit always causes an `ImageError`, also when `onImageError` is `'skip'`. The codes are `TOO_MANY_IMAGES`, `TOO_MANY_IMAGE_FILES`, `IMAGE_TOTAL_TOO_LARGE` and `TOO_MANY_ENTRIES`. The reader of this library opens a zip file with 20,000 entries at most. Each different image, each sheet and each sheet with pictures use entries. The writer stops with `TOO_MANY_ENTRIES` before it makes a file that the reader cannot open.
+
+### Memory and temporary files
+
+The writer keeps no image bytes in memory. It writes each different image one time to a temporary file with the mode `0600`. It finds equal images with SHA-256. The anchors of one sheet go to a second temporary file. The writer removes the files when the export ends, stops or fails. `tempDir` sets the folder. The default is the temporary folder of the system. The writer makes no temporary file for a workbook without pictures. The memory test writes 200,000 rows with 20,000 pictures with a heap limit of 48 MB.
+
+A picture adds about 870 bytes of XML to the file before compression. A workbook with a picture in each of 1,000,000 rows takes about 2.9 times as long as the same workbook without pictures. The peak RSS is about 12 MB higher. See `bench/images.ts`.
+
+- The reader opens these files and reads the rows. It ignores the pictures.
+- `convert`, `csvToXlsx` and the other conversions write no pictures. `convert` drops an `<img>` in HTML.
+- Pictures in cells (the Excel feature "Place in cell") are not supported. Excel 2016 to 2021 cannot show them.
+
 ## Merged cells
 
 - `colspan` and `rowspan` become merged cells in Excel.
@@ -937,7 +1024,7 @@ await writer.writeObjects(
 - **Number formats** have a maximum of 255 characters.
 - **1,048,576 merged cells in each sheet.** The writer keeps each merged cell until the end of the sheet, in 12 bytes. 1,000,000 merged cells use about 21 MB. More merged cells cause an error. Start a new sheet with `addSheet`, or use fewer `colspan` and `rowspan` cells.
 - **Formulas** have 8,192 characters at most. **Links** have 255 characters at most. **Dropdown lists** have 255 characters at most. See [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists).
-- **No images or charts.** The reader reads `.xlsx` files, Excel 97-2003 `.xls` files (BIFF8), HTML tables, SpreadsheetML 2003 files and tab-separated text. It does not read older `.xls` files, `.xlsb` files, files with a password, or text in an encoding other than UTF-8, UTF-16 and windows-1252. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
+- **No charts.** See [Pictures](#pictures) for the limits of pictures. The reader reads `.xlsx` files, Excel 97-2003 `.xls` files (BIFF8), HTML tables, SpreadsheetML 2003 files and tab-separated text. It does not read older `.xls` files, `.xlsb` files, files with a password, or text in an encoding other than UTF-8, UTF-16 and windows-1252. It gives no formula text. The library does not calculate formulas. See [Read files](#read-files) for the limits of the reader.
 
 ## Memory
 
@@ -1012,6 +1099,10 @@ flowchart TB
 ```
 
 Not planned: `.xlsb` and other old formats, writing `.xls`, chart types other than bar, line and pie, pivot tables, a formula calculation engine, and the browser.
+
+## Upgrade from 0.19
+
+Pictures are new. `XlsxWriterOptions` has the options `tempDir`, `maxImageBytes`, `maxImages`, `maxImageFiles`, `maxImageTotalBytes`, `onImageError` and `resolveImage`. `CellInput` has `image`. `XlsxWriter` has `addImage`. `XlsxWriteResult` has `images` and `skippedImages` when you gave the writer an image. A workbook without pictures does not change. The output is byte for byte the same. An `<img>` in the HTML of `writeRows`, `writeChunk` and `writeHeader` now makes a picture when its `src` is a `data:` URI or `resolveImage` gives an image. Before, the writer ignored it.
 
 ## Upgrade from 0.18
 

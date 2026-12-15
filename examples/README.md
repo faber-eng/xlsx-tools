@@ -36,6 +36,7 @@ The examples import from `../../index`. In your application, import from `@faber
 | [08-formulas-links-lists](08-formulas-links-lists/README.md) | `writeObjects`, formulas, links and dropdown lists. |
 | [09-read-rows](09-read-rows/README.md) | Read an `.xlsx` file row by row with flat memory. |
 | [10-convert-csv](10-convert-csv/README.md) | Convert between `.xlsx`, CSV and JSON with flat memory. |
+| [11-images](11-images/README.md) | Pictures in cells and a logo on a sheet. |
 
 ## The sample data
 

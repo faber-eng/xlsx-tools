@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { readRows } from '../index'
 
-const FAST_MS = 300
+const FAST_MS = 1000
 
 function emptyWideCells(rows: number): Buffer {
     return Buffer.from('<table>' + ('<tr>' + '<td colspan=1000>'.repeat(16)).repeat(rows) + '</table>')

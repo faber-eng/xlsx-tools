@@ -625,12 +625,12 @@ for (const mode of ['fast', 'slow'] as const) {
 }
 
 test('HTML: far-right cells keep the queue under the cell budget', () => {
-    assert.equal(runChild(memoryFile('far-right.html')).rows, 20000)
+    assert.equal(runChild(memoryFile('far-right.html'), 'fast', 64).rows, 20000)
     assert.equal(runChild(memoryFile('colspan.html')).rows, 20000)
 })
 
 test('SpreadsheetML: ss:Index 16384 rows keep the queue under the cell budget', () => {
-    assert.equal(runChild(memoryFile('far-right.xml')).rows, 20000)
+    assert.equal(runChild(memoryFile('far-right.xml'), 'fast', 64).rows, 20000)
 })
 
 test('HTML: 10^6 tiny cells in 10^5 rows read with flat memory', () => {

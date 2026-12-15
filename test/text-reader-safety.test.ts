@@ -626,7 +626,7 @@ for (const mode of ['fast', 'slow'] as const) {
 
 test('HTML: far-right cells keep the queue under the cell budget', () => {
     assert.equal(runChild(memoryFile('far-right.html'), 'fast', 128).rows, 20000)
-    assert.equal(runChild(memoryFile('colspan.html')).rows, 20000)
+    assert.equal(runChild(memoryFile('colspan.html'), 'fast', 128).rows, 20000)
 })
 
 test('SpreadsheetML: ss:Index 16384 rows keep the queue under the cell budget', () => {

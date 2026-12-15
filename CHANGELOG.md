@@ -24,6 +24,13 @@ Each version has these sections when they apply:
 - Example `12-charts`. The script `test/excel/check-charts.ps1` opens each chart type in Excel and checks the repair log, the chart type and the number of points. It does not run with `npm test`.
 - Tests: 1,000,000 rows with 4 charts run with a 48 MB heap and the time and the peak RSS do not change.
 
+### Fixed
+
+- A sheet name could hold a control character, a lone surrogate, U+FFFE or U+FFFF. The XML writer removes these characters, so two sheets could get the same name, Excel could not open the file, and a chart could point at the wrong sheet. This error is older than charts. `addSheet`, `startSheet` and the `sheetName` option now refuse such a name with an error.
+- The check of the 20,000 entry budget ran only for a workbook with pictures. A workbook with charts and no pictures could get more entries than the reader of this library opens. The writer now checks the budget at each new sheet and throws `WorkbookLimitError` before it writes a file that its own reader refuses.
+- The writer kept the full column list of each finished sheet, so memory grew with each sheet. It now keeps only a map from key to column index, and the keys of all closed sheets together are limited to 1,048,576 characters (each key also counts one more). Past the limit, the writer does not store the keys of more sheets, and `addChart` with such a `{ key }` throws `BAD_RANGE`. Use a column letter then.
+- A second `writeObjects` call on one sheet with a different column list could change the column that `{ key }` meant. A key now means the column where it was first placed. If a later call places the same key in another column, `addChart` with that key throws `BAD_RANGE`. Use a column letter then.
+
 ### Changed
 
 - A workbook without charts does not change. The output is byte for byte the same as in 0.20.1, also with pictures.

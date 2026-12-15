@@ -219,7 +219,7 @@ Rules:
 
 - Each sheet has its own header, column widths, merged cells and row limit. All sheets use the same styles.
 - Write each sheet completely before you start the next sheet. You cannot go back to an earlier sheet.
-- Each sheet name must be different. Upper case and lower case letters count as the same.
+- Each sheet name must be different. Upper case and lower case letters count as the same. A name cannot hold a control character, a lone surrogate, U+FFFE or U+FFFF.
 - If you call `addSheet` before the first row, it names the first sheet.
 - A `rowspan` that is open at `addSheet` stops at the last row of its sheet.
 - An error in `addSheet`, for example a name that is already used, stops the export and removes the partial file.
@@ -1060,7 +1060,7 @@ await writer.end()
 
 - A column letter, for example `'B'`. The chart uses all data rows of the data sheet. The writer sets the last row when the data sheet closes, so you do not need to know the row count.
 - A range of one column or one row, for example `'B2:B13'` or `'B3:E3'`. Use capital letters and no sheet name. A range of more than one column and more than one row causes an error.
-- `{ key: 'revenue' }`. This is the column of that `writeObjects` key. Call `writeObjects` first.
+- `{ key: 'revenue' }`. This is the column of that `writeObjects` key. Call `writeObjects` first. A key means the column where it was first placed. If a later `writeObjects` call on the same sheet places the key in another column, the key is ambiguous and causes `BAD_RANGE`. The writer keeps the keys of all finished sheets together up to 1,048,576 characters (each key also counts one more). Past this limit, a key of a later sheet causes `BAD_RANGE`. Use a column letter then.
 
 The name of a series is the last header cell of its column, when the sheet has header rows. Set `name` to use your own text. A range has no automatic name.
 
@@ -1080,7 +1080,7 @@ A `ChartError` has a `code`. The error stops the export, like other errors of th
 
 | Code | Cause |
 |---|---|
-| `BAD_RANGE` | A range is not a column or a range of one row or one column, or it is outside the sheet. Also a `{ key }` that the data sheet does not have. |
+| `BAD_RANGE` | A range is not a column or a range of one row or one column, or it is outside the sheet. Also a `{ key }` that the data sheet does not have, that is in more than one column, or that the writer did not store (key limit). |
 | `BAD_SHEET` | `dataSheet` does not exist. |
 | `BAD_OPTION` | A wrong value, for example an unknown `type`, a text of more than 255 characters, or a color that is not `#RRGGBB`. |
 | `TOO_MANY_SERIES` | More than 255 series, or a pie chart without exactly one series. |
@@ -1088,7 +1088,7 @@ A `ChartError` has a `code`. The error stops the export, like other errors of th
 
 ### Limits and memory
 
-- A chart is one more zip entry. Each sheet with charts also has a drawing and two relationship parts. The reader of this library opens at most 20,000 entries, and `TOO_MANY_CHARTS` stops the writer before that limit.
+- A chart is one more zip entry. Each sheet with charts also has a drawing and two relationship parts. The reader of this library opens at most 20,000 entries. `TOO_MANY_CHARTS` stops the writer before that limit, and each new sheet is also checked: `addSheet` throws `WorkbookLimitError` when the file would have more entries.
 - A chart and a picture on the same sheet share one drawing.
 - Each chart waits in memory as a small description until its sheet closes. The writer writes the chart part at that time. A test with 1,000,000 rows and 4 charts runs with a 48 MB heap. The time and the peak RSS are the same as for the file without charts.
 - The reader ignores charts. `readRows` gives the same rows with and without charts.

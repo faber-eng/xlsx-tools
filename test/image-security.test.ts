@@ -169,10 +169,16 @@ async function writeTextRows(writer: ReturnType<typeof createXlsxWriter>, rows: 
 
 test('the output never passes the zip limit: the writer fails with a LIMIT error', async () => {
     const fullSink = new CollectingWritable()
-    await writeTextRows(createXlsxWriter(fullSink), 4000)
-    const full = fullSink.bytes
     const sameSink = new CollectingWritable()
-    await writeTextRows(createXlsxWriter(sameSink, limitedOptions(full.length)), 4000)
+    const realNow = Date.now
+    Date.now = () => 1700000000000
+    try {
+        await writeTextRows(createXlsxWriter(fullSink), 4000)
+        await writeTextRows(createXlsxWriter(sameSink, limitedOptions(fullSink.bytes.length)), 4000)
+    } finally {
+        Date.now = realNow
+    }
+    const full = fullSink.bytes
     assert.deepEqual(sameSink.bytes, full)
     const smaller = new CollectingWritable()
     const writer = createXlsxWriter(smaller, limitedOptions(full.length - 1))

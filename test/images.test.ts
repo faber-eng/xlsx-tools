@@ -562,3 +562,65 @@ test('the old convert functions keep HTML images out of the file', async () => {
     const files = Object.keys(unzipSync(bytes))
     assert.ok(!files.some(name => name.includes('media') || name.includes('drawing')))
 })
+
+function pictureExtents(bytes: Buffer): { cx: number, cy: number }[] {
+    const drawing = strFromU8(unzipSync(bytes)['xl/drawings/drawing1.xml'])
+    const result: { cx: number, cy: number }[] = []
+    const pattern = /<a:ext cx="(\d+)" cy="(\d+)"\/>/g
+    for (let match = pattern.exec(drawing); match !== null; match = pattern.exec(drawing)) result.push({ cx: Number(match[1]), cy: Number(match[2]) })
+    return result
+}
+
+const MAX_EXTENT = 27273042316900
+
+test('a picture extent stays inside the DrawingML maximum when one side comes from the aspect ratio', async () => {
+    const tall = buildPng(1, 65535)
+    const { bytes } = await build({}, async writer => {
+        await writer.addSheet('Logo')
+        await writer.addImage(tall, { cell: 'A1', width: 65535 })
+        await writer.writeRows([cellImageRow(tall, { width: 65535 })])
+    })
+    const extents = pictureExtents(bytes)
+    assert.ok(extents.length >= 2)
+    for (const extent of extents) {
+        assert.ok(extent.cx <= MAX_EXTENT && extent.cy <= MAX_EXTENT, `extent ${extent.cx} x ${extent.cy}`)
+    }
+    assert.equal(extents[0].cy, 65535 * 9525)
+})
+
+test('requestedSize clamps each side to 65,535 pixels without a ratio correction', () => {
+    assert.deepEqual(requestedSize(1, 65535, 65535, undefined), { width: 65535, height: 65535 })
+    assert.deepEqual(requestedSize(65535, 1, undefined, 65535), { width: 65535, height: 65535 })
+    assert.deepEqual(requestedSize(10, 20, 65535, 65535), { width: 65535, height: 65535 })
+    assert.deepEqual(requestedSize(10, 20, 30, undefined), { width: 30, height: 60 })
+})
+
+test('two writers with one shared Buffer, running at the same time, each place the right picture', async () => {
+    const shared = colorPng(7, 5, 1)
+    const other = colorPng(9, 9, 2)
+    const run = async (first: boolean): Promise<Buffer> => {
+        const sink = new CollectingWritable()
+        const writer = createXlsxWriter(sink, { tempDir: tempFolder() })
+        await writer.addSheet('S')
+        if (first) await writer.addImage(shared, { cell: 'A1' })
+        else await writer.addImage(other, { cell: 'A1' })
+        await writer.addImage(shared, { cell: 'C1' })
+        if (first) await writer.addImage(other, { cell: 'E1' })
+        await writer.end()
+        return sink.bytes
+    }
+    const [firstBytes, secondBytes] = await Promise.all([run(true), run(false)])
+    for (const bytes of [firstBytes, secondBytes]) {
+        const entries = unzipSync(bytes)
+        const drawing = strFromU8(entries['xl/drawings/drawing1.xml'])
+        const relationships = strFromU8(entries['xl/drawings/_rels/drawing1.xml.rels'])
+        const embeds = [...drawing.matchAll(/r:embed="(rId\d+)"/g)].map(match => match[1])
+        const sharedAnchor = drawing.indexOf('<xdr:col>2</xdr:col>')
+        assert.ok(sharedAnchor > 0)
+        const sharedEmbed = /r:embed="(rId\d+)"/.exec(drawing.slice(sharedAnchor))?.[1]
+        const target = new RegExp(`Id="${sharedEmbed}"[^>]*Target="\\.\\./media/([^"]+)"|Target="\\.\\./media/([^"]+)"[^>]*Id="${sharedEmbed}"`).exec(relationships)
+        const name = target?.[1] ?? target?.[2]
+        assert.ok(name && embeds.length >= 2)
+        assert.deepEqual(Buffer.from(entries[`xl/media/${name}`]), shared)
+    }
+})

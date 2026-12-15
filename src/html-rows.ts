@@ -2,6 +2,7 @@ import { Parser } from 'htmlparser2'
 import { isCellType } from './cell-values'
 import { parseCellStyle } from './css-style'
 import { HtmlInput } from './html-template'
+import { HtmlImageSource, ImageSource, MAX_IMAGE_SIDE } from './image-types'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput } from './table-layout'
 import { MAX_CELL_TEXT_LENGTH } from './workbook-writer'
@@ -10,6 +11,7 @@ interface CellDraft {
     text: string
     attributes: Record<string, string>
     link?: string
+    image?: Record<string, string>
 }
 
 interface RowDraft {
@@ -52,6 +54,14 @@ function appendCellText(current: string, text: string): string {
     return current + added.slice(0, MAX_CELL_TEXT_LENGTH - current.length)
 }
 
+function imageSide(text: string | undefined): number | undefined {
+    if (text === undefined) return undefined
+    const match = /^\s*(\d{1,5})(?:px)?\s*$/i.exec(text)
+    if (!match) return undefined
+    const side = parseInt(match[1], 10)
+    return side >= 1 && side <= MAX_IMAGE_SIDE ? side : undefined
+}
+
 function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined): CellInput {
     const attributes = draft.attributes
     const type = attributes['data-type']?.trim().toLowerCase()
@@ -66,6 +76,10 @@ function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined): CellInp
     const formula = attributes['data-formula']
     if (formula !== undefined) input.formula = formula
     if (draft.link !== undefined) input.link = draft.link
+    const image = draft.image
+    if (image !== undefined) {
+        input.image = { source: new HtmlImageSource(image.src) as unknown as ImageSource, width: imageSide(image.width), height: imageSide(image.height), alt: image.alt }
+    }
     const list = attributes['data-list']
     if (list !== undefined) {
         const items = list.split(',')
@@ -96,6 +110,10 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
             }
             if (name === 'a' && cell && tableDepth === cellTableDepth) {
                 if (cell.link === undefined && attributes.href !== undefined) cell.link = attributes.href
+                return
+            }
+            if (name === 'img' && cell && tableDepth === cellTableDepth) {
+                if (cell.image === undefined && attributes.src !== undefined && attributes.src.trim() !== '') cell.image = attributes
                 return
             }
             if (tableDepth !== 1 || cell) return

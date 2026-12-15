@@ -15,7 +15,7 @@ const FINAL_EMPTY_BLOCK = new Uint8Array([3, 0])
 export class NativeZipDeflate extends ZipPassThrough {
     private checksum = 0
 
-    constructor(filename: string) {
+    constructor(filename: string, private readonly level = COMPRESSION_LEVEL) {
         super(filename)
         this.compression = DEFLATE_METHOD
     }
@@ -35,7 +35,7 @@ export class NativeZipDeflate extends ZipPassThrough {
     protected process(chunk: Uint8Array<ArrayBuffer>, final: boolean): void {
         try {
             if (chunk.length > 0) {
-                const compressed = zlib.deflateRawSync(chunk, { level: COMPRESSION_LEVEL, finishFlush: zlib.constants.Z_SYNC_FLUSH })
+                const compressed = zlib.deflateRawSync(chunk, { level: this.level, finishFlush: zlib.constants.Z_SYNC_FLUSH })
                 this.ondata(null, new Uint8Array(compressed.buffer as ArrayBuffer, compressed.byteOffset, compressed.byteLength), false)
             }
             if (final) this.ondata(null, FINAL_EMPTY_BLOCK, true)

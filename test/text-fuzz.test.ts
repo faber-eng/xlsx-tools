@@ -16,7 +16,9 @@ const INSERTIONS = [
     '<Row ss:Index="1048576">', '<Cell ss:Index="16384">', '<Worksheet ss:Name="x">', '<!DOCTYPE x [<!ENTITY a "b">]>', '\u0000',
     '<Table>', '</Table>', '<Data ss:Type="Number">', '<Row ss:Span="99999">', '<Cell ss:MergeAcross="99999">', '<td x:num="1e999" class=t>', '</td>',
     '<textarea>', '<![if x]>', '<?php ', '"', "'", '\t', '\r\n', '<br>', '<th colspan=0 rowspan=-1>', '<Style ss:ID="a" ss:Parent="a">',
-    '<NumberFormat ss:Format="[h]:mm">', '<Visible>SheetHidden</Visible>'
+    '<NumberFormat ss:Format="[h]:mm">', '<Visible>SheetHidden</Visible>',
+    '<Cell ss:Formula="=R[-9999999]C+RC[20000]+R[', '<Cell ss:Formula="=SUM(R[1]C:R[2]C)" ss:ArrayRange="R[0]C:R[2]C">', ' ss:ArrayRange="R[-1]C"', ' ss:Formula="="',
+    ' ss:Formula="=R[-1]C[-1]&quot;R1C1&apos;!RC:"', ' ss:Formula="=R[R[R[C[C[[[[$$$$"'
 ]
 const CHARSET_LABELS = ['utf-8', 'windows-1252', 'latin1', 'utf-16', 'utf-16be', 'shift_jis', 'gbk', 'x-unknown', 'iso-8859-2', '']
 const BYTE_ORDER_MARKS = [Buffer.from([0xff, 0xfe]), Buffer.from([0xfe, 0xff]), Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from([0xff, 0xfe, 0, 0]), Buffer.from([0, 0, 0xfe, 0xff])]
@@ -46,6 +48,11 @@ interface Seed {
     bytes: Buffer
 }
 
+const FORMULA_SPREADSHEETML = '<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="F"><Table>'
+    + '<Row><Cell><Data ss:Type="Number">1</Data></Cell><Cell ss:Formula="=RC[-1]*2"><Data ss:Type="Number">2</Data></Cell><Cell ss:Index="5" ss:Formula="=SUM(R[-1]C[-4]:R[1]C[-2])+R2C3+R[1]+C[-1]"><Data ss:Type="Number">3</Data></Cell></Row>'
+    + '<Row><Cell ss:Formula="=&quot;R1C1&quot;&amp;&apos;My Sheet&apos;!R[-1]C&amp;LOG10(RC)"><Data ss:Type="String">R1C1x</Data></Cell><Cell ss:Formula="=R[-1]C" ss:ArrayRange="RC:R[1]C"/><Cell ss:MergeAcross="2" ss:Formula="=Sheet2!R[1]C[1]"/></Row>'
+    + '</Table></Worksheet></Workbook>'
+
 function buildSeeds(): Seed[] {
     const seeds: Seed[] = []
     const skip = ['.xlsx']
@@ -65,6 +72,7 @@ function buildSeeds(): Seed[] {
     const end = big.indexOf('</Worksheet>', start) + '</Worksheet>'.length
     seeds.push({ name: 'excel-2003-small.xml', bytes: Buffer.from(big.substring(0, start) + big.substring(end)) })
     seeds.push({ name: 'small-html', bytes: Buffer.from('<html><head><meta charset="utf-8"><style>.t{mso-number-format:"\\@"}</style></head><body><table><tr><td class=t>007<td x:num="5">5<tr><td colspan=2 rowspan=2>a<br>b</table><table><tr><td>&amp;&#65;&bogus;</td></tr></table></body></html>') })
+    seeds.push({ name: 'formulas-spreadsheetml', bytes: Buffer.from(FORMULA_SPREADSHEETML) })
     seeds.push({ name: 'small-tsv', bytes: Buffer.from('a\tb\tc\n1\t"x\ty"\t2021-03-15\n\n007\tTRUE\t1.5\n') })
     return seeds
 }
@@ -150,6 +158,11 @@ async function exercise(bytes: Buffer, label: string): Promise<ExerciseTimes> {
                 }
                 try {
                     for await (const _object of workbook.objects(sheet)) {}
+                } catch (error) {
+                    expectOnlyReadError(error, label)
+                }
+                try {
+                    for await (const _row of workbook.rows(sheet, { formulas: true })) outcomes.set('formula-row', (outcomes.get('formula-row') ?? 0) + 1)
                 } catch (error) {
                     expectOnlyReadError(error, label)
                 }

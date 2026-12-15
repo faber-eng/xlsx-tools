@@ -1,9 +1,16 @@
 import { CellValue } from './cell-values'
 import { CellImage, ImageSource } from './image-types'
 
+/**
+ * A formula cell. The reader gives it with `formulas: true`, and `writeObjects` and `writeRows` write it as a live formula.
+ * `formula` has no leading `=`. `result` is the saved value. `array` is the range of an array formula, for example `C2:C4`.
+ */
 export class FormulaValue {
-    constructor(readonly formula: string, readonly result: CellValue = null) {}
+    constructor(readonly formula: string, readonly result: CellValue = null, readonly array?: string) {}
 }
+
+/** A cell value that the reader gives with `formulas: true`. */
+export type ReadCellValue = CellValue | FormulaValue
 
 export class LinkValue {
     constructor(readonly url: string, readonly text: CellValue = null) {}

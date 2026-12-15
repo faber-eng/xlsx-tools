@@ -1,6 +1,7 @@
 import { Readable } from 'stream'
 import { StringDecoder } from 'string_decoder'
 import { CellValue, DateTimeZone } from './cell-values'
+import { FormulaValue, ReadCellValue } from './object-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
 import { RowQueue, yieldQueued } from './row-queue'
@@ -77,6 +78,16 @@ export interface OpenWorkbookOptions {
     maxCells?: number
 }
 
+/** Options of the rows of one sheet. They are not part of `ReadOptions`, so the conversions never read formulas. */
+export interface FormulaReadOptions {
+    /**
+     * With true, a formula cell of an .xlsx sheet gives a `FormulaValue` with the formula text (no leading `=`), the saved result, and for an array formula the range.
+     * A cell of a data table gives its result. Other formats ignore the option. The default is false.
+     * A shared formula can make a cell text 5 times longer than the master text. All formula text counts against `maxTextChars`.
+     */
+    formulas?: boolean
+}
+
 export interface ReadRowsOptions extends ReadOptions, OpenWorkbookOptions {
     /** The sheet name or the zero-based sheet index. The default is the first sheet. */
     sheet?: string | number
@@ -87,14 +98,14 @@ export interface ReadObjectsOptions extends ReadRowsOptions {
     headerRow?: number
 }
 
-export interface ReadRow {
+export interface ReadRow<V extends ReadCellValue = CellValue> {
     /** The row number in Excel, from 1. */
     number: number
     /** The cell values. Index 0 is column A. A row has no trailing empty cells. */
-    values: CellValue[]
+    values: V[]
 }
 
-export type ReadObject = Record<string, CellValue>
+export type ReadObject<V extends ReadCellValue = CellValue> = Record<string, V | null>
 
 export type XlsxSource = string | Buffer | Uint8Array | Readable
 
@@ -102,7 +113,13 @@ export interface XlsxWorkbook {
     /** The file format that the reader found from the first bytes of the file. */
     readonly format: WorkbookFormat
     readonly sheets: readonly SheetInfo[]
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: true }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: false }): AsyncGenerator<ReadRow, void, undefined>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: boolean }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
     rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: true }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: false }): AsyncGenerator<ReadObject, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
     objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): AsyncGenerator<ReadObject, void, undefined>
     close(): Promise<void>
 }
@@ -206,6 +223,8 @@ export function validateReadOptions(options: ReadOptions): number {
     if (options.dateTimeZone !== undefined && options.dateTimeZone !== 'local' && options.dateTimeZone !== 'utc') {
         throw new TypeError('dateTimeZone must be "local" or "utc"')
     }
+    const formulas = (options as FormulaReadOptions).formulas
+    if (formulas !== undefined && typeof formulas !== 'boolean') throw new TypeError('formulas must be true or false')
     return limit
 }
 
@@ -306,7 +325,11 @@ class WorkbookReader implements XlsxWorkbook {
         return this.styles
     }
 
-    async *rows(sheet?: string | number, options: ReadOptions = {}): AsyncGenerator<ReadRow, void, undefined> {
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: true }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: false }): AsyncGenerator<ReadRow, void, undefined>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: boolean }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+    rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined>
+    async *rows(sheet?: string | number, options: ReadOptions & FormulaReadOptions = {}): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
         if (this.registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
         const limit = validateReadOptions(options)
         const index = resolveSheetIndex(this.sheets, sheet)
@@ -329,7 +352,8 @@ class WorkbookReader implements XlsxWorkbook {
             dateStyles: styles?.dateStyles,
             date1904: this.date1904,
             dateTimeZone: options.dateTimeZone ?? 'local',
-            blankRows: options.blankRows === true
+            blankRows: options.blankRows === true,
+            formulas: options.formulas === true
         }
         const handler = new SheetRowsHandler(conversion)
         const scanner = new XmlScanner(handler, part)
@@ -352,7 +376,11 @@ class WorkbookReader implements XlsxWorkbook {
         }
     }
 
-    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } = {}): AsyncGenerator<ReadObject, void, undefined> {
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: true }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: false }): AsyncGenerator<ReadObject, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+    objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): AsyncGenerator<ReadObject, void, undefined>
+    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } & FormulaReadOptions = {}): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined> {
         const keyed = keyedRows(this.rows(sheet, options), options.headerRow)
         try {
             for await (const row of keyed) yield objectOf(row.keys, row.values)
@@ -382,7 +410,7 @@ class WorkbookReader implements XlsxWorkbook {
     }
 }
 
-async function* settle(scanner: XmlScanner, queue: RowQueue): AsyncGenerator<ReadRow, void, undefined> {
+async function* settle(scanner: XmlScanner, queue: RowQueue<ReadCellValue>): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
     for (;;) {
         yield* yieldQueued(queue)
         queue.drain()
@@ -391,16 +419,16 @@ async function* settle(scanner: XmlScanner, queue: RowQueue): AsyncGenerator<Rea
     }
 }
 
-export interface KeyedRow {
+export interface KeyedRow<V extends ReadCellValue = CellValue> {
     keys: string[]
-    values: CellValue[]
+    values: V[]
 }
 
 /**
  * Takes the header row from `rows` and yields each next row that has a value with the keys of the header.
  * `keys` is the same array for all rows. The conversion to JSON uses it to keep the order of the keys.
  */
-export async function* keyedRows(rows: AsyncGenerator<ReadRow, void, undefined>, headerRow?: number): AsyncGenerator<KeyedRow, void, undefined> {
+export async function* keyedRows<V extends ReadCellValue = CellValue>(rows: AsyncGenerator<ReadRow<V>, void, undefined>, headerRow?: number): AsyncGenerator<KeyedRow<V>, void, undefined> {
     if (headerRow !== undefined && (!Number.isInteger(headerRow) || headerRow < 1)) {
         throw new TypeError('headerRow must be a row number of 1 or more')
     }
@@ -423,20 +451,21 @@ export async function* keyedRows(rows: AsyncGenerator<ReadRow, void, undefined>,
     }
 }
 
-function hasValue(values: CellValue[]): boolean {
+function hasValue(values: ReadCellValue[]): boolean {
     for (let index = 0; index < values.length; index++) {
         if (values[index] !== null) return true
     }
     return false
 }
 
-function headerText(value: CellValue): string {
+function headerText(value: ReadCellValue): string {
+    if (value instanceof FormulaValue) return headerText(value.result)
     if (value === null) return ''
     if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString()
     return String(value)
 }
 
-function headerKeys(values: CellValue[]): string[] {
+function headerKeys(values: ReadCellValue[]): string[] {
     const keys: string[] = []
     const used = new Set<string>()
     const nextSuffix = new Map<string, number>()
@@ -456,8 +485,8 @@ function headerKeys(values: CellValue[]): string[] {
     return keys
 }
 
-export function objectOf(keys: string[], values: CellValue[]): ReadObject {
-    const object: ReadObject = {}
+export function objectOf<V extends ReadCellValue = CellValue>(keys: string[], values: V[]): ReadObject<V> {
+    const object: ReadObject<V> = {}
     for (let index = 0; index < keys.length; index++) {
         const value = index < values.length ? values[index] : null
         if (keys[index] === '__proto__') {
@@ -543,7 +572,11 @@ class CellLimitedWorkbook implements XlsxWorkbook {
         return this.inner.sheets
     }
 
-    async *rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined> {
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: true }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: false }): AsyncGenerator<ReadRow, void, undefined>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: boolean }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+    rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined>
+    async *rows(sheet?: string | number, options?: ReadOptions & FormulaReadOptions): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
         const rows = this.inner.rows(sheet, options)
         try {
             for await (const row of rows) {
@@ -558,7 +591,11 @@ class CellLimitedWorkbook implements XlsxWorkbook {
         }
     }
 
-    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } = {}): AsyncGenerator<ReadObject, void, undefined> {
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: true }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: false }): AsyncGenerator<ReadObject, void, undefined>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+    objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): AsyncGenerator<ReadObject, void, undefined>
+    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } & FormulaReadOptions = {}): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined> {
         const keyed = keyedRows(this.rows(sheet, options), options.headerRow)
         try {
             for await (const row of keyed) yield objectOf(row.keys, row.values)
@@ -572,8 +609,12 @@ class CellLimitedWorkbook implements XlsxWorkbook {
     }
 }
 
-/** Streams the rows of one sheet. The file closes when the loop ends, breaks or fails. */
-export async function* readRows(source: XlsxSource, options: ReadRowsOptions = {}): AsyncGenerator<ReadRow, void, undefined> {
+/** Streams the rows of one sheet. The file closes when the loop ends, breaks or fails. With `formulas: true` a formula cell is a `FormulaValue`. */
+export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: true }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: false }): AsyncGenerator<ReadRow, void, undefined>
+export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: boolean }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
+export function readRows(source: XlsxSource, options?: ReadRowsOptions): AsyncGenerator<ReadRow, void, undefined>
+export async function* readRows(source: XlsxSource, options: ReadRowsOptions & FormulaReadOptions = {}): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
     const workbook = await openWorkbook(source, options)
     try {
         yield* workbook.rows(options.sheet, options)
@@ -582,8 +623,12 @@ export async function* readRows(source: XlsxSource, options: ReadRowsOptions = {
     }
 }
 
-/** Streams the rows of one sheet as objects. The keys come from the header row. */
-export async function* readObjects(source: XlsxSource, options: ReadObjectsOptions = {}): AsyncGenerator<ReadObject, void, undefined> {
+/** Streams the rows of one sheet as objects. The keys come from the header row. With `formulas: true` a formula cell is a `FormulaValue`. */
+export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: true }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: false }): AsyncGenerator<ReadObject, void, undefined>
+export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: boolean }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
+export function readObjects(source: XlsxSource, options?: ReadObjectsOptions): AsyncGenerator<ReadObject, void, undefined>
+export async function* readObjects(source: XlsxSource, options: ReadObjectsOptions & FormulaReadOptions = {}): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined> {
     const workbook = await openWorkbook(source, options)
     try {
         yield* workbook.objects(options.sheet, options)

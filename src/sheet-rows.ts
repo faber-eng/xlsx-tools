@@ -1,5 +1,8 @@
+import { ArrayAreas, arrayRangeProblem, parseArrayBounds } from './array-areas'
 import { CellValue, DateTimeZone } from './cell-values'
 import { RowQueue } from './row-queue'
+import { FormulaValue, ReadCellValue } from './object-values'
+import { CompiledFormula, MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength, compileFormula, compiledFormulaBytes, shiftFormula } from './formula-references'
 import { DateStyleFlags } from './read-styles'
 import { decodeEscapes, parseIsoDate, serialToDate } from './read-values'
 import { SharedStringTable } from './shared-strings'
@@ -10,6 +13,14 @@ import { columnName } from './xml'
 export const MAX_SHEET_ROWS = 1048576
 export const MAX_ROW_CELLS = 16384
 export const MAX_ROW_TEXT_CHARS = 32 * 1024 * 1024
+export const MAX_SHARED_FORMULAS = 65536
+export const MAX_SHARED_FORMULA_BYTES = 33554432
+
+const FORMULA_NONE = 0
+const FORMULA_PLAIN = 1
+const FORMULA_SHARED = 2
+const FORMULA_ARRAY = 3
+const MAX_SHARED_INDEX = 2147483647
 
 export interface TextBudget {
     limit: number
@@ -27,6 +38,58 @@ export interface RowConversion {
     date1904: boolean
     dateTimeZone: DateTimeZone
     blankRows: boolean
+    formulas?: boolean
+}
+
+interface SharedFormula {
+    row: number
+    column: number
+    compiled: CompiledFormula
+    lastRow: number
+    bytes: number
+}
+
+/** Returns the last row of an A1 reference or range such as "C2:C4", or -1 when the text is not one. */
+function lastRowOfRange(range: string | undefined): number {
+    if (range === undefined) return -1
+    let index = 0
+    let row = -1
+    for (let part = 0; part < 2; part++) {
+        let column = 0
+        let letters = 0
+        for (; index < range.length; index++) {
+            const code = range.charCodeAt(index)
+            if (code >= 65 && code <= 90) column = column * 26 + (code - 64)
+            else if (code >= 97 && code <= 122) column = column * 26 + (code - 96)
+            else break
+            if (++letters > 3) return -1
+        }
+        let digits = 0
+        row = 0
+        for (; index < range.length; index++) {
+            const code = range.charCodeAt(index)
+            if (code < 48 || code > 57) break
+            row = row * 10 + (code - 48)
+            if (++digits > 7) return -1
+        }
+        if (letters === 0 || digits === 0 || column > MAX_COLUMN || row < 1 || row > MAX_ROW) return -1
+        if (index === range.length) return row
+        if (part === 1 || range.charCodeAt(index) !== 58) return -1
+        index++
+    }
+    return -1
+}
+
+/** Returns the number in a shared formula index, or -1 when it is not 1 to 10 decimal digits with a value of at most 2,147,483,647. */
+function parseSharedIndex(text: string | undefined): number {
+    if (text === undefined || text.length === 0 || text.length > 10) return -1
+    let value = 0
+    for (let index = 0; index < text.length; index++) {
+        const code = text.charCodeAt(index)
+        if (code < 48 || code > 57) return -1
+        value = value * 10 + (code - 48)
+    }
+    return value > MAX_SHARED_INDEX ? -1 : value
 }
 
 function parseRowNumber(text: string | undefined): number {
@@ -57,11 +120,11 @@ function columnOfReference(reference: string): number {
 export class SheetRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
-    readonly queue = new RowQueue()
+    readonly queue = new RowQueue<ReadCellValue>()
 
     private lastRow = 0
     private rowNumber = 0
-    private values: CellValue[] = []
+    private values: ReadCellValue[] = []
     private column = -1
     private cellColumn = 0
     private cellType = ''
@@ -74,8 +137,23 @@ export class SheetRowsHandler implements XmlHandler {
     private inlineText = ''
     private phoneticDepth = 0
     private rowTextChars = 0
+    private readonly formulas: boolean
+    private formulaKind = FORMULA_NONE
+    private inFormula = false
+    private formulaText = ''
+    private formulaRef: string | undefined
+    private formulaIndex: string | undefined
+    private arrayRange: string | undefined
+    private shared: Map<number, SharedFormula> | undefined
+    private sharedBytes = 0
+    private evictions: Map<number, number[]> | undefined
+    private evictedUpTo = 0
+    private pendingEvictions = 0
+    private readonly arrayAreas = new ArrayAreas()
 
-    constructor(private readonly conversion: RowConversion) {}
+    constructor(private readonly conversion: RowConversion) {
+        this.formulas = conversion.formulas === true
+    }
 
     get pauseRequested(): boolean {
         return this.queue.pauseRequested
@@ -99,6 +177,7 @@ export class SheetRowsHandler implements XmlHandler {
                 }
                 break
             case 'rPh': if (this.inInline) this.phoneticDepth++; break
+            case 'f': if (this.formulas) this.openFormula(attributes); break
         }
     }
 
@@ -109,24 +188,37 @@ export class SheetRowsHandler implements XmlHandler {
         } else if (this.inInlineText) {
             this.inlineText += text
             if (this.inlineText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
+        } else if (this.inFormula) {
+            this.formulaText += text
+            if (this.formulaText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
         }
     }
 
     close(name: string): void {
         switch (name) {
             case 'c': this.closeCell(); break
-            case 'v': this.inValue = false; this.wantsText = false; break
+            case 'v': this.inValue = false; this.updateWantsText(); break
             case 'is': this.inInline = false; break
             case 't':
                 if (this.inInlineText) {
                     this.inInlineText = false
-                    this.wantsText = false
+                    this.updateWantsText()
                 }
                 break
             case 'rPh': if (this.inInline) this.phoneticDepth--; break
             case 'row': this.closeRow(); break
+            case 'f':
+                if (this.inFormula) {
+                    this.inFormula = false
+                    this.updateWantsText()
+                }
+                break
             case 'sheetData': this.finished = true; break
         }
+    }
+
+    private updateWantsText(): void {
+        this.wantsText = this.inValue || this.inInlineText || this.inFormula
     }
 
     private textTooLong(): never {
@@ -143,6 +235,7 @@ export class SheetRowsHandler implements XmlHandler {
         this.values = []
         this.column = -1
         this.rowTextChars = 0
+        if (this.formulas) this.evict(number)
     }
 
     private closeRow(): void {
@@ -150,7 +243,7 @@ export class SheetRowsHandler implements XmlHandler {
         let length = values.length
         while (length > 0 && values[length - 1] === null) length--
         values.length = length
-        this.queue.push(this.rowNumber, values, this.conversion.blankRows ? this.rowNumber - this.lastRow - 1 : 0)
+        this.queue.push(this.rowNumber, values, this.conversion.blankRows ? this.rowNumber - this.lastRow - 1 : 0, this.rowTextChars)
         this.lastRow = this.rowNumber
         this.values = []
     }
@@ -170,27 +263,172 @@ export class SheetRowsHandler implements XmlHandler {
         this.hasValue = false
         this.valueText = ''
         this.inlineText = ''
+        this.formulaKind = FORMULA_NONE
     }
 
     private closeCell(): void {
-        if (!this.hasValue) return
-        const value = this.cellValue()
-        if (typeof value === 'string') {
-            const budget = this.conversion.text
-            if (budget !== undefined) {
-                budget.used += value.length
-                if (budget.used > budget.limit) throw textLimitError(budget.limit)
-            }
-            this.rowTextChars += value.length
-            if (this.rowTextChars > MAX_ROW_TEXT_CHARS) {
-                throw new XlsxReadError('LIMIT', `Row ${this.rowNumber} has more than ${MAX_ROW_TEXT_CHARS} characters of text`)
+        if (this.formulaKind !== FORMULA_NONE) {
+            const formula = this.resolveFormula()
+            if (formula !== undefined) {
+                if (this.arrayRange === undefined) this.checkFormulaPlace()
+                const result = this.hasValue ? this.cellValue() : null
+                if (typeof result === 'string') this.chargeText(result.length)
+                this.chargeText(formula.length)
+                this.store(new FormulaValue(formula, result, this.arrayRange))
+                return
             }
         }
+        if (!this.hasValue) return
+        const value = this.cellValue()
+        if (typeof value === 'string') this.chargeText(value.length)
+        this.store(value)
+    }
+
+    private chargeText(length: number): void {
+        const budget = this.conversion.text
+        if (budget !== undefined) {
+            budget.used += length
+            if (budget.used > budget.limit) throw textLimitError(budget.limit)
+        }
+        this.rowTextChars += length
+        if (this.rowTextChars > MAX_ROW_TEXT_CHARS) {
+            throw new XlsxReadError('LIMIT', `Row ${this.rowNumber} has more than ${MAX_ROW_TEXT_CHARS} characters of text`)
+        }
+    }
+
+    private store(value: ReadCellValue): void {
         const values = this.values
         const column = this.cellColumn
         while (values.length < column) values.push(null)
         if (column === values.length) values.push(value)
         else values[column] = value
+    }
+
+    private openFormula(attributes: XmlAttributes): void {
+        const type = attributes.get('t')
+        if (type === 'dataTable') return
+        this.inFormula = true
+        this.wantsText = true
+        this.formulaText = ''
+        this.arrayRange = undefined
+        if (type === 'shared') {
+            this.formulaKind = FORMULA_SHARED
+            this.formulaIndex = attributes.get('si')
+            this.formulaRef = attributes.get('ref')
+        } else if (type === 'array') {
+            this.formulaKind = FORMULA_ARRAY
+            this.formulaRef = attributes.get('ref')
+        } else {
+            this.formulaKind = FORMULA_PLAIN
+        }
+    }
+
+    /** Returns the formula text of the cell, or undefined when the cell gives its plain result. */
+    private resolveFormula(): string | undefined {
+        let text = this.formulaText.length === 0 ? '' : decodeEscapes(this.formulaText)
+        if (text.length > 0 && text.charCodeAt(0) === 61) text = text.substring(1)
+        if (text.length > MAX_FORMULA_CHARS) checkFormulaLength(text, MAX_FORMULA_CHARS, this.cellName())
+        this.formulaText = ''
+        const kind = this.formulaKind
+        if (kind === FORMULA_ARRAY) {
+            if (text.length === 0) return undefined
+            this.claimArrayRange()
+            this.arrayRange = this.formulaRef
+            return text
+        }
+        if (kind === FORMULA_SHARED) {
+            const index = parseSharedIndex(this.formulaIndex)
+            if (index === -1) this.badCell(`the shared formula index "${this.formulaIndex ?? ''}" is not a number`)
+            if (text.length > 0) {
+                this.registerShared(index, text)
+                return text
+            }
+            const master = this.shared?.get(index)
+            if (master === undefined) this.badCell(`it uses the shared formula ${index}, which has no master cell before it`)
+            const shifted = shiftFormula(master.compiled, this.rowNumber - master.row, this.cellColumn - master.column)
+            if (shifted.length > MAX_FORMULA_CHARS) checkFormulaLength(shifted, MAX_FORMULA_CHARS, this.cellName())
+            return shifted
+        }
+        return text.length === 0 ? undefined : text
+    }
+
+    private claimArrayRange(): void {
+        const range = this.formulaRef ?? ''
+        const shown = range.length > 40 ? range.substring(0, 40) + '...' : range
+        const bounds = parseArrayBounds(range)
+        if (bounds === undefined) this.badCell(`it has an array formula with the bad range "${shown}"`)
+        const problem = arrayRangeProblem(bounds, this.rowNumber - 1, this.cellColumn) ?? this.arrayAreas.claim(bounds)
+        if (problem !== undefined) this.badCell(`it has an array formula with the range "${shown}" that ${problem}`)
+    }
+
+    private checkFormulaPlace(): void {
+        const problem = this.arrayAreas.formulaProblem(this.rowNumber - 1, this.cellColumn)
+        if (problem !== undefined) this.badCell(`its formula ${problem}`)
+    }
+
+    private registerShared(index: number, text: string): void {
+        const compiled = compileFormula(Buffer.from(text, 'utf16le').toString('utf16le'))
+        const bytes = compiledFormulaBytes(compiled)
+        let table = this.shared
+        if (table === undefined) table = this.shared = new Map()
+        const previous = table.get(index)
+        if (previous !== undefined) {
+            this.sharedBytes -= previous.bytes
+            table.delete(index)
+        }
+        if (table.size >= MAX_SHARED_FORMULAS) {
+            throw new XlsxReadError('LIMIT', `The sheet has more than ${MAX_SHARED_FORMULAS.toLocaleString('en-US')} shared formulas at one time`)
+        }
+        if (this.sharedBytes + bytes > MAX_SHARED_FORMULA_BYTES) {
+            throw new XlsxReadError('LIMIT', `The sheet has more than ${MAX_SHARED_FORMULA_BYTES.toLocaleString('en-US')} bytes of shared formulas`)
+        }
+        const declared = lastRowOfRange(this.formulaRef)
+        const lastRow = declared === -1 ? MAX_ROW : Math.max(declared, this.rowNumber)
+        table.set(index, { row: this.rowNumber, column: this.cellColumn, compiled, lastRow, bytes })
+        this.sharedBytes += bytes
+        if (previous !== undefined && previous.lastRow === lastRow) return
+        let evictions = this.evictions
+        if (evictions === undefined) evictions = this.evictions = new Map()
+        const list = evictions.get(lastRow)
+        if (list === undefined) evictions.set(lastRow, [index])
+        else list.push(index)
+        if (++this.pendingEvictions > 2 * MAX_SHARED_FORMULAS) this.compactEvictions(table)
+    }
+
+    private compactEvictions(table: Map<number, SharedFormula>): void {
+        const evictions = new Map<number, number[]>()
+        for (const [index, entry] of table) {
+            const list = evictions.get(entry.lastRow)
+            if (list === undefined) evictions.set(entry.lastRow, [index])
+            else list.push(index)
+        }
+        this.evictions = evictions
+        this.pendingEvictions = table.size
+    }
+
+    private evict(row: number): void {
+        const evictions = this.evictions
+        const table = this.shared
+        if (evictions !== undefined && table !== undefined && evictions.size > 0) {
+            for (let last = this.evictedUpTo + 1; last < row; last++) {
+                const list = evictions.get(last)
+                if (list === undefined) continue
+                evictions.delete(last)
+                this.pendingEvictions -= list.length
+                for (let position = 0; position < list.length; position++) {
+                    const entry = table.get(list[position])
+                    if (entry !== undefined && entry.lastRow === last) {
+                        this.sharedBytes -= entry.bytes
+                        table.delete(list[position])
+                    }
+                }
+            }
+        }
+        this.evictedUpTo = row - 1
+    }
+
+    private cellName(): string {
+        return `Cell ${columnName(this.cellColumn)}${this.rowNumber}`
     }
 
     private cellValue(): CellValue {

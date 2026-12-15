@@ -16,14 +16,15 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Read formulas"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Column width,<br/>input encodings"] --> s7["7. Fill templates"]
+        s7 --> s8["8. Read .ods"] --> s9["9. Protection, comments,<br/>conditional formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6 finished
-    class s6b,s7 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b finished
+    class s6c,s7,s8,s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
@@ -43,13 +44,18 @@ flowchart TB
 - Step 4b: the reader opens HTML tables, SpreadsheetML 2003 files and tab-separated text that have the name `.xls`, in npm 0.19 and Go 0.9. 1,000,000 HTML rows read in 13 seconds in npm and 6 seconds in Go, with flat memory. No DOCTYPE, no entities and no external files. A security review found problems. Fixes for all of them are in npm 0.19.2 and Go 0.9. The limit `maxCells` protects servers.
 - Step 5: images in cells and logos on a sheet, in npm 0.20 and Go 0.10. Image bytes go to a temp file, so memory stays flat. The reader looks only at the PNG, JPEG or GIF header. Two security reviews and fuzz tests found problems. Fixes for all of them are in npm 0.20.1 and Go 0.10.
 - Step 6: column, bar, line and pie charts from cell ranges, in npm 0.21. A chart only refers to cells, so memory stays flat. 1,000,000 rows with 4 charts take the same time and memory as the file without charts. The file has no cached values, so macOS Quick Look and Numbers show an empty chart. Go v0.11.0 has the same charts.
+- Step 6b: reading formulas, in npm 0.22. The option `formulas: true` gives each formula cell as `{ formula, result }` for `.xlsx` and SpreadsheetML, with shared and array formulas. `writeRows` and `writeObjects` write them back. Without the option, speed and output do not change. The conversions and the command line keep the results only. Go follows.
 
 ## Next steps
 
 | Step | What | Why |
 |---|---|---|
-| 6b. Read formulas | The option `formulas: true` gives each formula cell as `{ formula, result }`. `.xlsx` and SpreadsheetML first, `.xls` later. | A copy of a sheet or a template must keep live formulas |
+| 6c. Column width and input encodings | Automatic column width from the content. Input encodings: Japanese Shift_JIS and EUC-JP, Chinese GBK, GB18030 and Big5, Korean EUC-KR, windows-1251 and windows-1250. | Text files from Asia and eastern Europe do not open today |
 | 7. Fill templates | Open a styled file and write rows into a marked area | Many companies make reports from a template |
+| 8. Read .ods | A streaming reader for OpenDocument spreadsheets. Until then, an `.ods` file causes a named error. | LibreOffice users save `.ods` files |
+| 9. Sheet features | Sheet protection, comments, conditional formatting and rich text | Reports need these features |
+
+After step 9: a speed pass over the JavaScript code, a review of the API, and then 1.0.0.
 
 ## Known limit of the reader
 

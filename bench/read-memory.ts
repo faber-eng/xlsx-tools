@@ -2,14 +2,15 @@ import { readRows } from '../index'
 
 const file = process.argv[2]
 const mode = process.argv[3] === 'slow' ? 'slow' : 'fast'
-const sampleEvery = 25000
+const formulas = process.argv[4] === 'formulas'
+const sampleEvery = Number(process.argv[5] ?? 25000)
 
 async function main(): Promise<void> {
     let rows = 0
     let peakHeap = 0
     const afterGc: number[] = []
     const gc = (global as { gc?: () => void }).gc
-    for await (const row of readRows(file)) {
+    for await (const row of readRows(file, { formulas })) {
         rows++
         if (row.values.length === 0) throw new Error('empty row')
         if (rows % 1000 === 0) peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed)

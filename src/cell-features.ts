@@ -1,3 +1,4 @@
+import { arrayRangeProblem, parseArrayBounds } from './array-areas'
 import { CellStyle } from './style-registry'
 
 export const MAX_FORMULA_LENGTH = 8192
@@ -13,6 +14,21 @@ export function normalizeFormula(formula: string, row: number): string | undefin
     if (text === '') return undefined
     assertFormulaLength(text, row)
     return text
+}
+
+const ERROR_RESULTS: ReadonlySet<string> = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!'])
+
+export function isErrorResult(value: unknown): boolean {
+    return typeof value === 'string' && ERROR_RESULTS.has(value)
+}
+
+/** Checks the range of an array formula and returns it in upper case. `row` and `column` count from 0 and name the cell that holds the formula. */
+export function normalizeArrayRange(range: string, row: number, column: number): string {
+    const bounds = parseArrayBounds(range)
+    if (bounds === undefined) throw new Error(`The array range "${range}" in row ${row + 1} is not a cell or a range such as C2:C4`)
+    const problem = arrayRangeProblem(bounds, row, column)
+    if (problem !== undefined) throw new Error(`The array range "${range}" in row ${row + 1} ${problem}`)
+    return range.toUpperCase()
 }
 
 export function assertFormulaLength(formula: string, row: number): void {

@@ -152,7 +152,7 @@ test('an array formula with a bad range fails with BAD_VALUE', async () => {
     for (const range of ranges) {
         const error = await failure(file(`<row r="2"><c r="C2"><f t="array" ref="${range}">A2</f><v>2</v></c></row>`))
         assert.equal(error.code, 'BAD_VALUE', range)
-        assert.match(error.message, /Cell C2 is not valid: it has an array formula with the bad range/)
+        assert.match(error.message, /Cell C2 is not valid: it has an array formula with/)
     }
     const missing = await failure(file('<row r="2"><c r="C2"><f t="array">A2</f><v>2</v></c></row>'))
     assert.equal(missing.code, 'BAD_VALUE')
@@ -221,4 +221,45 @@ test('formats without formulas ignore the option', async () => {
     const rows: ReadCellValue[][] = []
     for await (const row of readRows(html, { formulas: true })) rows.push(row.values)
     assert.deepEqual(rows, [[1, 'b']])
+})
+
+test('array ranges that Excel would repair fail with BAD_VALUE', async () => {
+    const cases: [string, string][] = [
+        ['<row r="4"><c r="C4"><f t="array" ref="C4:C2">1</f><v>1</v></c></row>', 'reversed range'],
+        ['<row r="2"><c r="C2"><f t="array" ref="D9">1</f><v>1</v></c></row>', 'range without the cell'],
+        ['<row r="3"><c r="C3"><f t="array" ref="C2:C4">1</f><v>1</v></c></row>', 'formula not in the top left cell'],
+        ['<row r="1"><c r="B1"><f t="array" ref="A1:B2">1</f><v>1</v></c></row>', 'formula not in the top left cell, same row'],
+        ['<row r="1"><c r="A1"><f t="array" ref="A1:XFD1048576">1</f><v>1</v></c></row>', 'more than 1,048,576 cells'],
+        ['<row r="1"><c r="C1"><f t="array" ref="C1:C3">1</f><v>1</v></c></row><row r="2"><c r="C2"><f t="array" ref="C2:C4">1</f><v>1</v></c></row>', 'overlap'],
+        ['<row r="1"><c r="C1"><f t="array" ref="C1:C3">1</f><v>1</v></c></row><row r="2"><c r="C2"><f>1+1</f><v>2</v></c></row>', 'plain formula inside'],
+        ['<row r="1"><c r="C1"><f t="array" ref="C1:D1">1</f><v>1</v></c><c r="D1"><f t="shared" si="0">1</f><v>1</v></c></row>', 'shared formula inside']
+    ]
+    for (const [xml, name] of cases) {
+        const error = await failure(file(xml))
+        assert.equal(error.code, 'BAD_VALUE', name)
+    }
+})
+
+test('values and formulas outside an array range pass', async () => {
+    const rows = await collect(file(
+        '<row r="1"><c r="C1"><f t="array" ref="C1:C2">A1:A2</f><v>1</v></c><c r="D1"><f>1+1</f><v>2</v></c></row>' +
+        '<row r="2"><c r="C2"><v>4</v></c></row>' +
+        '<row r="3"><c r="C3"><f t="array" ref="C3">1</f><v>1</v></c></row>'), { formulas: true })
+    assert.equal(formulaOf(rows[0][2]).array, 'C1:C2')
+    assert.equal(rows[1][2], 4)
+    assert.equal(formulaOf(rows[2][2]).array, 'C3')
+})
+
+test('a formula in a cell with text keeps the text of the value', async () => {
+    const inline = await collect(file('<row r="1"><c r="A1" t="inlineStr"><is><t>ab<f/>cd</t></is></c></row>'), { formulas: true })
+    assert.deepEqual(inline, [['abcd']])
+    const plain = await collect(file('<row r="1"><c r="A1" t="inlineStr"><is><t>ab<f/>cd</t></is></c></row>'), { formulas: false } as never)
+    assert.deepEqual(plain, [['abcd']])
+    const value = await collect(file('<row r="1"><c r="A1" t="str"><f>1</f><v>ab<f t="dataTable"/>cd</v></c></row>'), { formulas: true })
+    assert.deepEqual(value, [[new FormulaValue('1', 'abcd')]])
+})
+
+test('a value inside the text of a formula keeps the text of the formula', async () => {
+    const rows = await collect(file('<row r="1"><c r="A1"><f>A1<v/>+B1</f><v>1</v></c></row>'), { formulas: true })
+    assert.deepEqual(rows, [[new FormulaValue('A1+B1', 1)]])
 })

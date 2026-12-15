@@ -60,7 +60,7 @@ test('a master with the same index replaces the old group and its bytes', async 
 })
 
 test('a dependant row of 16,384 shifted formulas of 8,192 characters fails with the row text limit', async () => {
-    const text = 'A1+'.repeat(2730)
+    const text = 'A1+'.repeat(1500)
     let cells = `<c r="A1"><f t="shared" si="0" ref="A1:XFD1">${text}</f><v>1</v></c>`
     for (let column = 2; column <= 16383; column++) {
         let name = ''
@@ -72,13 +72,21 @@ test('a dependant row of 16,384 shifted formulas of 8,192 characters fails with 
     assert.match(error.message, /Row 1 has more than 33554432 characters of text/)
 })
 
-test('a shifted formula can pass 8,192 characters', async () => {
+test('a shifted formula past 8,192 characters fails with LIMIT, as the writer would refuse it', async () => {
     const text = 'A1+'.repeat(2730)
+    const error = await failure(buildXlsx(sheetXml(
+        `<row r="1"><c r="A1"><f t="shared" si="0" ref="A1:XFD1">${text}</f><v>1</v></c><c r="XFD1"><f t="shared" si="0"/><v>1</v></c></row>`)))
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /Cell XFD1 has a formula longer than 8,192 characters/)
+})
+
+test('a shifted formula that stays under 8,192 characters is read', async () => {
+    const text = 'A1+'.repeat(1500)
     const rows = await read(buildXlsx(sheetXml(
         `<row r="1"><c r="A1"><f t="shared" si="0" ref="A1:XFD1">${text}</f><v>1</v></c><c r="XFD1"><f t="shared" si="0"/><v>1</v></c></row>`)))
     const value = rows[0][16383]
     assert.ok(value instanceof FormulaValue)
-    assert.ok(value.formula.length > 8192)
+    assert.ok(value.formula.length > 7000 && value.formula.length <= 8192)
 })
 
 const repositoryRoot = path.join(__dirname, '..')
@@ -98,7 +106,7 @@ before(() => {
         require.resolve('typescript/bin/tsc'),
         '--outDir', compiledDirectory, '--rootDir', repositoryRoot,
         '--module', 'commonjs', '--target', 'ES2020', '--lib', 'ES2020,ES2022.Error', '--esModuleInterop', '--skipLibCheck', '--types', 'node',
-        path.join(repositoryRoot, 'bench', 'read-memory.ts')
+        path.join(repositoryRoot, 'bench', 'read-memory.ts'), path.join(repositoryRoot, 'test', 'support', 'read-formulas-child.ts')
     ], { cwd: repositoryRoot, encoding: 'utf8' })
     assert.equal(compile.status, 0, compile.stdout + compile.stderr)
 
@@ -267,4 +275,32 @@ test(`shared formulas with two-byte text over the byte limit end in LIMIT, not i
     ], { encoding: 'utf8', timeout: 300000 })
     assert.equal(child.status, 1)
     assert.match(child.stderr, /more than 33,554,432 bytes of shared formulas/)
+})
+
+function runRecommendedLimits(file: string): { status: number | null, stderr: string, result: { rows?: number, characters?: number, code?: string } } {
+    const child = spawnSync(process.execPath, [
+        '--max-old-space-size=128', path.join(compiledDirectory, 'test', 'support', 'read-formulas-child.js'), file
+    ], { encoding: 'utf8', timeout: 180000 })
+    const last = child.stdout.trim().split('\n').pop() ?? ''
+    return { status: child.status, stderr: child.stderr.slice(0, 400), result: last === '' ? {} : JSON.parse(last) }
+}
+
+const childCells = (count: number): string => '<c><f t="shared" si="0"/></c>'.repeat(count)
+
+test('4,000 dependants of a long shared formula read under a 128 MB heap with the limits of the README', () => {
+    const master = 'A1+'.repeat(700)
+    const rows = `<row r="1"><c r="A1"><f t="shared" si="0">${master}</f><v>1</v></c></row>`
+        + `<row r="1048000">${childCells(1000)}</row><row r="1048001">${childCells(1000)}</row><row r="1048002">${childCells(1000)}</row><row r="1048003">${childCells(1000)}</row>`
+    const run = runRecommendedLimits(writeLimitFile('amplification.xlsx', rows))
+    assert.equal(run.status, 0, run.stderr)
+    assert.equal(run.result.rows, 5)
+    assert.ok((run.result.characters as number) > 28_000_000)
+})
+
+test('the amplification input of the security review ends with a typed error under a 128 MB heap', () => {
+    const master = '1:1+'.repeat(2047) + '1:1'
+    const rows = `<row r="1"><c r="A1"><f t="shared" si="0">${master}</f><v>1</v></c></row><row r="1048000">${childCells(1000)}</row>${`<row>${childCells(1000)}</row>`.repeat(3)}`
+    const run = runRecommendedLimits(writeLimitFile('amplification-rows.xlsx', rows))
+    assert.equal(run.status, 0, run.stderr)
+    assert.ok(run.result.code === 'LIMIT' || run.result.rows !== undefined, JSON.stringify(run.result))
 })

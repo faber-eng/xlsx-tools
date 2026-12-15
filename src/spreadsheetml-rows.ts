@@ -1,3 +1,4 @@
+import { ArrayAreas, ArrayBounds, arrayRangeProblem, parseArrayBounds } from './array-areas'
 import { CellValue, DateTimeZone } from './cell-values'
 import { MAX_R1C1_FORMULA_CHARS, checkFormulaLength, r1c1RangeToA1, r1c1ToA1 } from './formula-references'
 import { FormulaValue, ReadCellValue } from './object-values'
@@ -46,6 +47,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
     private lastColumn = 0
     private columnAfter = 1
     private rowTextChars = 0
+    private readonly arrayAreas = new ArrayAreas()
     private inCell = false
     private cellColumn = 0
     private cellStyle = 'Default'
@@ -150,7 +152,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         let length = values.length
         while (length > 0 && values[length - 1] === null) length--
         values.length = length
-        this.queue.push(this.rowNumber, values, this.conversion.blankRows ? this.rowNumber - this.lastQueued - 1 : 0)
+        this.queue.push(this.rowNumber, values, this.conversion.blankRows ? this.rowNumber - this.lastQueued - 1 : 0, this.rowTextChars)
         this.lastQueued = this.rowNumber
         this.lastRow = this.rowNumber + this.rowSpan
         this.values = []
@@ -207,12 +209,25 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
     private arrayRange(): string | undefined {
         const range = this.cellArrayRange
         this.cellArrayRange = undefined
-        if (range === undefined) return undefined
+        if (range === undefined) {
+            this.checkFormulaPlace()
+            return undefined
+        }
         const converted = r1c1RangeToA1(range, this.rowNumber, this.cellColumn + 1)
         if (converted === undefined) {
             throw new XlsxReadError('BAD_VALUE', `${this.cellName()} is not valid: it has an array formula with the bad range "${range.length > 40 ? range.substring(0, 40) + '...' : range}"`)
         }
+        const bounds = parseArrayBounds(converted) as ArrayBounds
+        const problem = arrayRangeProblem(bounds, this.rowNumber - 1, this.cellColumn) ?? this.arrayAreas.claim(bounds)
+        if (problem !== undefined) {
+            throw new XlsxReadError('BAD_VALUE', `${this.cellName()} is not valid: it has an array formula with the range "${converted}" that ${problem}`)
+        }
         return converted
+    }
+
+    private checkFormulaPlace(): void {
+        const problem = this.arrayAreas.formulaProblem(this.rowNumber - 1, this.cellColumn)
+        if (problem !== undefined) throw new XlsxReadError('BAD_VALUE', `${this.cellName()} is not valid: its formula ${problem}`)
     }
 
     private cellName(): string {

@@ -140,3 +140,20 @@ test('HTML, tab-separated text and .xls accept formulas: true and give plain val
     assert.deepEqual(withOption, plain)
     for (const row of withOption) for (const value of row) assert.ok(!(value instanceof FormulaValue))
 })
+
+test('array ranges that Excel would repair fail with BAD_VALUE', async () => {
+    const cases: [string, string][] = [
+        [`<Row ss:Index="2">${number('=1', '1', ' ss:ArrayRange="R[-1]C:RC"')}</Row>`, 'not the top left cell'],
+        [`<Row>${number('=1', '1', ' ss:ArrayRange="RC:R[2]C"')}</Row><Row>${number('=1', '1', ' ss:ArrayRange="RC:R[2]C"')}</Row>`, 'overlap'],
+        [`<Row>${number('=1', '1', ' ss:ArrayRange="RC:R[2]C"')}</Row><Row>${number('=1+1', '2')}</Row>`, 'formula inside']
+    ]
+    for (const [rows, name] of cases) {
+        await assert.rejects(read(spreadsheetMl(worksheet(rows)), { formulas: true }), (error: XlsxReadError) => error.code === 'BAD_VALUE', name)
+    }
+})
+
+test('a value inside an array range and a formula below it pass', async () => {
+    const file = spreadsheetMl(worksheet(`<Row>${number('=1', '1', ' ss:ArrayRange="RC:R[1]C"')}</Row><Row>${number(undefined, '2')}</Row><Row>${number('=1+1', '2')}</Row>`))
+    const rows = await read(file, { formulas: true })
+    assert.deepEqual(rows, [[new FormulaValue('1', 1, 'A1:A2')], [2], [new FormulaValue('1+1', 2)]])
+})

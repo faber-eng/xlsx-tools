@@ -185,3 +185,10 @@ test('R1C1 array range', () => {
     const bad = ['', 'R2', 'C2', 'R1C1:R2', 'R[-5]C', 'R1C1:R[-9]C', 'x', 'R1C1:R2C2x', 'R1C1:', 'R1C1R2C2', 'R1C1:R2C2:R3C3', 'R1C1(']
     for (const text of bad) assert.equal(r1c1RangeToA1(text, 5, 2), undefined, text)
 })
+
+test('R1C1 output grows 8 times at most', () => {
+    const text = 'R+'.repeat(16384)
+    const output = r1c1ToA1(text, 1048576, 16384)
+    assert.equal(output.length, 16 * 16384)
+    assert.ok(output.length <= 8 * text.length)
+})

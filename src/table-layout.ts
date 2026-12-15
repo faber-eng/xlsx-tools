@@ -1,4 +1,5 @@
 import { CellType, CellTypingOptions, CellValue, ColumnFormat, toGridCell } from './cell-values'
+import { ArrayAreas, ArrayBounds, parseArrayBounds } from './array-areas'
 import { isErrorResult, linkFormula, linkStyle, listFormula, normalizeArrayRange, normalizeFormula, safeLink } from './cell-features'
 import { ResolvedImageCell } from './image-cells'
 import { CellImage } from './image-types'
@@ -83,6 +84,7 @@ export class TableLayout {
     private columnFormats: (ColumnFormat | undefined)[] = []
     private bodyRowWritten = false
     private nextRow = 0
+    private readonly arrayAreas = new ArrayAreas()
     private width: number
 
     constructor(private readonly target: LayoutTarget, private readonly options: TableLayoutOptions = {}) {
@@ -130,6 +132,7 @@ export class TableLayout {
             const resolved = formulaValue === undefined ? input : this.unpackFormula(input, formulaValue, rowIndex)
             const cell = row.header ? this.headerCell(resolved, rowIndex, column, columnSpan) : this.bodyCell(resolved, rowIndex, column, formulaValue)
             if (formulaValue !== undefined) this.markFormula(cell, formulaValue, column)
+            if (cell.formula !== undefined) this.placeFormula(cell, rowIndex, column)
             const placed = (input as ResolvedImageCell).resolvedImage
             if (placed !== undefined) {
                 cell.image = placed
@@ -188,6 +191,18 @@ export class TableLayout {
     private unpackFormula(input: CellInput, formulaValue: FormulaValue, rowIndex: number): CellInput {
         if (input.formula !== undefined) throw new Error(`The cell in row ${rowIndex + 1} has a formula value and a formula. Use one of them.`)
         return { ...input, value: formulaValue.result, formula: formulaValue.formula }
+    }
+
+    private placeFormula(cell: GridCell, rowIndex: number, column: number): void {
+        const range = cell.arrayRange
+        const where = `The formula in row ${rowIndex + 1}, column ${column + 1}`
+        if (range === undefined) {
+            const problem = this.arrayAreas.formulaProblem(rowIndex, column)
+            if (problem !== undefined) throw new Error(`${where} ${problem}`)
+            return
+        }
+        const problem = this.arrayAreas.claim(parseArrayBounds(range) as ArrayBounds)
+        if (problem !== undefined) throw new Error(`The array range "${range}" in row ${rowIndex + 1} ${problem}`)
     }
 
     private markFormula(cell: GridCell, formulaValue: FormulaValue, column: number): void {

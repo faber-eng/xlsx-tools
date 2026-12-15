@@ -93,3 +93,34 @@ test('writeObjects writes the array range of a FormulaValue', async () => {
     assert.match(xml, /<f t="array" ref="A2">SUM\(B2:B3\)<\/f><v>3<\/v>/)
     assert.match(xml, /<f>A2\+1<\/f><v>4<\/v>/)
 })
+
+test('an array formula outside the top left cell of its range is refused', async () => {
+    await assert.rejects(writeFile([[null, new FormulaValue('SUM(A1)', 1, 'A1:B2')]]), /must start at the cell of the formula/)
+    await assert.rejects(writeFile([[1], [null, new FormulaValue('SUM(A1)', 1, 'B1:B3')]]), /must start at the cell of the formula/)
+})
+
+test('overlapping array ranges are refused, also in one row', async () => {
+    await assert.rejects(writeFile([[null, null, new FormulaValue('A1:A3*2', 2, 'C1:C3')], [null, null, new FormulaValue('A2:A4*2', 4, 'C2:C4')]]), /overlaps the range of another array formula/)
+    await assert.rejects(writeFile([[new FormulaValue('1', 1, 'A1:B1'), new FormulaValue('1', 1, 'B1')]]), /overlaps the range of another array formula/)
+    await assert.rejects(writeFile([[new FormulaValue('1', 1, 'A1:B2')], [null, new FormulaValue('1', 1, 'B2:C2')]]), /overlaps the range of another array formula/)
+})
+
+test('a formula inside an open array range is refused and a value is not', async () => {
+    const array = new FormulaValue('A1:A3*2', 2, 'C1:C3')
+    await assert.rejects(writeFile([[null, null, array], [null, null, new FormulaValue('1+1', 2)]]), /is inside the range of an array formula/)
+    const output = new PassThrough().on('data', () => undefined)
+    const writer = createXlsxWriter(output)
+    await assert.rejects(writer.writeRows([{ cells: [{ value: array }] }, { cells: [{ value: 1, formula: '1+1' }] }].map(row => ({ cells: [{ value: null }, { value: null }, ...row.cells] }))), /is inside the range of an array formula/)
+    const written = await writeFile([[null, null, array], [null, null, 4], [null, null, 6]])
+    assert.deepEqual(await readBack(written), [[null, null, array], [null, null, 4], [null, null, 6]])
+})
+
+test('formulas next to an array range and below it are accepted', async () => {
+    const rows = [
+        [new FormulaValue('A1:A3*2', 2, 'A1:A3'), new FormulaValue('1+1', 2), new FormulaValue('B1', 1, 'C1:D1')],
+        [4, new FormulaValue('1+2', 3)],
+        [6],
+        [new FormulaValue('1+3', 4), new FormulaValue('A1:A3*2', 2, 'B4:B5')]
+    ]
+    assert.deepEqual(await readBack(await writeFile(rows)), rows.map(row => row.slice()))
+})

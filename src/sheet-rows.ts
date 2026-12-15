@@ -1,7 +1,8 @@
+import { ArrayAreas, arrayRangeProblem, parseArrayBounds } from './array-areas'
 import { CellValue, DateTimeZone } from './cell-values'
 import { RowQueue } from './row-queue'
 import { FormulaValue, ReadCellValue } from './object-values'
-import { CompiledFormula, MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength, compileFormula, compiledFormulaBytes, shiftFormula } from './formula-references'
+import { CompiledFormula, MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength, compileFormula, compiledFormulaBytes, ownText, shiftFormula } from './formula-references'
 import { DateStyleFlags } from './read-styles'
 import { decodeEscapes, parseIsoDate, serialToDate } from './read-values'
 import { SharedStringTable } from './shared-strings'
@@ -148,6 +149,7 @@ export class SheetRowsHandler implements XmlHandler {
     private evictions: Map<number, number[]> | undefined
     private evictedUpTo = 0
     private pendingEvictions = 0
+    private readonly arrayAreas = new ArrayAreas()
 
     constructor(private readonly conversion: RowConversion) {
         this.formulas = conversion.formulas === true
@@ -195,12 +197,12 @@ export class SheetRowsHandler implements XmlHandler {
     close(name: string): void {
         switch (name) {
             case 'c': this.closeCell(); break
-            case 'v': this.inValue = false; this.wantsText = false; break
+            case 'v': this.inValue = false; this.updateWantsText(); break
             case 'is': this.inInline = false; break
             case 't':
                 if (this.inInlineText) {
                     this.inInlineText = false
-                    this.wantsText = false
+                    this.updateWantsText()
                 }
                 break
             case 'rPh': if (this.inInline) this.phoneticDepth--; break
@@ -208,11 +210,15 @@ export class SheetRowsHandler implements XmlHandler {
             case 'f':
                 if (this.inFormula) {
                     this.inFormula = false
-                    this.wantsText = false
+                    this.updateWantsText()
                 }
                 break
             case 'sheetData': this.finished = true; break
         }
+    }
+
+    private updateWantsText(): void {
+        this.wantsText = this.inValue || this.inInlineText || this.inFormula
     }
 
     private textTooLong(): never {
@@ -237,7 +243,7 @@ export class SheetRowsHandler implements XmlHandler {
         let length = values.length
         while (length > 0 && values[length - 1] === null) length--
         values.length = length
-        this.queue.push(this.rowNumber, values, this.conversion.blankRows ? this.rowNumber - this.lastRow - 1 : 0)
+        this.queue.push(this.rowNumber, values, this.conversion.blankRows ? this.rowNumber - this.lastRow - 1 : 0, this.rowTextChars)
         this.lastRow = this.rowNumber
         this.values = []
     }
@@ -264,6 +270,7 @@ export class SheetRowsHandler implements XmlHandler {
         if (this.formulaKind !== FORMULA_NONE) {
             const formula = this.resolveFormula()
             if (formula !== undefined) {
+                if (this.arrayRange === undefined) this.checkFormulaPlace()
                 const result = this.hasValue ? this.cellValue() : null
                 if (typeof result === 'string') this.chargeText(result.length)
                 this.chargeText(formula.length)
@@ -321,11 +328,12 @@ export class SheetRowsHandler implements XmlHandler {
         let text = this.formulaText.length === 0 ? '' : decodeEscapes(this.formulaText)
         if (text.length > 0 && text.charCodeAt(0) === 61) text = text.substring(1)
         if (text.length > MAX_FORMULA_CHARS) checkFormulaLength(text, MAX_FORMULA_CHARS, this.cellName())
+        text = ownText(text)
         this.formulaText = ''
         const kind = this.formulaKind
         if (kind === FORMULA_ARRAY) {
             if (text.length === 0) return undefined
-            if (lastRowOfRange(this.formulaRef) === -1) this.badCell(`it has an array formula with the bad range "${this.formulaRef ?? ''}"`)
+            this.claimArrayRange()
             this.arrayRange = this.formulaRef
             return text
         }
@@ -338,9 +346,25 @@ export class SheetRowsHandler implements XmlHandler {
             }
             const master = this.shared?.get(index)
             if (master === undefined) this.badCell(`it uses the shared formula ${index}, which has no master cell before it`)
-            return shiftFormula(master.compiled, this.rowNumber - master.row, this.cellColumn - master.column)
+            const shifted = shiftFormula(master.compiled, this.rowNumber - master.row, this.cellColumn - master.column)
+            if (shifted.length > MAX_FORMULA_CHARS) checkFormulaLength(shifted, MAX_FORMULA_CHARS, this.cellName())
+            return shifted
         }
         return text.length === 0 ? undefined : text
+    }
+
+    private claimArrayRange(): void {
+        const range = this.formulaRef ?? ''
+        const shown = range.length > 40 ? range.substring(0, 40) + '...' : range
+        const bounds = parseArrayBounds(range)
+        if (bounds === undefined) this.badCell(`it has an array formula with the bad range "${shown}"`)
+        const problem = arrayRangeProblem(bounds, this.rowNumber - 1, this.cellColumn) ?? this.arrayAreas.claim(bounds)
+        if (problem !== undefined) this.badCell(`it has an array formula with the range "${shown}" that ${problem}`)
+    }
+
+    private checkFormulaPlace(): void {
+        const problem = this.arrayAreas.formulaProblem(this.rowNumber - 1, this.cellColumn)
+        if (problem !== undefined) this.badCell(`its formula ${problem}`)
     }
 
     private registerShared(index: number, text: string): void {

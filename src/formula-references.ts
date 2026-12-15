@@ -369,7 +369,7 @@ export function shiftFormula(compiled: CompiledFormula, rowOffset: number, colum
         output += text.substring(last, start) + replacement
         last = end
     }
-    return output + text.substring(last)
+    return ownText(output + text.substring(last))
 }
 
 function readPart(text: string, start: number, length: number, maxAbsolute: number): number {
@@ -447,9 +447,17 @@ function resolveRelative(kind: number, column: number, row: number, flags: numbe
 }
 
 /**
+ * Copies a string into its own flat memory. A string made with `+` is a tree of pieces that costs about 6 bytes for each
+ * character, and a substring of a parser chunk keeps the whole chunk alive. The copy costs 1 byte for each Latin-1 character.
+ */
+export function ownText(text: string): string {
+    return text.length < 13 ? text : (' ' + text).substring(1)
+}
+
+/**
  * Converts an R1C1 formula (SpreadsheetML `ss:Formula`) to A1 text for the cell at `row` and `column` (both from 1).
  * Relative parts count from the cell. A reference outside the sheet becomes `#REF!`. One pass, linear time, and it never throws.
- * The caller enforces `MAX_R1C1_FORMULA_CHARS`. The output has at most 5 times the characters of the input.
+ * The caller enforces `MAX_R1C1_FORMULA_CHARS`. The output has at most 8 times the characters of the input: at row 1,048,576 a bare `R` (1 character) becomes `1048576:1048576` (15 characters).
  */
 export function r1c1ToA1(text: string, row: number, column: number): string {
     const length = text.length
@@ -508,7 +516,7 @@ export function r1c1ToA1(text: string, row: number, column: number): string {
         last = end
         index = end
     }
-    return output + text.substring(last)
+    return ownText(output + text.substring(last))
 }
 
 function plainCell(column: number, row: number): string {

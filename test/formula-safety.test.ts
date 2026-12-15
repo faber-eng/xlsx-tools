@@ -163,3 +163,108 @@ test('a master that changes its range often keeps the eviction lists bounded and
     assert.ok(value instanceof FormulaValue)
     assert.equal(value.formula, 'B140001')
 })
+
+interface HeapResult {
+    rows: number
+    peakHeapMB: number
+    afterGcMB: number[]
+}
+
+function readInChild(file: string, sampleEvery: number): HeapResult {
+    const child = spawnSync(process.execPath, [
+        `--max-old-space-size=${heapLimitMB}`, '--expose-gc',
+        path.join(compiledDirectory, 'bench', 'read-memory.js'), file, 'fast', 'formulas', String(sampleEvery)
+    ], { encoding: 'utf8', timeout: 300000 })
+    assert.equal(child.status, 0, child.stderr.slice(0, 600))
+    const result = JSON.parse(child.stdout.trim().split('\n').pop() as string) as HeapResult
+    if (process.env.FORMULA_HEAP_REPORT) console.log(`heap ${path.basename(file)}: peak ${result.peakHeapMB.toFixed(1)} MB, after gc ${result.afterGcMB.map(value => value.toFixed(1)).join(' ')}`)
+    return result
+}
+
+function writeLimitFile(name: string, rows: string): string {
+    const file = temporaryPath(name)
+    fs.writeFileSync(file, buildXlsx(sheetXml(rows)))
+    return file
+}
+
+test(`65,536 live shared formulas stay under a ${heapLimitMB} MB heap limit`, () => {
+    let rows = ''
+    for (let index = 1; index <= 65536; index++) {
+        rows += `<row r="${index}"><c r="A${index}"><f t="shared" si="${index}" ref="A${index}:A1048576">B${index}*$C$1+SUM(D${index}:E${index})</f><v>1</v></c></row>`
+    }
+    const result = readInChild(writeLimitFile('limit-groups.xlsx', rows), 10000)
+    assert.equal(result.rows, 65536)
+    assert.ok(result.peakHeapMB < 44, `peak heap ${result.peakHeapMB} MB`)
+})
+
+test(`shared formulas near 33,554,432 bytes stay under a ${heapLimitMB} MB heap limit`, () => {
+    const long = `"${'x'.repeat(7990)}"`
+    let rows = ''
+    for (let index = 1; index <= 2000; index++) {
+        rows += `<row r="${index}"><c r="A${index}"><f t="shared" si="${index}" ref="A${index}:A1048576">${long}</f><v>1</v></c></row>`
+    }
+    const result = readInChild(writeLimitFile('limit-bytes.xlsx', rows), 500)
+    assert.equal(result.rows, 2000)
+    assert.ok(result.peakHeapMB < 44, `peak heap ${result.peakHeapMB} MB`)
+})
+
+test(`shared formulas with 4,096 references each stay under a ${heapLimitMB} MB heap limit`, () => {
+    const references = 'A1+'.repeat(2730)
+    let rows = ''
+    for (let index = 1; index <= 380; index++) {
+        rows += `<row r="${index}"><c r="A${index}"><f t="shared" si="${index}" ref="A${index}:A1048576">${references}</f><v>1</v></c></row>`
+    }
+    const result = readInChild(writeLimitFile('limit-references.xlsx', rows), 100)
+    assert.equal(result.rows, 380)
+    assert.ok(result.peakHeapMB < 44, `peak heap ${result.peakHeapMB} MB`)
+})
+
+test(`4,000 rows of 4 formulas with 8,192 characters stay flat under a ${heapLimitMB} MB heap limit`, () => {
+    const text = 'SUM(A1:B2)+'.repeat(744) + 'A1'
+    assert.ok(text.length <= 8192)
+    let rows = ''
+    for (let index = 1; index <= 4000; index++) {
+        let cells = ''
+        for (let column = 0; column < 4; column++) cells += `<c r="${columnLetter(column)}${index}"><f>${text}</f><v>1</v></c>`
+        rows += `<row r="${index}">${cells}</row>`
+    }
+    const result = readInChild(writeLimitFile('long-formulas.xlsx', rows), 500)
+    assert.equal(result.rows, 4000)
+    assert.ok(result.peakHeapMB < 44, `peak heap ${result.peakHeapMB} MB`)
+    assert.ok(result.afterGcMB[result.afterGcMB.length - 1] - result.afterGcMB[0] < 4)
+})
+
+test(`${rowCount} rows with an array formula in 2 columns stay flat under a ${heapLimitMB} MB heap limit`, () => {
+    let rows = ''
+    for (let index = 1; index <= rowCount; index++) {
+        rows += `<row r="${index}"><c r="A${index}"><f t="array" ref="A${index}:A${index}">B${index}*2</f><v>${index}</v></c><c r="C${index}"><f t="array" ref="C${index}:D${index}">SUM(B${index})</f><v>1</v></c></row>`
+    }
+    const result = readInChild(writeLimitFile('arrays.xlsx', rows), 25000)
+    assert.equal(result.rows, rowCount)
+    assert.ok(result.afterGcMB.length >= 4)
+    assert.ok(result.afterGcMB[result.afterGcMB.length - 1] - result.afterGcMB[0] < 4)
+})
+
+function twoByteGroups(characters: number): string {
+    const text = `"${'€'.repeat(characters)}"+B1`
+    let rows = ''
+    for (let index = 1; index <= 65536; index++) {
+        rows += `<row r="${index}"><c r="A${index}"><f t="shared" si="${index}" ref="A${index}:A1048576">${text}</f><v>1</v></c></row>`
+    }
+    return rows
+}
+
+test(`65,536 live shared formulas with two-byte text just under the byte limit stay under a ${heapLimitMB} MB heap limit`, () => {
+    const result = readInChild(writeLimitFile('limit-both.xlsx', twoByteGroups(60)), 10000)
+    assert.equal(result.rows, 65536)
+    assert.ok(result.peakHeapMB < 46, `peak heap ${result.peakHeapMB} MB`)
+})
+
+test(`shared formulas with two-byte text over the byte limit end in LIMIT, not in an out of memory error, under a ${heapLimitMB} MB heap limit`, () => {
+    const child = spawnSync(process.execPath, [
+        `--max-old-space-size=${heapLimitMB}`, '--expose-gc',
+        path.join(compiledDirectory, 'bench', 'read-memory.js'), writeLimitFile('limit-over.xlsx', twoByteGroups(200)), 'fast', 'formulas', '10000'
+    ], { encoding: 'utf8', timeout: 300000 })
+    assert.equal(child.status, 1)
+    assert.match(child.stderr, /more than 33,554,432 bytes of shared formulas/)
+})

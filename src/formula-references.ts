@@ -312,9 +312,9 @@ export function compileFormula(text: string): CompiledFormula {
     return { text, references: references.slice(0, used * STRIDE) }
 }
 
-/** The memory that a compiled formula holds, by the rule of the shared formula table: 2 bytes for each character, 24 for each reference, 64 for the entry. */
+/** The memory that a compiled formula holds, by the rule of the shared formula table: 2 bytes for each character, 24 for each reference, 320 for the entry. */
 export function compiledFormulaBytes(compiled: CompiledFormula): number {
-    return compiled.text.length * 2 + (compiled.references.length / STRIDE) * 24 + 64
+    return compiled.text.length * 2 + (compiled.references.length / STRIDE) * 24 + 320
 }
 
 function shiftEnd(kind: number, column: number, row: number, flags: number, rowOffset: number, columnOffset: number): boolean {

@@ -102,7 +102,7 @@ test('compile: reference table, kinds and ranges', () => {
     assert.equal(countReferences('SUM(A1,B2)'), 2)
     assert.equal(countReferences('LOG10(1)'), 0)
     const compiled = compileFormula('SUM(A1:B2)')
-    assert.equal(compiledFormulaBytes(compiled), 20 + 2 * 24 + 64)
+    assert.equal(compiledFormulaBytes(compiled), 20 + 2 * 24 + 320)
 })
 
 test('checkFormulaLength: the limit is an XlsxReadError', () => {

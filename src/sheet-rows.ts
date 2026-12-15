@@ -344,7 +344,7 @@ export class SheetRowsHandler implements XmlHandler {
     }
 
     private registerShared(index: number, text: string): void {
-        const compiled = compileFormula(text)
+        const compiled = compileFormula(Buffer.from(text, 'utf16le').toString('utf16le'))
         const bytes = compiledFormulaBytes(compiled)
         let table = this.shared
         if (table === undefined) table = this.shared = new Map()

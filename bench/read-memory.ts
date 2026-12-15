@@ -3,7 +3,7 @@ import { readRows } from '../index'
 const file = process.argv[2]
 const mode = process.argv[3] === 'slow' ? 'slow' : 'fast'
 const formulas = process.argv[4] === 'formulas'
-const sampleEvery = 25000
+const sampleEvery = Number(process.argv[5] ?? 25000)
 
 async function main(): Promise<void> {
     let rows = 0

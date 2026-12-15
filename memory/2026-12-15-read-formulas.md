@@ -36,3 +36,28 @@ The run noise on this machine is about 5%. One plain run was an outlier at 9.11 
 - Without the option the handler does not read the two attributes and does not allocate.
 - HTML, tab-separated text and `.xls` accept `formulas: true` and give plain values. `test/spreadsheetml-formulas.test.ts` asserts this for all three.
 - `test/text-fuzz.test.ts` has a SpreadsheetML formula seed, formula insertions, and a third read of each sheet with `formulas: true`.
+
+**Chunk 7, safety and speed proof:**
+- Reader fuzz (`test/formula-fuzz.test.ts`, `FORMULA_FUZZ_ITERATIONS`, default 20,000, `FORMULA_FUZZ_SEED`): it changes `<f>` elements of the eight sheets of `formulas.xlsx` (`t`, `si`, `ref`, text, order, huge `si`, many masters, missing masters, overlapping ranges, cuts, byte flips) and `ss:Formula` and `ss:ArrayRange` of `formulas.xml`. Each file is read three times (rows with formulas, objects with formulas, rows without). Limits: only `XlsxReadError`, 2,000 ms for each file, 64 MB of heap growth.
+- Run of 200,000 mutants (four shards of 50,000, seeds 7919 to 31676): no failure. Slowest file 164 ms. Heap growth after a forced collection at most 16 MB. Outcomes for each 50,000: about 37,000 `BAD_XML`, 19,500 `BAD_VALUE`, 4,600 `LIMIT`, 10 to 18 `UNSUPPORTED`.
+- Bug 1: the table kept the text of a master as a slice of the decoded XML chunk. Every chunk with a live master stayed in memory, so the table held about the whole sheet text. 65,536 masters with 207-character two-byte text ran out of memory at 48 MB, below the `LIMIT` of 32 MiB. The reader now copies the text of a master (`registerShared`).
+- Bug 2: the rule counted 64 bytes for each group. The measured cost is about 320 bytes (Map entry, entry object, compiled object, `Int32Array`, eviction list). The rule counts 320 now (`compiledFormulaBytes`). The Go port must use the same number.
+- Heap tests under `--max-old-space-size=48` (`test/formula-safety.test.ts`, `FORMULA_HEAP_REPORT=1` prints the numbers):
+
+| Case | Peak heap (MB) |
+|---|---|
+| 65,536 live masters, 18 characters each | 37.6 |
+| 2,000 masters of 8,000 characters | 23.5 |
+| 65,536 masters, 60 two-byte characters (just under the byte limit) | 43.6 |
+| 4,000 rows of 4 formulas of 8,000 characters | 12.5, flat at 8.6 after a collection |
+| 200,000 rows with 2 array formulas | 16.8, flat at 8.9 |
+| 200 two-byte characters, 65,536 masters | `LIMIT` for bytes, no out of memory |
+
+- Read speed with `formulas: false`, 1,000,000 plain rows, 5 alternate runs of main (7020eb2) and the branch, seconds. Main: 8.38, 6.91, 6.94, 6.66, 6.75 (median 6.91). Branch: 7.04, 6.85, 6.80, 6.79, 6.66 (median 6.80). Peak RSS 79 MB for both. The difference is inside the noise.
+- `node bench/compare/read-formulas.js read|write <rows> [plain|shared]`, 1,000,000 rows of 5 formula cells, Node.js 26, Windows 10, 3 runs:
+
+| Operation | Seconds (runs) | Peak RSS (MB) | File (MB) |
+|---|---|---|---|
+| read, plain formulas, `formulas: true` | 8.08, 7.93, 8.15 | 81 | 55.4 |
+| read, shared formulas, `formulas: true` | 7.32, 7.38, 7.44 | 112 | 36.9 |
+| write, 1,000,000 rows of `FormulaValue` cells | 12.02, 11.84, 11.97 | 126 | 55.4 |

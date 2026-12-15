@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['22', '24', '26']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run examples:check
+      - name: Run each example and read its file back
+        run: node scripts/ci/run-examples.js
+      - name: CLI smoke test
+        run: node scripts/ci/cli-smoke.js
+
+  bun:
+    name: Bun on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - run: npm run build
+      - name: Test suite
+        run: bun test --timeout 120000 test/
+      - name: Run each example and read its file back
+        run: bun scripts/ci/run-examples.js
+      - name: CLI smoke test
+        run: bun scripts/ci/cli-smoke.js
+
+  bench:
+    name: Bench ${{ matrix.runtime }} ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runtime: node, node: '22' }
+          - { runtime: node, node: '24' }
+          - { runtime: node, node: '26' }
+          - { runtime: bun, node: '24' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.runtime == 'bun'
+      - run: npm ci
+      - run: npm run build
+      - name: Time 100,000 rows
+        run: ${{ matrix.runtime }} scripts/ci/bench-summary.js

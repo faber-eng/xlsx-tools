@@ -2,12 +2,11 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import * as fs from 'fs'
 import * as path from 'path'
-import * as v8 from 'v8'
-import * as vm from 'vm'
 import { Writable } from 'stream'
 import { openWorkbook, xlsToXlsx, XlsxReadError } from '../index'
 import { buildCfb, buildXls, cell, cfbLayout, encodeRk, sstRecords } from './support/build-xls'
 import type { CfbOptions, XlsSpec } from './support/build-xls'
+import { collectGarbage } from './support/runtime'
 
 const fixtures = path.join(__dirname, 'fixtures', 'read')
 const ITERATIONS = Number(process.env.XLS_FUZZ_ITERATIONS ?? 2000)
@@ -263,11 +262,6 @@ async function exercise(bytes: Buffer, label: string): Promise<ExerciseTimes> {
         expectOnlyReadError(error, label)
     }
     return { read: converting - started, conversion: Date.now() - converting }
-}
-
-function collectGarbage(): void {
-    v8.setFlagsFromString('--expose-gc')
-    vm.runInNewContext('gc')()
 }
 
 function dumpMutant(iteration: number, bytes: Buffer): void {

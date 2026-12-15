@@ -7,10 +7,9 @@ import * as net from 'net'
 import * as os from 'os'
 import * as path from 'path'
 import { Readable } from 'stream'
-import * as v8 from 'v8'
-import * as vm from 'vm'
 import { openWorkbook, readRows, XlsxReadError } from '../index'
 import { cellData, failureOf, rowsOf, spreadsheetMl, table, valuesOf, worksheet } from './support/text-helpers'
+import { collectGarbage } from './support/runtime'
 
 const isolatedTemporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-isolated-'))
 process.env.TMPDIR = process.env.TMP = process.env.TEMP = isolatedTemporaryDirectory
@@ -19,11 +18,6 @@ process.on('exit', () => fs.rmSync(isolatedTemporaryDirectory, { recursive: true
 const realFs = require('fs') as typeof fs
 const repositoryRoot = path.join(__dirname, '..')
 const sourceDirectory = path.join(repositoryRoot, 'src')
-
-function collectGarbage(): void {
-    v8.setFlagsFromString('--expose-gc')
-    vm.runInNewContext('gc')()
-}
 
 function temporaryDirectory(): string {
     return fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-text-safety-'))
@@ -631,12 +625,12 @@ for (const mode of ['fast', 'slow'] as const) {
 }
 
 test('HTML: far-right cells keep the queue under the cell budget', () => {
-    assert.equal(runChild(memoryFile('far-right.html')).rows, 20000)
-    assert.equal(runChild(memoryFile('colspan.html')).rows, 20000)
+    assert.equal(runChild(memoryFile('far-right.html'), 'fast', 128).rows, 20000)
+    assert.equal(runChild(memoryFile('colspan.html'), 'fast', 128).rows, 20000)
 })
 
 test('SpreadsheetML: ss:Index 16384 rows keep the queue under the cell budget', () => {
-    assert.equal(runChild(memoryFile('far-right.xml')).rows, 20000)
+    assert.equal(runChild(memoryFile('far-right.xml'), 'fast', 128).rows, 20000)
 })
 
 test('HTML: 10^6 tiny cells in 10^5 rows read with flat memory', () => {

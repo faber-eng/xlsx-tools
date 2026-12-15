@@ -19,6 +19,8 @@ node bench/compare/convert.js all 1000000   # conversion benchmark, needs dist/ 
 
 Run `npm test` and `npm run examples:check` before each commit.
 
+CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main`. It runs the tests, the examples (`scripts/ci/run-examples.js`) and the command line tool (`scripts/ci/cli-smoke.js`) on Node.js 22, 24 and 26 and on Bun, on Ubuntu, Windows and macOS. A bench job writes the time and the peak memory of 100,000 rows to the job summary. Do a release only after CI passes on `main`. Tests that cannot run on Bun have `skip: isBun` with the reason (see `test/support/runtime.ts`).
+
 ## Structure
 
 | File | Function |

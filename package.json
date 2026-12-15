@@ -67,6 +67,6 @@
     },
     "homepage": "https://xlsx-tools.faberengineering.tech/",
     "engines": {
-        "node": ">=14.0.0"
+        "node": ">=22"
     }
 }

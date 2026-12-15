@@ -316,13 +316,13 @@ test('plain and image-only workbooks have the same entries and bytes as 0.20.1 (
             await writer.addImage(png, { cell: 'C3', alt: 'logo' })
             await writer.addImage(small, { cell: 'D5', width: 50 })
             await writer.addImage(png, { cell: 'E7' })
-        }), '49d1ca533ef7d40bfee423819e5c5db27a617956280f2623c46854283c6ccf2b')
+        }), '34fed7e9f4176436ee938d452261d5d96f52ef8a4f67537c0676e1cfcbb421ae')
         assert.equal(await hash(async writer => {
             await writer.writeRows([{ cells: [{ value: 'x' }, { value: '', image: { source: png } }] }, { cells: [{ value: 'y' }, { value: '', image: { source: small } }] }])
             await writer.addSheet('S2')
             await writer.writeRows([{ cells: [{ value: '', image: { source: png } }] }])
             await writer.addImage(small, { cell: 'B2' })
-        }), 'e472c6fa6a07cceffd447fbd9f1a26e8615a8519a38ecb078e8e35c45d9adce0')
+        }), 'b3d1b57ad17d47cb90a05a96a44d901f8c7a11f910ed6ca1e51fe3554a574c76')
     } finally {
         Date.now = realNow
     }

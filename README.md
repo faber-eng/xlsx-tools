@@ -107,18 +107,18 @@ The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) fo
 
 ## Speed and memory
 
-These results come from a Windows 10 laptop with Node.js 26. Each row has 5 columns with styles.
+These results come from a Windows 10 laptop with Node.js 26.13 and Bun 1.4.4, with version 0.22.1. Each row has 5 columns with styles. Each result is the median of 3 runs. The write and read tests use the same file.
 
-| Rows | Version | Time | Memory (peak) | File size |
-|---|---|---|---|---|
-| 100,000 | 0.5.0 | 6 s | 944 MB | 15 MB |
-| 100,000 | **0.6.0** | **1.9 s** | **238 MB** | **1.9 MB** |
-| 1,000,000 | 0.5.0 | 52 s | 3,785 MB | 157 MB |
-| 1,000,000 | **0.6.0** | **15 s** | **352 MB** | **18 MB** |
+| Rows | Action | Node.js 26 time | Node.js 26 memory (peak) | Bun 1.4 time | Bun 1.4 memory (peak) | File size |
+|---|---|---|---|---|---|---|
+| 100,000 | Write | 0.9 s | 106 MB | 0.9 s | 67 MB | 3.4 MB |
+| 100,000 | Read | 0.9 s | 79 MB | 0.8 s | 64 MB | 3.4 MB |
+| 1,000,000 | Write | 7.3 s | 134 MB | 7.3 s | 66 MB | 33 MB |
+| 1,000,000 | Read | 6.9 s | 92 MB | 6.2 s | 65 MB | 33 MB |
 
-"Memory (peak)" is the largest memory use of the Node.js process during the export.
+"Memory (peak)" is the largest memory use of the process during the action. Run `node bench/compare/run.js ours 1000000` to write, and `node bench/compare/read.js ours 1000000 plain` to read.
 
-Version 0.6.0 can write 1,000,000 rows when Node.js has only 48 MB of memory for JavaScript objects (`--max-old-space-size=48`). With the same limit, version 0.5.0 stops at 100,000 rows with an "out of memory" error.
+This library can write and read 1,000,000 rows when Node.js has only 48 MB of memory for JavaScript objects (`--max-old-space-size=48`). Version 0.6.0 started this: the streaming rewrite cut the peak memory for 1,000,000 rows from 3,785 MB to 352 MB.
 
 ### Compared with other libraries
 
@@ -128,10 +128,10 @@ The same 5 columns (a number, two texts, an amount and a status) on the same lap
 
 | Rows | Library | Node.js 26 time | Node.js 26 memory (peak) | Bun 1.4 time | Bun 1.4 memory (peak) |
 |---|---|---|---|---|---|
-| 100,000 | **@faber-eng/xlsx-tools 0.12.0** | **0.9 s** | **89 MB** | **0.9 s** | **67 MB** |
+| 100,000 | **@faber-eng/xlsx-tools 0.22.1** | **0.9 s** | **106 MB** | **0.9 s** | **67 MB** |
 | 100,000 | SheetJS `xlsx` 0.20.3 | 1.7 s | 395 MB | 1.6 s | 373 MB |
 | 100,000 | `exceljs` 4.4.0, streaming writer | 1.6 s | 126 MB | 1.4 s | 130 MB |
-| 1,000,000 | **@faber-eng/xlsx-tools 0.12.0** | **7.4 s** | **122 MB** | **7.8 s** | **67 MB** |
+| 1,000,000 | **@faber-eng/xlsx-tools 0.22.1** | **7.3 s** | **134 MB** | **7.3 s** | **66 MB** |
 | 1,000,000 | SheetJS `xlsx` 0.20.3 | 20.9 s | 1,941 MB | 16.1 s | 3,602 MB |
 | 1,000,000 | `exceljs` 4.4.0, streaming writer | 7.9 s | 426 MB | 8.1 s | 507 MB |
 
@@ -139,16 +139,16 @@ The same 5 columns (a number, two texts, an amount and a status) on the same lap
 
 | Rows | Library | Node.js 26 time | Node.js 26 memory (peak) | Bun 1.4 time | Bun 1.4 memory (peak) |
 |---|---|---|---|---|---|
-| 100,000 | **@faber-eng/xlsx-tools 0.12.0** | **0.9 s** | **89 MB** | **0.9 s** | **67 MB** |
+| 100,000 | **@faber-eng/xlsx-tools 0.22.1** | **0.9 s** | **106 MB** | **0.9 s** | **67 MB** |
 | 100,000 | `xlsx-js-style` 1.2.0 (SheetJS with styles) | 3.2 s | 374 MB | 2.1 s | 440 MB |
 | 100,000 | `exceljs` 4.4.0, streaming writer | 1.7 s | 131 MB | 1.5 s | 135 MB |
-| 1,000,000 | **@faber-eng/xlsx-tools 0.12.0** | **7.4 s** | **122 MB** | **7.8 s** | **67 MB** |
+| 1,000,000 | **@faber-eng/xlsx-tools 0.22.1** | **7.3 s** | **134 MB** | **7.3 s** | **66 MB** |
 | 1,000,000 | `xlsx-js-style` 1.2.0 (SheetJS with styles) | 30.1 s | 2,183 MB | 21.1 s | 3,734 MB |
 | 1,000,000 | `exceljs` 4.4.0, streaming writer | 10.7 s | 447 MB | 10.0 s | 569 MB |
 
 The files of this library are 33 MB for 1,000,000 rows. The SheetJS files are 78 MB.
 
-With `--max-old-space-size=64` on Node.js, this library writes 1,000,000 rows in 7.8 s with a peak of 113 MB. SheetJS and `xlsx-js-style` stop with an "out of memory" error. `exceljs` completes with a peak of 400 MB without styles and 429 MB with styles.
+With `--max-old-space-size=64` on Node.js, this library writes 1,000,000 rows in 9.6 s with a peak of 98 MB (one run). SheetJS and `xlsx-js-style` stop with an "out of memory" error. `exceljs` completes with a peak of 400 MB without styles and 429 MB with styles.
 
 Bun runs this library without changes.
 
@@ -268,7 +268,7 @@ const writer = createXlsxWriter(output, {
 
 Row height:
 
-- Without `columns` and `columnWidths`, the row height is the same as in 0.9.0. The writer counts 30 characters for each line.
+- Without `columns` and `columnWidths`, the row height does not depend on the column width. The writer counts 30 characters for each line.
 - With `columns` or `columnWidths`, the writer uses the width of each column. A text of 100 characters in a column with a width of 20 gets 5 lines. Each line break in the text starts a new line. A column without a width uses the Excel default width of 8.43.
 - A cell with `wrap: false`, or with the CSS `white-space: nowrap`, has one line.
 - The CSS of a cell has priority over the settings of its column.
@@ -654,7 +654,7 @@ Input from our writer (text in the cells, no shared strings):
 
 | Runner | 100,000 rows | Peak RSS | 1,000,000 rows | Peak RSS |
 |---|---|---|---|---|
-| `readRows` (this library) | 0.85 s | 70 MB | 7.79 s | 84 MB |
+| `readRows` (this library) | 0.86 s | 79 MB | 6.86 s | 92 MB |
 | `exceljs` streaming reader | 3.17 s | 189 MB | 22.13 s | 189 MB |
 | `exceljs` `readFile` | 3.70 s | 577 MB | 27.10 s | 3,109 MB |
 | SheetJS `readFile` and `sheet_to_json` | 3.88 s | 343 MB | 36.59 s | 1,590 MB |
@@ -663,12 +663,12 @@ Input from `exceljs` with shared strings. Each row has 2 different strings, so t
 
 | Runner | 100,000 rows | Peak RSS | 1,000,000 rows | Peak RSS |
 |---|---|---|---|---|
-| `readRows` (this library) | 0.96 s | 77 MB | 7.24 s | 184 MB |
+| `readRows` (this library) | 0.84 s | 86 MB | 6.71 s | 186 MB |
 | `exceljs` streaming reader | 3.70 s | 268 MB | 19.22 s | 1,019 MB |
 | `exceljs` `readFile` | 4.32 s | 605 MB | 23.80 s | 2,774 MB |
 | SheetJS `readFile` and `sheet_to_json` | 3.78 s | 361 MB | 28.54 s | 2,131 MB |
 
-Without shared strings, the peak RSS of `readRows` goes from 70 MB to 84 MB for 10 times more rows. The small change is memory that Node.js frees late. The heap after a garbage collection does not grow: the memory test checks this. With shared strings, the table of different strings grows the peak RSS, as the table above shows. That growth stops at the limit `maxSharedStringBytes`.
+Without shared strings, the peak RSS of `readRows` goes from 79 MB to 92 MB for 10 times more rows. The small change is memory that Node.js frees late. The heap after a garbage collection does not grow: the memory test checks this. With shared strings, the table of different strings grows the peak RSS, as the table above shows. That growth stops at the limit `maxSharedStringBytes`.
 
 ### Speed for .xls files
 

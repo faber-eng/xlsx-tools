@@ -46,30 +46,91 @@ export function arrayRangeProblem(bounds: ArrayBounds, row: number, column: numb
 }
 
 /**
- * The array ranges of one sheet that reach the current row, for the rows in ascending order. One number for each column
- * holds the last row of the range that covers it, so the memory is 64 KiB at most. A range always starts in the current row,
- * because the formula is in its top left cell.
+ * The array ranges of one sheet that reach the current row, for the rows in ascending order. A segment tree over the columns
+ * holds the last row of the range that covers each column (the largest value in each node, with a lazy assignment). A check
+ * and a claim cost O(log columns) for each range, so a row of 16,384 columns in one range is no slower than a range of one
+ * cell. The memory is 256 KiB at most for each sheet.
  */
 export class ArrayAreas {
-    private lastRows: Int32Array | undefined
+    private highest: Int32Array | undefined
+    private pending: Int32Array | undefined
 
     /** Returns the reason why a formula in this cell is not valid, or `undefined`. A formula inside the range of another array makes Excel repair the file. */
     formulaProblem(row: number, column: number): string | undefined {
-        const lastRows = this.lastRows
-        if (lastRows === undefined || column >= MAX_SHEET_COLUMNS || lastRows[column] <= row) return undefined
+        const highest = this.highest
+        if (highest === undefined || column >= MAX_SHEET_COLUMNS || highest[1] <= row) return undefined
+        if (this.pointValue(column) <= row) return undefined
         return 'is inside the range of an array formula. Only the top left cell of an array range can have a formula.'
     }
 
     /** Adds a range that `arrayRangeProblem` accepted. Returns the reason why it is not valid when it overlaps an open range. */
     claim(bounds: ArrayBounds): string | undefined {
-        let lastRows = this.lastRows
-        if (lastRows === undefined) lastRows = this.lastRows = new Int32Array(MAX_SHEET_COLUMNS)
-        const row = bounds.firstRow
-        for (let column = bounds.firstColumn; column <= bounds.lastColumn; column++) {
-            if (lastRows[column] > row) return 'overlaps the range of another array formula'
+        if (this.highest === undefined) {
+            this.highest = new Int32Array(2 * MAX_SHEET_COLUMNS)
+            this.pending = new Int32Array(2 * MAX_SHEET_COLUMNS)
         }
-        const end = bounds.lastRow + 1
-        for (let column = bounds.firstColumn; column <= bounds.lastColumn; column++) lastRows[column] = end
+        if (this.rangeMax(1, 0, MAX_SHEET_COLUMNS - 1, bounds.firstColumn, bounds.lastColumn) > bounds.firstRow) return 'overlaps the range of another array formula'
+        this.assign(1, 0, MAX_SHEET_COLUMNS - 1, bounds.firstColumn, bounds.lastColumn, bounds.lastRow + 1)
         return undefined
+    }
+
+    private pointValue(column: number): number {
+        let node = 1
+        let low = 0
+        let high = MAX_SHEET_COLUMNS - 1
+        while (low < high) {
+            this.push(node)
+            const middle = (low + high) >> 1
+            if (column <= middle) {
+                node *= 2
+                high = middle
+            } else {
+                node = node * 2 + 1
+                low = middle + 1
+            }
+        }
+        return (this.highest as Int32Array)[node]
+    }
+
+    private push(node: number): void {
+        const pending = this.pending as Int32Array
+        const value = pending[node]
+        if (value === 0) return
+        const highest = this.highest as Int32Array
+        highest[node * 2] = value
+        highest[node * 2 + 1] = value
+        pending[node * 2] = value
+        pending[node * 2 + 1] = value
+        pending[node] = 0
+    }
+
+    private rangeMax(node: number, low: number, high: number, from: number, to: number): number {
+        const highest = this.highest as Int32Array
+        if (from <= low && high <= to) return highest[node]
+        this.push(node)
+        const middle = (low + high) >> 1
+        let result = 0
+        if (from <= middle) result = this.rangeMax(node * 2, low, middle, from, to)
+        if (to > middle) {
+            const right = this.rangeMax(node * 2 + 1, middle + 1, high, from, to)
+            if (right > result) result = right
+        }
+        return result
+    }
+
+    private assign(node: number, low: number, high: number, from: number, to: number, value: number): void {
+        const highest = this.highest as Int32Array
+        if (from <= low && high <= to) {
+            highest[node] = value
+            ;(this.pending as Int32Array)[node] = value
+            return
+        }
+        this.push(node)
+        const middle = (low + high) >> 1
+        if (from <= middle) this.assign(node * 2, low, middle, from, to, value)
+        if (to > middle) this.assign(node * 2 + 1, middle + 1, high, from, to, value)
+        const left = highest[node * 2]
+        const right = highest[node * 2 + 1]
+        highest[node] = left > right ? left : right
     }
 }

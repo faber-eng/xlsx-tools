@@ -457,9 +457,12 @@ export function ownText(text: string): string {
 /**
  * Converts an R1C1 formula (SpreadsheetML `ss:Formula`) to A1 text for the cell at `row` and `column` (both from 1).
  * Relative parts count from the cell. A reference outside the sheet becomes `#REF!`. One pass, linear time, and it never throws.
- * The caller enforces `MAX_R1C1_FORMULA_CHARS`. The output has at most 8 times the characters of the input: at row 1,048,576 a bare `R` (1 character) becomes `1048576:1048576` (15 characters).
+ * The caller enforces `MAX_R1C1_FORMULA_CHARS` for the input. The output has at most 15 times the characters of the input: at row 1,048,576 a bare `R` (1 character) becomes `1048576:1048576` (15 characters).
+ * Returns `undefined` as soon as the output has more than `maxOutput` characters, so the work and the memory stay small.
  */
-export function r1c1ToA1(text: string, row: number, column: number): string {
+export function r1c1ToA1(text: string, row: number, column: number): string
+export function r1c1ToA1(text: string, row: number, column: number, maxOutput: number): string | undefined
+export function r1c1ToA1(text: string, row: number, column: number, maxOutput: number = Infinity): string | undefined {
     const length = text.length
     let output = ''
     let last = 0
@@ -513,10 +516,12 @@ export function r1c1ToA1(text: string, row: number, column: number): string {
             replacement = kind === KIND_CELL ? single : single + ':' + single
         }
         output += text.substring(last, start) + replacement
+        if (output.length > maxOutput) return undefined
         last = end
         index = end
     }
-    return ownText(output + text.substring(last))
+    output += text.substring(last)
+    return output.length > maxOutput ? undefined : ownText(output)
 }
 
 function plainCell(column: number, row: number): string {
@@ -541,5 +546,9 @@ export function r1c1RangeToA1(range: string, row: number, column: number): strin
 
 /** Throws `XlsxReadError` `LIMIT` when a formula is longer than `limit` characters. `where` names the cell, for example `Cell B5`. */
 export function checkFormulaLength(text: string, limit: number, where: string): void {
-    if (text.length > limit) throw new XlsxReadError('LIMIT', `${where} has a formula longer than ${limit.toLocaleString('en-US')} characters`)
+    if (text.length > limit) throw formulaTooLong(limit, where)
+}
+
+export function formulaTooLong(limit: number, where: string): XlsxReadError {
+    return new XlsxReadError('LIMIT', `${where} has a formula longer than ${limit.toLocaleString('en-US')} characters`)
 }

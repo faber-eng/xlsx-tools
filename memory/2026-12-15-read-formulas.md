@@ -77,6 +77,13 @@ The run noise on this machine is about 5%. One plain run was an outlier at 9.11 
 - The read speed with `formulas: false`, 1,000,000 plain rows, 5 runs: 6.81, 7.02, 6.67, 6.62, 6.69 seconds (median 6.69, main 6.91). Shared strings: 6.67 seconds. Peak RSS 79 MB and 179 MB.
 - Go port: v0.12.0 must apply the same rules (4,194,304 characters of text for each block, `LIMIT` for a shifted formula over 8,192 characters, the array rules).
 
+**Release 0.22.1 (review of the Go port):**
+- Medium, CPU: `ArrayAreas` looped over each column of a range for each array formula. A file with `ref="A{r}:XFD{r}"` in each row made the read with `formulas: true` slower (see the numbers below). `ArrayAreas` now uses a segment tree over the 16,384 columns (largest last row in each node, lazy assignment), as the Go port does. The answers are the same. `test/array-areas.test.ts` compares the tree with the old loop on random operations and checks the time ratio (best of 5, bound 6 times plus 50 ms).
+- Measured, 131,072 rows with one full-row array formula, best of 3, milliseconds with `formulas: false` and `formulas: true`. `.xlsx` before: 279 and 2,630. `.xlsx` after: 277 and 339. SpreadsheetML before: 361 and 2,782. SpreadsheetML after: 360 and 507.
+- Low: the A1 text from `r1c1ToA1` was not checked. `r1c1ToA1(text, row, column, maxOutput)` returns `undefined` when the output passes `maxOutput`, and the SpreadsheetML reader then throws `LIMIT` with the message of the other formula limits. The limit is 32,768 UTF-16 characters, as in Go. Go stops at 98,304 bytes and checks the 32,768 characters at the end. The results are the same.
+- Read speed with `formulas: false`, 1,000,000 plain rows, 3 runs: 7.32, 6.68, 6.61 seconds (median 6.68). The hash test does not change.
+- Go v0.12 and npm 0.22.1 now agree on both rules.
+
 **Decisions:**
 - Types are overloads. `FormulaValue` is in the cell type only with `formulas: true`. `CellValue` does not change.
 - The conversions and the command line tool keep results only. There is no `--formulas` flag.

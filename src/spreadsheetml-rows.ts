@@ -1,6 +1,6 @@
 import { ArrayAreas, ArrayBounds, arrayRangeProblem, parseArrayBounds } from './array-areas'
 import { CellValue, DateTimeZone } from './cell-values'
-import { MAX_R1C1_FORMULA_CHARS, checkFormulaLength, r1c1RangeToA1, r1c1ToA1 } from './formula-references'
+import { MAX_R1C1_FORMULA_CHARS, checkFormulaLength, formulaTooLong, r1c1RangeToA1, r1c1ToA1 } from './formula-references'
 import { FormulaValue, ReadCellValue } from './object-values'
 import { excelSerialFromIsoText, serialToDate } from './read-values'
 import { RowQueue } from './row-queue'
@@ -203,7 +203,9 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         if (text.length > 0 && text.charCodeAt(0) === 61) text = text.substring(1)
         if (text.length === 0) return undefined
         if (text.length > MAX_R1C1_FORMULA_CHARS) checkFormulaLength(text, MAX_R1C1_FORMULA_CHARS, this.cellName())
-        return r1c1ToA1(text, this.rowNumber, this.cellColumn + 1)
+        const converted = r1c1ToA1(text, this.rowNumber, this.cellColumn + 1, MAX_R1C1_FORMULA_CHARS)
+        if (converted === undefined) throw formulaTooLong(MAX_R1C1_FORMULA_CHARS, this.cellName())
+        return converted
     }
 
     private arrayRange(): string | undefined {

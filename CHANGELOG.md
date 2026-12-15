@@ -9,6 +9,14 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.22.1 (2026-12-16)
+
+### Fixed
+
+- Read speed with `formulas: true` for a file with many wide array formulas. A file with one array formula over a full row (`A1:XFD1`) for each row made the read about 7 times slower than with `formulas: false`. The reader now checks array ranges in time that does not depend on the width of the range. The rules for a valid range do not change. The writer uses the same check.
+- A SpreadsheetML formula in R1C1 form can become 8 times longer in A1 form. The A1 text now has the same limit of 32,768 characters as the input. A longer text causes `LIMIT`, and the converter stops as soon as it passes the limit.
+- README: the speed tables now show 0.22.1.
+
 ## 0.22.0 (2026-12-15)
 
 ### Added

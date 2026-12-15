@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict'
 import * as path from 'path'
 import { FormulaValue, ReadCellValue, ReadObject, openWorkbook, readObjects, readRows, XlsxReadError } from '../index'
 import { spreadsheetMl, worksheet } from './support/text-helpers'
+import { r1c1ToA1 } from '../src/formula-references'
 
 function number(formula: string | undefined, text: string, extra = ''): string {
     const attribute = formula === undefined ? '' : ` ss:Formula="${formula}"`
@@ -156,4 +157,24 @@ test('a value inside an array range and a formula below it pass', async () => {
     const file = spreadsheetMl(worksheet(`<Row>${number('=1', '1', ' ss:ArrayRange="RC:R[1]C"')}</Row><Row>${number(undefined, '2')}</Row><Row>${number('=1+1', '2')}</Row>`))
     const rows = await read(file, { formulas: true })
     assert.deepEqual(rows, [[new FormulaValue('1', 1, 'A1:A2')], [2], [new FormulaValue('1+1', 2)]])
+})
+
+test('the A1 text of a converted formula has the same limit as the R1C1 input', async () => {
+    const base = '=' + 'R+'.repeat(2047) + 'R'
+    const cell = (text: string) => `<Row ss:Index="1048576"><Cell ss:Formula="${text}"><Data ss:Type="Number">1</Data></Cell></Row>`
+    const ok = (await read(spreadsheetMl(worksheet(cell(base + ' '))), { formulas: true }))[0][0]
+    assert.ok(ok instanceof FormulaValue)
+    assert.equal(ok.formula.length, 32768)
+    const error = await read(spreadsheetMl(worksheet(cell(base + '  '))), { formulas: true }).then(() => undefined, (failure: unknown) => failure)
+    assert.ok(error instanceof XlsxReadError)
+    assert.equal(error.code, 'LIMIT')
+    assert.equal(error.message, 'Cell A1048576 has a formula longer than 32,768 characters')
+    const huge = '=' + 'R+'.repeat(16383) + 'R'
+    const hugeError = await read(spreadsheetMl(worksheet(cell(huge))), { formulas: true }).then(() => undefined, (failure: unknown) => failure)
+    assert.ok(hugeError instanceof XlsxReadError && hugeError.code === 'LIMIT')
+})
+
+test('the converter stops as soon as the output passes the limit', () => {
+    assert.equal(r1c1ToA1('R+'.repeat(100000), 1048576, 16384, 32768), undefined)
+    assert.equal(r1c1ToA1('R+R', 1048576, 16384, 32768), '1048576:1048576+1048576:1048576')
 })

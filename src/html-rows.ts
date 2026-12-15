@@ -2,7 +2,7 @@ import { Parser } from 'htmlparser2'
 import { isCellType } from './cell-values'
 import { parseCellStyle } from './css-style'
 import { HtmlInput } from './html-template'
-import { HtmlImageSource, ImageSource, MAX_IMAGE_SIDE } from './image-types'
+import { HtmlImageSource, ImageSource, MAX_IMAGE_SIDE, capAltText } from './image-types'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput } from './table-layout'
 import { MAX_CELL_TEXT_LENGTH } from './workbook-writer'
@@ -23,6 +23,28 @@ interface RowDraft {
 export interface ParsedHtmlTables {
     rows: RowInput[]
     tableCount: number
+}
+
+const LARGE_HTML_LENGTH = 64 * 1024
+const MIN_SLICED_LENGTH = 13
+
+/**
+ * V8 makes a string slice that points into the whole input string. A kept slice would hold a large input in memory.
+ * The writer holds up to 1,000 rows while it measures the columns, so strings that it keeps get their own memory.
+ */
+function detach(text: string, large: boolean): string {
+    if (!large || text.length < MIN_SLICED_LENGTH) return text
+    return Buffer.from(text, 'utf16le').toString('utf16le')
+}
+
+function detachStyle(style: CellStyle | undefined, large: boolean): CellStyle | undefined {
+    if (!large || style === undefined) return style
+    const copy = { ...style }
+    if (copy.backgroundColor !== undefined) copy.backgroundColor = detach(copy.backgroundColor, true)
+    if (copy.color !== undefined) copy.color = detach(copy.color, true)
+    if (copy.borderColor !== undefined) copy.borderColor = detach(copy.borderColor, true)
+    if (copy.numberFormat !== undefined) copy.numberFormat = detach(copy.numberFormat, true)
+    return copy
 }
 
 function inheritStyle(rowStyle: CellStyle | undefined, cellStyle: CellStyle | undefined): CellStyle | undefined {
@@ -62,28 +84,29 @@ function imageSide(text: string | undefined): number | undefined {
     return side >= 1 && side <= MAX_IMAGE_SIDE ? side : undefined
 }
 
-function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined): CellInput {
+function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: boolean): CellInput {
     const attributes = draft.attributes
     const type = attributes['data-type']?.trim().toLowerCase()
     const cellStyle = inheritStyle(rowStyle, parseCellStyle(attributes.style, attributes.class))
     const input: CellInput = {
-        value: attributes['data-value'] ?? draft.text.trim(),
+        value: detach(attributes['data-value'] ?? draft.text.trim(), large),
         colspan: parseInt(attributes.colspan ?? '1'),
         rowspan: parseInt(attributes.rowspan ?? '1'),
-        style: withNumberFormat(cellStyle, attributes['data-format'])
+        style: detachStyle(withNumberFormat(cellStyle, attributes['data-format']), large)
     }
     if (isCellType(type)) input.type = type
     const formula = attributes['data-formula']
-    if (formula !== undefined) input.formula = formula
-    if (draft.link !== undefined) input.link = draft.link
+    if (formula !== undefined) input.formula = detach(formula, large)
+    if (draft.link !== undefined) input.link = detach(draft.link, large)
     const image = draft.image
     if (image !== undefined) {
-        input.image = { source: new HtmlImageSource(image.src) as unknown as ImageSource, width: imageSide(image.width), height: imageSide(image.height), alt: image.alt }
+        const alt = image.alt === undefined ? undefined : detach(capAltText(image.alt), large)
+        input.image = { source: new HtmlImageSource(image.src) as unknown as ImageSource, width: imageSide(image.width), height: imageSide(image.height), alt }
     }
     const list = attributes['data-list']
     if (list !== undefined) {
         const items = list.split(',')
-        for (let index = 0; index < items.length; index++) items[index] = items[index].trim()
+        for (let index = 0; index < items.length; index++) items[index] = detach(items[index].trim(), large)
         input.list = items
     }
     return input
@@ -91,6 +114,7 @@ function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined): CellInp
 
 export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => void): ParsedHtmlTables {
     const html = String(input)
+    const large = html.length > LARGE_HTML_LENGTH
     const rows: RowInput[] = []
     const emit = onRow ?? (row => { rows.push(row) })
     const firstTag = firstTableTagName(html)
@@ -134,7 +158,7 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
                 return
             }
             if ((name === 'td' || name === 'th') && cell && tableDepth === cellTableDepth) {
-                row?.cells.push(toCellInput(cell, row.style))
+                row?.cells.push(toCellInput(cell, row.style, large))
                 cell = undefined
             } else if (name === 'tr' && row && !cell && tableDepth === 1) {
                 emit({ cells: row.cells, header: row.onlyHeaderCells && row.cells.length > 0 })

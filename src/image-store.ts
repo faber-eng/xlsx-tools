@@ -11,13 +11,7 @@ const MAX_CACHED_KEY_LENGTH = 65536
 const MAX_CACHED_KEY_TOTAL = 4 * 1024 * 1024
 const DATA_URI = /^data:/i
 const DATA_URI_HEAD = /^data:([^,]*),/i
-
-function writeFully(descriptor: number, chunk: Uint8Array, position: number): void {
-    let offset = 0
-    while (offset < chunk.length) {
-        offset += fs.writeSync(descriptor, chunk, offset, chunk.length - offset, position + offset)
-    }
-}
+const SKIPPED = -1
 
 function decodeDataUri(uri: string, maxImageBytes: number, where: string): Uint8Array {
     const head = DATA_URI_HEAD.exec(uri.length > 512 ? uri.slice(0, 512) : uri)
@@ -42,6 +36,7 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<Uint8Array> {
 export class ImageStore {
     skipped = 0
     placements = 0
+    attempts = 0
     private directory: string | undefined
     private descriptor: number | undefined
     private end = 0
@@ -55,6 +50,9 @@ export class ImageStore {
     private readonly objectCache = new WeakMap<object, number>()
     private readonly stringCache = new Map<string, number>()
     private stringCacheLength = 0
+    private readonly htmlSources = new Map<string, number>()
+    private htmlSourcesLength = 0
+    private stopped = false
 
     constructor(readonly options: ResolvedImageOptions, private readonly checkEntries: (mediaCount: number) => void) {}
 
@@ -78,18 +76,44 @@ export class ImageStore {
         return this.heights[index]
     }
 
+    /** Stops all reads. A write that is waiting for a source fails at the next chunk, and nothing opens a file again. */
+    cancel(): void {
+        this.stopped = true
+    }
+
+    assertActive(): void {
+        if (this.stopped) throw new Error('The writer is closed')
+    }
+
     workDirectory(): string {
+        this.assertActive()
         if (this.directory === undefined) {
             this.directory = fs.mkdtempSync(path.join(this.options.tempDir ?? os.tmpdir(), 'xlsx-tools-images-'))
         }
         return this.directory
     }
 
-    countPlacement(): void {
-        if (this.placements >= this.options.maxImages) {
+    countAttempt(): void {
+        if (this.attempts >= this.options.maxImages) {
             throw new ImageError('TOO_MANY_IMAGES', `The workbook has more than ${this.options.maxImages} images. This is the maxImages limit.`)
         }
-        this.placements++
+        this.attempts++
+    }
+
+    /** The media index of an HTML `src` that `resolveImage` gave before, `SKIPPED` for a skip, or `undefined` for a new `src`. */
+    cachedHtmlSource(src: string): number | undefined {
+        return this.htmlSources.get(src)
+    }
+
+    rememberHtmlSource(src: string, media: number | undefined): void {
+        if (src.length > MAX_CACHED_KEY_LENGTH || this.htmlSourcesLength + src.length > MAX_CACHED_KEY_TOTAL) return
+        if (this.htmlSources.size >= this.options.maxImageFiles) return
+        this.htmlSources.set(src, media ?? SKIPPED)
+        this.htmlSourcesLength += src.length
+    }
+
+    static isSkipped(cached: number): boolean {
+        return cached === SKIPPED
     }
 
     cached(source: ImageSource): number | undefined {
@@ -122,13 +146,24 @@ export class ImageStore {
     }
 
     openSpool(): number {
+        this.assertActive()
         if (this.descriptor === undefined) {
             this.descriptor = fs.openSync(path.join(this.workDirectory(), 'media'), 'wx+', 0o600)
         }
         return this.descriptor
     }
 
+    writeSpool(chunk: Uint8Array, position: number): void {
+        this.assertActive()
+        const descriptor = this.openSpool()
+        let offset = 0
+        while (offset < chunk.length) {
+            offset += fs.writeSync(descriptor, chunk, offset, chunk.length - offset, position + offset)
+        }
+    }
+
     register(digest: string, startPosition: number, length: number, info: ImageInfo): number {
+        this.assertActive()
         const existing = this.digests.get(digest)
         if (existing !== undefined) return existing
         const options = this.options
@@ -152,6 +187,7 @@ export class ImageStore {
     }
 
     dispose(): void {
+        this.stopped = true
         if (this.descriptor !== undefined) {
             try {
                 fs.closeSync(this.descriptor)
@@ -178,6 +214,7 @@ export class ImageStore {
                     ingest.push(chunk)
                 }
             } catch (error) {
+                this.assertActive()
                 if (error instanceof ImageError) throw error
                 throw new ImageError('IMAGE_SOURCE', `${where}: the image stream failed: ${(error as Error).message}`, error)
             }
@@ -206,6 +243,7 @@ export class ImageStore {
                 ingest.push(block.subarray(0, bytesRead))
             }
         } catch (error) {
+            this.assertActive()
             if (error instanceof ImageError) throw error
             throw new ImageError('IMAGE_SOURCE', `${where}: cannot read the image file "${file}": ${(error as Error).message}`, error)
         } finally {
@@ -217,12 +255,11 @@ export class ImageStore {
 class Ingest {
     private readonly hash: Hash = createHash('sha256')
     private readonly parser = new ImageHeaderParser()
-    private readonly descriptor: number
     private readonly startPosition: number
     private length = 0
 
     constructor(private readonly store: ImageStore, private readonly where: string) {
-        this.descriptor = store.openSpool()
+        store.openSpool()
         this.startPosition = store.spoolEnd
     }
 
@@ -239,7 +276,7 @@ class Ingest {
         } catch (error) {
             throw this.headerError(error)
         }
-        writeFully(this.descriptor, chunk, this.startPosition + this.length - chunk.length)
+        this.store.writeSpool(chunk, this.startPosition + this.length - chunk.length)
     }
 
     finish(): number {

@@ -50,7 +50,7 @@ export interface ImageOptions {
     tempDir?: string
     /** The maximum size of one image in bytes. The default is 16 MiB. A bigger image is skipped, or stops the export with `onImageError: 'error'`. */
     maxImageBytes?: number
-    /** The maximum number of image placements in the workbook. The default is 100,000. */
+    /** The maximum number of images that the writer tries to place, with the skipped images. The default is 100,000. */
     maxImages?: number
     /** The maximum number of different images in the workbook. The default is 10,000. */
     maxImageFiles?: number
@@ -61,6 +61,7 @@ export interface ImageOptions {
     /**
      * Gives the image for the `src` of an HTML `<img>` that is not a `data:` URI. Return an `ImageSource`, or nothing to skip the image.
      * Without this function, the writer skips every `<img>` that is not a `data:` URI. The writer never opens a file or a network address for an HTML `src`.
+     * The writer calls the function one time for each different `src`, and remembers the result, also a skip. It remembers at most `maxImageFiles` values of `src`.
      */
     resolveImage?: (src: string) => ImageSource | null | undefined | Promise<ImageSource | null | undefined>
 }
@@ -115,4 +116,15 @@ export function resolveImageOptions(options: ImageOptions): ResolvedImageOptions
         strict: mode === 'error',
         resolveImage: options.resolveImage
     }
+}
+
+export const MAX_ALT_LENGTH = 255
+
+/** Cuts the alternative text to 255 characters. The cut never leaves half of a surrogate pair. */
+export function capAltText(alt: string): string {
+    if (alt.length <= MAX_ALT_LENGTH) return alt
+    let end = MAX_ALT_LENGTH
+    const last = alt.charCodeAt(end - 1)
+    if (last >= 0xD800 && last <= 0xDBFF) end--
+    return alt.slice(0, end)
 }

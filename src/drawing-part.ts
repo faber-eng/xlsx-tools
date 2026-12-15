@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { strToU8 } from 'fflate'
+import { capAltText } from './image-types'
 import { escapeXml } from './xml'
 
 export const EMU_PER_PIXEL = 9525
@@ -9,7 +10,8 @@ export const POINTS_PER_PIXEL = 0.75
 const DEFAULT_COLUMN_PIXELS = 64
 const TWIPS_PER_PIXEL = 15
 const BUFFER_LENGTH = 64 * 1024
-const MAX_ALT_LENGTH = 255
+const LAST_COLUMN = 16383
+const LAST_ROW = 1048575
 
 const xmlDeclaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -71,11 +73,12 @@ function locateColumn(widths: readonly (number | undefined)[], firstColumn: numb
     let column = firstColumn
     let remaining = offset
     let pixels = columnPixels(widths[column])
-    while (remaining >= pixels) {
+    while (remaining >= pixels && column < LAST_COLUMN) {
         remaining -= pixels
         column++
         pixels = columnPixels(widths[column])
     }
+    if (remaining >= pixels) remaining = Math.max(0, pixels - 1)
     return { column, columnOffset: remaining }
 }
 
@@ -85,7 +88,7 @@ function point(tag: string, column: number, columnOffsetPixels: number, row: num
 }
 
 function pictureXml(id: number, relationshipId: number, alt: string | undefined, width: number, height: number): string {
-    const description = alt === undefined || alt === '' ? '' : ` descr="${escapeXml(alt.length > MAX_ALT_LENGTH ? alt.slice(0, MAX_ALT_LENGTH) : alt)}"`
+    const description = alt === undefined || alt === '' ? '' : ` descr="${escapeXml(capAltText(alt))}"`
     return `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${id}" name="Picture ${id - 1}"${description}/>`
         + '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
         + `<xdr:blipFill><a:blip r:embed="rId${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>`
@@ -126,7 +129,7 @@ export function fixedAnchorXml(
     size: PixelSize
 ): string {
     return '<xdr:oneCellAnchor>'
-        + point('from', column, offsetX, row, offsetY)
+        + point('from', Math.min(column, LAST_COLUMN), offsetX, Math.min(row, LAST_ROW), offsetY)
         + `<xdr:ext cx="${size.width * EMU_PER_PIXEL}" cy="${size.height * EMU_PER_PIXEL}"/>`
         + pictureXml(id, relationshipId, alt, size.width, size.height)
         + '<xdr:clientData/></xdr:oneCellAnchor>'

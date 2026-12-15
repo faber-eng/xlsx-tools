@@ -2,12 +2,13 @@ import { Zip, strToU8 } from 'fflate'
 import { ByteSink } from './byte-sink'
 import {
     DrawingSheet, IMAGE_PADDING, POINTS_PER_PIXEL, PixelSize, alignedOffset, cellAnchorXml, drawingRelationshipsXml, fitBox, fitWidth, fixedAnchorXml,
-    rowPixels, sheetRelationshipsXml, spanPixels
+    columnPixels, rowPixels, sheetRelationshipsXml, spanPixels
 } from './drawing-part'
 import { ImageType } from './image-header'
 import { ImageStore } from './image-store'
 import { ImageError, ImageOptions, PlacedImage, ResolvedImageOptions, resolveImageOptions } from './image-types'
 import { MAX_ZIP_ENTRIES } from './zip-reader'
+import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
@@ -60,6 +61,10 @@ export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions 
     sheetName?: string
     widthSampleRows?: number
     maxRows?: number
+    /** @internal The test cap of the output size. The default is 4 GiB minus 1. */
+    maxZipBytes?: number
+    /** @internal The test cap of one uncompressed zip entry. The default is 4 GiB minus 1. */
+    maxEntryBytes?: number
 }
 
 export interface SheetOptions extends SheetLayoutOptions {
@@ -418,6 +423,11 @@ export class WorkbookStreamWriter {
     private images: ImageStore | undefined
     private drawingSheets = 0
     private drawingCount = 0
+    private readonly zipLimit: number
+    private readonly entryLimit: number
+    private zipBytes = 0
+    private directoryBytes = ZIP_END_RECORD_BYTES
+    private ending = false
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
@@ -433,11 +443,20 @@ export class WorkbookStreamWriter {
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
         this.imageOptions = resolveImageOptions(options)
 
+        this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES)
+        this.entryLimit = Math.min(options.maxEntryBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES)
         this.zip = new Zip((error, chunk) => {
+            if (this.zipFailure) return
             if (error) {
                 this.zipFailure = error
                 return
             }
+            const reserved = this.ending ? 0 : this.directoryBytes
+            if (this.zipBytes + chunk.length + reserved > this.zipLimit) {
+                this.zipFailure = this.zipLimitError()
+                return
+            }
+            this.zipBytes += chunk.length
             sink.write(chunk)
         })
     }
@@ -457,6 +476,7 @@ export class WorkbookStreamWriter {
 
     /** The store of the images. The writer makes it at the first image. */
     get imageStore(): ImageStore {
+        this.assertOpen()
         if (this.images === undefined) this.images = new ImageStore(this.imageOptions, media => this.checkEntryBudget(media))
         return this.images
     }
@@ -472,6 +492,7 @@ export class WorkbookStreamWriter {
     startSheet(name: string, options: SheetOptions = {}): void {
         this.assertOpen()
         assertSheetName(name)
+        if (this.tabs.length >= MAX_SHEETS) throw new WorkbookLimitError(`The workbook has more than ${MAX_SHEETS} sheets. The reader of this library cannot open such a file.`)
         const lowerCaseName = name.toLowerCase()
         for (const tab of this.tabs) {
             if (tab.name.toLowerCase() === lowerCaseName) throw new Error(`A sheet with the name "${tab.name}" already exists`)
@@ -485,8 +506,7 @@ export class WorkbookStreamWriter {
         const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0 }
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
         if (this.images !== undefined && this.images.count > 0) this.checkEntryBudget(this.images.count)
-        const entry = new NativeZipDeflate(`xl/${sheetTarget(record.sheetId)}`)
-        this.zip.add(entry)
+        const entry = this.addEntry(`xl/${sheetTarget(record.sheetId)}`)
         const fixedWidths = fixedColumnWidths(options)
         const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
         const sheet: OpenSheet = {
@@ -569,6 +589,7 @@ export class WorkbookStreamWriter {
 
         this.addPart('xl/styles.xml', this.styles.toXml())
         for (const [path, content] of workbookParts(this.tabs, this.hasFormulas, mediaTypes)) this.addPart(path, content)
+        this.ending = true
         this.zip.end()
         this.throwZipFailure()
 
@@ -593,12 +614,19 @@ export class WorkbookStreamWriter {
     placeImage(media: number, size: PixelSize, alt: string | undefined, column: number, row: number, offsetX: number, offsetY: number): void {
         const sheet = this.openSheet()
         const drawing = this.drawingOf(sheet)
-        drawing.add(fixedAnchorXml(drawing.nextShapeId(), drawing.relationshipId(media), alt, column, row, offsetX, offsetY, size))
+        const widths = sheet.fixedWidths ?? (sheet.sampleRows === undefined ? sheet.widths : undefined)
+        const cellWidth = widths === undefined ? columnPixels(MAX_COLUMN_WIDTH) : columnPixels(widths[column])
+        const cellHeight = rowPixels(MAX_ROW_HEIGHT)
+        drawing.add(fixedAnchorXml(
+            drawing.nextShapeId(), drawing.relationshipId(media), alt, column, row,
+            Math.min(offsetX, Math.max(0, cellWidth - 1)), Math.min(offsetY, Math.max(0, cellHeight - 1)), size
+        ))
     }
 
     async abort(error?: Error): Promise<void> {
         if (this.state !== 'open') return
         this.state = 'aborted'
+        this.images?.cancel()
         this.disposeImages()
         this.sheet = undefined
         this.zip.terminate()
@@ -616,9 +644,20 @@ export class WorkbookStreamWriter {
         return this.sheet
     }
 
-    private addPart(path: string, content: string): void {
-        const entry = new NativeZipDeflate(path)
+    private addEntry(name: string, level?: number): NativeZipDeflate {
+        this.directoryBytes += ZIP_DIRECTORY_ENTRY_BYTES + Buffer.byteLength(name)
+        if (this.zipBytes + this.directoryBytes > this.zipLimit) throw this.zipLimitError()
+        const entry = new NativeZipDeflate(name, level, this.entryLimit)
         this.zip.add(entry)
+        return entry
+    }
+
+    private zipLimitError(): WorkbookLimitError {
+        return new WorkbookLimitError(`The .xlsx file would be more than ${this.zipLimit} bytes. A zip file without Zip64 cannot be bigger. Write fewer rows, fewer images or use more files.`)
+    }
+
+    private addPart(path: string, content: string): void {
+        const entry = this.addEntry(path)
         entry.push(strToU8(content), true)
     }
 
@@ -672,8 +711,7 @@ export class WorkbookStreamWriter {
     private startDrawingEntry(sheet: OpenSheet): NativeZipDeflate {
         const number = ++this.drawingCount
         sheet.record.drawingNumber = number
-        const entry = new NativeZipDeflate(`xl/drawings/drawing${number}.xml`, MEDIA_COMPRESSION_LEVEL)
-        this.zip.add(entry)
+        const entry = this.addEntry(`xl/drawings/drawing${number}.xml`, MEDIA_COMPRESSION_LEVEL)
         return entry
     }
 
@@ -694,8 +732,7 @@ export class WorkbookStreamWriter {
         for (let media = 0; media < store.count; media++) {
             const type = store.typeOf(media)
             if (!types.includes(type)) types.push(type)
-            const entry = new NativeZipDeflate(`xl/media/${this.mediaName(media)}`, MEDIA_COMPRESSION_LEVEL)
-            this.zip.add(entry)
+            const entry = this.addEntry(`xl/media/${this.mediaName(media)}`, MEDIA_COMPRESSION_LEVEL)
             const length = store.lengthOf(media)
             let offset = 0
             while (offset < length) {
@@ -714,12 +751,22 @@ export class WorkbookStreamWriter {
     /** Completes the open sheet. The drawing of the sheet goes to the output with back pressure. */
     async completeSheet(): Promise<void> {
         const sheet = this.finishSheetXml()
-        if (sheet?.drawing !== undefined) await this.writeDrawingFlowing(sheet, sheet.drawing)
+        if (sheet?.drawing === undefined) return
+        try {
+            await this.writeDrawingFlowing(sheet, sheet.drawing)
+        } finally {
+            sheet.drawing.close()
+        }
     }
 
     private closeSheet(): void {
         const sheet = this.finishSheetXml()
-        if (sheet?.drawing !== undefined) this.writeDrawing(sheet, sheet.drawing)
+        if (sheet?.drawing === undefined) return
+        try {
+            this.writeDrawing(sheet, sheet.drawing)
+        } finally {
+            sheet.drawing.close()
+        }
     }
 
     private finishSheetXml(): OpenSheet | undefined {

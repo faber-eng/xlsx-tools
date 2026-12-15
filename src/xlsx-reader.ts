@@ -11,11 +11,12 @@ import { HtmlWorkbookReader } from './html-reader'
 import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
 import { XlsWorkbookReader } from './xls-reader'
 import { XlsxReadError } from './xlsx-read-error'
+import { MAX_SHEETS } from './workbook-limits'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { columnName } from './xml'
 import { BufferByteSource, ByteSource, FileByteSource, StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 
-export const MAX_SHEETS = 4096
+export { MAX_SHEETS }
 export const MAX_RELATIONSHIPS = 8192
 const MAX_LISTED_SHEET_NAMES = 50
 export const MAX_SHEET_NAME_CHARS = 1024

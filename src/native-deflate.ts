@@ -1,5 +1,6 @@
 import { FlateError, ZipPassThrough } from 'fflate'
 import * as zlib from 'zlib'
+import { MAX_ZIP32_BYTES, WorkbookLimitError } from './workbook-limits'
 
 type Crc32 = (data: Uint8Array, value?: number) => number
 
@@ -15,12 +16,15 @@ const FINAL_EMPTY_BLOCK = new Uint8Array([3, 0])
 export class NativeZipDeflate extends ZipPassThrough {
     private checksum = 0
 
-    constructor(filename: string, private readonly level = COMPRESSION_LEVEL) {
+    constructor(filename: string, private readonly level = COMPRESSION_LEVEL, private readonly maxSize = MAX_ZIP32_BYTES) {
         super(filename)
         this.compression = DEFLATE_METHOD
     }
 
     push(chunk: Uint8Array, final = false): void {
+        if (this.size + chunk.length > this.maxSize) {
+            throw new WorkbookLimitError(`The zip entry "${this.filename}" is more than ${this.maxSize} bytes. A zip file without Zip64 cannot hold it.`)
+        }
         if (!runtimeCrc32) {
             super.push(chunk, final)
             return

@@ -15,8 +15,7 @@ export function imageSide(value: number | undefined, name: string): number | und
     return Math.floor(value)
 }
 
-async function sourceOfHtml(src: string, store: ImageStore, where: string): Promise<ImageSource> {
-    if (/^\s*data:/i.test(src)) return src.trim()
+async function resolverSource(src: string, store: ImageStore, where: string): Promise<ImageSource> {
     const resolver = store.options.resolveImage
     if (resolver === undefined) {
         throw new ImageError('IMAGE_SOURCE', `${where}: the HTML image src is not a data: URI, and the resolveImage option is not set`)
@@ -31,12 +30,37 @@ async function sourceOfHtml(src: string, store: ImageStore, where: string): Prom
     return source
 }
 
+async function resolveHtmlImage(src: string, store: ImageStore, where: string): Promise<number> {
+    if (/^\s*data:/i.test(src)) {
+        const uri = src.trim()
+        return store.cached(uri) ?? await store.resolve(uri, where)
+    }
+    const known = store.cachedHtmlSource(src)
+    if (known !== undefined) {
+        if (ImageStore.isSkipped(known)) throw new ImageError('IMAGE_SOURCE', `${where}: the image src was skipped before`)
+        return known
+    }
+    let media: number | undefined
+    try {
+        const source = await resolverSource(src, store, where)
+        media = store.cached(source) ?? await store.resolve(source, where)
+    } catch (error) {
+        if (error instanceof ImageError && error.isSingleImage) store.rememberHtmlSource(src, undefined)
+        throw error
+    }
+    store.rememberHtmlSource(src, media)
+    return media
+}
+
 /** Returns the media index, or `undefined` when the writer skips the image. Workbook limits and strict mode throw. */
 export async function resolveMedia(source: ImageSource | HtmlImageSource, store: ImageStore, where: string): Promise<number | undefined> {
+    store.assertActive()
+    store.countAttempt()
     try {
-        const plain = source instanceof HtmlImageSource ? await sourceOfHtml(source.src, store, where) : source
-        const media = store.cached(plain) ?? await store.resolve(plain, where)
-        store.countPlacement()
+        const media = source instanceof HtmlImageSource
+            ? await resolveHtmlImage(source.src, store, where)
+            : store.cached(source) ?? await store.resolve(source, where)
+        store.placements++
         return media
     } catch (error) {
         if (!(error instanceof ImageError) || !error.isSingleImage || store.options.strict) throw error

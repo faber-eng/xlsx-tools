@@ -64,11 +64,11 @@ export interface AddImageOptions {
     width?: number
     /** The height in CSS pixels. */
     height?: number
-    /** The distance from the left edge of the cell, in CSS pixels. The default is 0. */
+    /** The distance from the left edge of the cell, in CSS pixels. The default is 0. The writer keeps the picture inside the cell: a bigger value becomes the width of the cell. */
     offsetX?: number
-    /** The distance from the top edge of the cell, in CSS pixels. The default is 0. */
+    /** The distance from the top edge of the cell, in CSS pixels. The default is 0. The writer keeps the picture inside the cell: a bigger value becomes the height of the cell. */
     offsetY?: number
-    /** The alternative text of the picture. */
+    /** The alternative text of the picture. The writer cuts it to 255 characters. */
     alt?: string
 }
 
@@ -345,7 +345,12 @@ class StreamingXlsxWriter implements XlsxWriter {
         if (this.closed) throw new Error('The writer is closed')
         let rowsSinceFlush = 0
         for (const row of rows) {
-            this.layout.addRow(rowHasImage(row) ? await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1) : row)
+            if (rowHasImage(row)) {
+                if (this.closed) throw new Error('The writer is closed')
+                this.layout.addRow(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1))
+            } else {
+                this.layout.addRow(row)
+            }
             if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES) {
                 rowsSinceFlush = 0
                 await this.writer.flushed()

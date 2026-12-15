@@ -2,7 +2,7 @@ import { ArrayAreas, arrayRangeProblem, parseArrayBounds } from './array-areas'
 import { CellValue, DateTimeZone } from './cell-values'
 import { RowQueue } from './row-queue'
 import { FormulaValue, ReadCellValue } from './object-values'
-import { CompiledFormula, MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength, compileFormula, compiledFormulaBytes, ownText, shiftFormula } from './formula-references'
+import { CompiledFormula, MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength, compileFormula, compiledFormulaBytes, shiftFormula } from './formula-references'
 import { DateStyleFlags } from './read-styles'
 import { decodeEscapes, parseIsoDate, serialToDate } from './read-values'
 import { SharedStringTable } from './shared-strings'
@@ -328,7 +328,6 @@ export class SheetRowsHandler implements XmlHandler {
         let text = this.formulaText.length === 0 ? '' : decodeEscapes(this.formulaText)
         if (text.length > 0 && text.charCodeAt(0) === 61) text = text.substring(1)
         if (text.length > MAX_FORMULA_CHARS) checkFormulaLength(text, MAX_FORMULA_CHARS, this.cellName())
-        text = ownText(text)
         this.formulaText = ''
         const kind = this.formulaKind
         if (kind === FORMULA_ARRAY) {

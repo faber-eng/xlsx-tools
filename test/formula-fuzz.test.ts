@@ -2,10 +2,9 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import * as fs from 'fs'
 import * as path from 'path'
-import * as v8 from 'v8'
-import * as vm from 'vm'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openWorkbook, XlsxReadError } from '../index'
+import { collectGarbage } from './support/runtime'
 import { compileFormula, r1c1RangeToA1, r1c1ToA1, shiftFormula } from '../src/formula-references'
 
 const iterations = Number(process.env.FORMULA_FUZZ_ITERATIONS ?? 20000)
@@ -363,11 +362,6 @@ function mutateSpreadsheet(random: () => number, text: string): string {
     return text
 }
 
-function collectReaderGarbage(): void {
-    v8.setFlagsFromString('--expose-gc')
-    vm.runInNewContext('gc')()
-}
-
 async function exerciseReader(bytes: Buffer, label: string, outcomes: Map<string, number>): Promise<number> {
     const started = Date.now()
     const accept = (error: unknown): void => {
@@ -419,7 +413,7 @@ test(`formula fuzz: mutated .xlsx formula elements and SpreadsheetML formulas en
     assert.equal(outcomes.get('row') !== undefined, true)
     outcomes.clear()
 
-    collectReaderGarbage()
+    collectGarbage()
     const baseline = process.memoryUsage().heapUsed
     const random = createRandom(Number(process.env.FORMULA_FUZZ_SEED ?? 0xf0e4a1a5))
     let peak = 0
@@ -448,10 +442,10 @@ test(`formula fuzz: mutated .xlsx formula elements and SpreadsheetML formulas en
             fs.writeFileSync(path.join(process.env.FORMULA_FUZZ_DUMP, `mutant-${iteration}.bin`), bytes)
         }
         assert.ok(elapsed < READER_TIME_LIMIT_MS, `${label}: the read took ${elapsed} ms`)
-        if (iteration % 200 === 199) collectReaderGarbage()
+        if (iteration % 200 === 199) collectGarbage()
         let growth = process.memoryUsage().heapUsed - baseline
         if (growth >= READER_HEAP_GROWTH_LIMIT / 4) {
-            collectReaderGarbage()
+            collectGarbage()
             growth = process.memoryUsage().heapUsed - baseline
         }
         peak = Math.max(peak, growth)

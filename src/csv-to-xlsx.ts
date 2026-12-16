@@ -30,6 +30,7 @@ export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers
 }
 
 const ROWS_PER_BATCH = 256
+const CELLS_PER_BATCH = 65536
 const DETECT_BYTES = 65536
 const CANDIDATE_DELIMITERS = [',', ';', '\t', '|']
 const QUOTE = 34
@@ -196,11 +197,13 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
     }, overflow)
 
     let batch: RowInput[] = []
+    let batchCells = 0
     let header: RowInput | undefined
     const flush = async (): Promise<void> => {
         if (batch.length === 0) return
         const rows = batch
         batch = []
+        batchCells = 0
         await target.current.writeRows(rows)
     }
     const add = async (record: string[]): Promise<void> => {
@@ -209,15 +212,17 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
             await target.nextSheet(header)
         }
         batch.push(bodyRow(record, types))
-        if (batch.length >= ROWS_PER_BATCH) await flush()
+        batchCells += record.length
+        if (batch.length >= ROWS_PER_BATCH || batchCells >= CELLS_PER_BATCH) await flush()
     }
     const onRecord = (record: string[]): Promise<void> | void => {
         if (hasHeader && header === undefined) {
             header = headerRow(record)
             return target.current.writeHeader([header])
         }
-        if (batch.length + 1 < ROWS_PER_BATCH && !target.needsNextSheet(batch.length)) {
+        if (batch.length + 1 < ROWS_PER_BATCH && batchCells + record.length < CELLS_PER_BATCH && !target.needsNextSheet(batch.length)) {
             batch.push(bodyRow(record, types))
+            batchCells += record.length
             return undefined
         }
         return add(record)

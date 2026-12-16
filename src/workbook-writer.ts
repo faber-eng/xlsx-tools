@@ -21,6 +21,8 @@ import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './
 
 export const EXCEL_MAX_ROWS = 1048576
 export const DEFAULT_WIDTH_SAMPLE_ROWS = 1000
+export const WIDTH_SAMPLE_CELLS = 131072
+export const WIDTH_SAMPLE_CHARS = 1048576
 
 const PENDING_FLUSH_LENGTH = 64 * 1024
 const MIN_ROW_HEIGHT = 15
@@ -45,6 +47,16 @@ export interface GridCell {
     omitted?: boolean
     image?: PlacedImage
     imageColumns?: number
+}
+
+function sampleCharacters(cells: GridCell[]): number {
+    let characters = 0
+    for (let index = 0; index < cells.length; index++) {
+        const cell = cells[index]
+        if (typeof cell.value === 'string') characters += cell.value.length
+        if (cell.formula !== undefined) characters += cell.formula.length
+    }
+    return characters
 }
 
 export interface ColumnOptions {
@@ -190,6 +202,8 @@ interface OpenSheet {
     merges: MergeList
     sampleRows: GridCell[][] | undefined
     sampleRowIndexes: number[]
+    sampleCells: number
+    sampleChars: number
     pending: string
     fixedWidths: (number | undefined)[] | undefined
     rowWidths: (number | undefined)[] | undefined
@@ -543,6 +557,8 @@ export class WorkbookStreamWriter {
             merges: new MergeList(),
             sampleRows: [],
             sampleRowIndexes: [],
+            sampleCells: 0,
+            sampleChars: 0,
             pending: '',
             fixedWidths,
             rowWidths: usesColumnLayout ? [] : undefined,
@@ -584,7 +600,13 @@ export class WorkbookStreamWriter {
         if (sheet.sampleRows) {
             sheet.sampleRows.push(cells)
             sheet.sampleRowIndexes.push(sheet.record.rows - 1)
-            if (sheet.sampleRows.length >= this.widthSampleRows) this.startSheetData(sheet)
+            sheet.sampleCells += cells.length
+            sheet.sampleChars += sampleCharacters(cells)
+            if (
+                sheet.sampleRows.length >= this.widthSampleRows ||
+                sheet.sampleCells >= WIDTH_SAMPLE_CELLS ||
+                sheet.sampleChars >= WIDTH_SAMPLE_CHARS
+            ) this.startSheetData(sheet)
             return
         }
         this.appendRow(cells, sheet.record.rows - 1)

@@ -9,6 +9,15 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.23.1 (2026-12-16)
+
+### Fixed
+
+- Memory use of the column width sample. The writer holds the first 1,000 rows to find the column widths. For wide rows this was too much. A CSV file with 1,000 rows of 16,384 fields could use several GB of memory.
+- The writer now stops the sample at 131,072 cells or at 1,048,576 characters of text, or at `widthSampleRows` rows. It stops at the first limit that it reaches. A sample uses 25 MB at most.
+- A sheet that stays under these limits is not different. A wider sheet gets its column widths from the rows that the writer holds at the stop.
+- `csvToXlsx` now also sends a batch of rows to the writer at 65,536 cells. The old batch limit was 256 rows only.
+
 ## 0.23.0 (2026-12-16)
 
 ### Changed

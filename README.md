@@ -133,15 +133,36 @@ For a large table from a database, see [Write a large table](#write-a-large-tabl
 
 ### Read
 
-The reader gives one row at a time.
+The reader gives one row at a time. Memory does not grow with the number of rows.
 
 ```ts
-import { readRows } from '@faber-eng/xlsx-tools'
+import { readRows, readObjects } from '@faber-eng/xlsx-tools'
 
 for await (const row of readRows('orders.xlsx')) {
-    console.log(row.number, row.values)
+    console.log(row.number, row.values)    // an array of cell values
+}
+
+for await (const order of readObjects('orders.xlsx', { sheet: 'Orders' })) {
+    console.log(order.SKU, order.Quantity) // the keys come from the header row
 }
 ```
+
+A small sheet can go into memory, and a large sheet can stream. For example, put a small list of products into a `Map`, then stream the orders:
+
+```ts
+import { readObjects } from '@faber-eng/xlsx-tools'
+
+const priceBySku = new Map()
+for await (const product of readObjects('orders.xlsx', { sheet: 'Products' })) {
+    priceBySku.set(product.SKU, product.Price)
+}
+
+for await (const order of readObjects('orders.xlsx', { sheet: 'Orders' })) {
+    const price = priceBySku.get(order.SKU)
+}
+```
+
+Each call opens the file again. This is good for a path or a `Buffer`. For a stream, such as an upload, use [`openWorkbook`](#read-files): it reads the stream one time and gives each sheet.
 
 ### Convert
 

@@ -16,15 +16,15 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Column width,<br/>input encodings"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Fill templates"]
         s7 --> s8["8. Read .ods"] --> s9["9. Protection, comments,<br/>conditional formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b finished
-    class s6c,s7,s8,s9,sp,s10 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c finished
+    class s7,s8,s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
@@ -45,15 +45,16 @@ flowchart TB
 - Step 5: images in cells and logos on a sheet, in npm 0.20 and Go 0.10. Image bytes go to a temp file, so memory stays flat. The reader looks only at the PNG, JPEG or GIF header. Two security reviews and fuzz tests found problems. Fixes for all of them are in npm 0.20.1 and Go 0.10.
 - Step 6: column, bar, line and pie charts from cell ranges, in npm 0.21. A chart only refers to cells, so memory stays flat. 1,000,000 rows with 4 charts take the same time and memory as the file without charts. The file has no cached values, so macOS Quick Look and Numbers show an empty chart. Go v0.11.0 has the same charts.
 - Step 6b: reading formulas, in npm 0.22. The option `formulas: true` gives each formula cell as `{ formula, result }` for `.xlsx` and SpreadsheetML, with shared and array formulas. `writeRows` and `writeObjects` write them back. Without the option, speed and output do not change. The conversions and the command line keep the results only. Go follows.
+- Step 6c: column width and input encodings, in npm 0.24. The writer calculates widths with new rules. Wide characters count 2. A text counts its longest line. A number counts the text of its number format. The font size counts. A `colspan` cell gives no width. The options `autoWidth` and `maxColumnWidth` control it, and so do `--no-auto-width` and `--max-column-width` on the command line. The reader and `csvToXlsx` read Shift_JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR, windows-1250 and windows-1251 with own WHATWG decoders. The option `encoding` and the command line option `--encoding` set the encoding. Go follows.
 
 ## Next steps
 
 | Step | What | Why |
 |---|---|---|
-| 6c. Column width and input encodings | Automatic column width from the content. Input encodings: Japanese Shift_JIS and EUC-JP, Chinese GBK, GB18030 and Big5, Korean EUC-KR, windows-1251 and windows-1250. | Text files from Asia and eastern Europe do not open today |
+| After 6c. ISO dates with a `Z` | Text such as `2026-12-17T10:00:00Z` becomes a UTC date with `types: true`, in the conversions and in the readers for HTML and tab text | The `Z` means UTC. A small fix |
 | 7. Fill templates | Open a styled file and write rows into a marked area | Many companies make reports from a template |
 | 8. Read .ods | A streaming reader for OpenDocument spreadsheets. Until then, an `.ods` file causes a named error. | LibreOffice users save `.ods` files |
-| 9. Sheet features | Sheet protection, comments, conditional formatting and rich text | Reports need these features |
+| 9. Sheet features | Sheet protection, comments, conditional formatting and rich text | Reports need these features. `addSheet` also gets a sheet state option: `visible`, `hidden` or `veryHidden` |
 
 After step 9: a speed pass over the JavaScript code, a review of the API, and then 1.0.0.
 

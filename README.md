@@ -11,7 +11,7 @@ Write, read and convert Excel files in Node.js and Bun, with flat memory for any
 | Capability | What it does | Main functions |
 |---|---|---|
 | Write | Makes `.xlsx` files from HTML tables, rows or objects. It writes one row batch at a time with flat memory. | `createXlsxWriter`, `convert` |
-| Read | Reads `.xlsx`, `.xls`, and the HTML, XML and text files with an `.xls` name. It gives one row at a time. | `readRows`, `readObjects`, `openWorkbook` |
+| Read | Reads `.xlsx`, `.xls`, and the HTML, XML and text files with an `.xls` name, also in Shift_JIS, GBK, Big5, EUC-KR and other encodings. It gives one row at a time. | `readRows`, `readObjects`, `openWorkbook` |
 | Convert | Streams a workbook file to CSV, JSON or NDJSON. Streams CSV or JSON to `.xlsx`. Copies one sheet of any workbook file to `.xlsx`. | `xlsxToCsv`, `xlsxToJson`, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx` |
 | Command line | Converts files and lists the sheets of a file in a terminal. You write no code. | `xlsx-tools convert`, `xlsx-tools sheets` |
 
@@ -36,12 +36,35 @@ Not supported: `.xlsb`, `.ods` (planned, roadmap step 8), Excel 5.0/95 and older
 
 ### Text encodings
 
+The reader decodes HTML, SpreadsheetML and tab-separated text in these encodings. `csvToXlsx` decodes CSV in the same encodings. The decoders follow the WHATWG Encoding Standard.
+
+| Encoding | Used for | Example labels |
+|---|---|---|
+| UTF-8 | Default for most files | `utf-8`, `utf8` |
+| UTF-16 LE and BE | Excel "Unicode Text" | `utf-16`, `utf-16le`, `utf16le`, `utf-16be` |
+| windows-1252 | Western Europe | `windows-1252`, `latin1`, `iso-8859-1`, `us-ascii`, `cp1252` |
+| windows-1250 | Central Europe | `windows-1250`, `cp1250` |
+| windows-1251 | Cyrillic | `windows-1251`, `cp1251` |
+| Shift_JIS | Japanese | `shift_jis`, `sjis`, `windows-31j`, `ms932`, `cp932` |
+| EUC-JP | Japanese | `euc-jp` |
+| GBK | Simplified Chinese | `gbk`, `gb2312`, `x-gbk`, `cp936` |
+| GB18030 | Chinese, all of Unicode | `gb18030` |
+| Big5 | Traditional Chinese | `big5`, `big5-hkscs`, `cn-big5`, `cp950` |
+| EUC-KR | Korean | `euc-kr`, `windows-949`, `ks_c_5601-1987`, `cp949` |
+
+- **Labels.** Each WHATWG label of these encodings works, in any case, with spaces at the start and the end. The names `utf8`, `utf16le`, `cp932`, `cp936`, `cp949` and `cp950` work too, although they are not WHATWG labels.
+- **Order.** A byte order mark wins. Then the `encoding` option. Then the `<meta charset>` of HTML or the `encoding` of the XML declaration. Then the sniff of the bytes. A tab-separated file has no declaration, so set `encoding` for it.
+- **Bad bytes.** A byte that the encoding cannot decode becomes U+FFFD. It is never an error.
+- **Not supported.** `iso-2022-jp`, UTF-32 and all other encodings cause `UNSUPPORTED` (reader) or `BAD_OPTION` (CSV). There are no output encodings: CSV and JSON output is UTF-8.
+
 | Input | Encodings |
 |---|---|
-| HTML, SpreadsheetML, tab-separated text (reader) | UTF-8, UTF-16 LE and BE (with or without a byte order mark), windows-1252. The labels `iso-8859-1`, `latin1` and `us-ascii` mean windows-1252. UTF-32 and other encodings cause `UNSUPPORTED`. |
-| CSV (`csvToXlsx`) | `utf8` (default), `latin1`, `utf16le`. The parser drops a byte order mark. |
+| HTML, SpreadsheetML, tab-separated text (reader) | All encodings of the table. Set `encoding`, or let the reader use the declaration. |
+| CSV (`csvToXlsx`) | All encodings of the table. The default is `'utf8'`. A byte order mark wins over `encoding`. |
 | JSON, NDJSON (`jsonToXlsx`) | UTF-8. |
 | CSV, JSON output | UTF-8. `bom: true` adds the byte order mark for Excel. |
+
+See [Read a file in another encoding](#read-a-file-in-another-encoding) and [From CSV to .xlsx](#from-csv-to-xlsx).
 
 ## Features
 
@@ -58,6 +81,7 @@ Not supported: `.xlsb`, `.ods` (planned, roadmap step 8), Excel 5.0/95 and older
 | Charts | Column, bar, line, pie | Ignored | 255 series. 64 charts on a sheet. No cached values. | [Charts](#charts) |
 | Many sheets | Yes, any tab order | Yes, by name or index | You write one sheet at a time. | [More than one sheet](#more-than-one-sheet) |
 | Sheet layout | Freeze rows, filter buttons, column widths, wrap, row height | No | The writer calculates widths from the first 1,000 rows. | [Sheet layout](#sheet-layout) |
+| Column width | Calculated from the content: wide characters count 2, the longest line, the text of the number format, the font size. A `colspan` cell does not count. `autoWidth: false` turns it off. `maxColumnWidth` sets the maximum. | No | 10 to 50 characters by default. Fixed widths always win. | [Column widths](#column-widths) |
 | Objects | `writeObjects` | `readObjects` | The keys come from the header row. | [Write objects](#write-objects) |
 | Outputs | A file, any `Writable` (HTTP response, S3), a `Buffer` | | | [Write a large table](#write-a-large-table) |
 | Limits for files from users | | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells` | All limits are off by default. Set them on a server. | [Read files from users](#read-files-from-users) |
@@ -258,6 +282,31 @@ Row height:
 - With `columns` or `columnWidths`, the writer uses the width of each column. A text of 100 characters in a column with a width of 20 gets 5 lines. Each line break in the text starts a new line. A column without a width uses the Excel default width of 8.43.
 - A cell with `wrap: false`, or with the CSS `white-space: nowrap`, has one line.
 - The CSS of a cell has priority over the settings of its column.
+
+#### Column widths
+
+The writer calculates the width of each column that has no fixed width. These rules apply:
+
+- A wide character counts 2: Chinese, Japanese and Korean characters, full-width forms and most emoji (East Asian Width W and F, Unicode 16.0). Other characters count 1. A surrogate pair counts 1.
+- A text with line breaks counts its longest line.
+- A number counts the text that its number format shows. This is the integer digits, the group separators, the decimals, `%`, the sign, quoted text and the date letters. A number without a format counts 11 characters at most. A format of more than 255 characters counts as General.
+- A cell with a font size counts `ceil(length * fontSize / 11)` characters. Bold does not change the width.
+- A cell with `colspan` of 2 or more does not count, as in Excel AutoFit. A title over four columns does not make column A wide.
+- The width is the longest count plus 2, but not less than 10 and not more than `maxColumnWidth` (50 by default).
+
+```ts
+const limited = createXlsxWriter(output, { maxColumnWidth: 30 })
+const immediate = createXlsxWriter(output, { autoWidth: false })
+const mixed = createXlsxWriter(output, { columnWidths: [8], autoWidth: true })
+```
+
+- `autoWidth` without a value: the writer holds back the first rows, calculates the widths, and writes them. A sheet with fixed widths calculates nothing.
+- `autoWidth: false`: the writer calculates no width and holds back no rows. The first rows reach the output at once. Fixed widths are still written.
+- `autoWidth: true` with fixed widths: the writer writes the fixed widths and calculates the columns that have no fixed width.
+- `maxColumnWidth` is a number from 1 to 255. It does not change fixed widths. A value below 10 also sets the minimum width. A bad value is an error.
+- The options work in `createXlsxWriter`, `addSheet`, `convert`, `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx`. On the command line, use `--no-auto-width` and `--max-column-width`.
+
+Version 0.24 changed these rules, so the output of a sheet with wide characters, number formats, font sizes or a `colspan` can differ from 0.23. To keep the old widths, set `columnWidths`. See [UPGRADING.md](https://github.com/faber-eng/xlsx-tools/blob/main/UPGRADING.md).
 
 ### Numbers and dates
 
@@ -610,6 +659,18 @@ A `break`, a `return` or an error closes the file and all streams. Use `for awai
 
 Options: see [Read options](#read-options). Values: see [Values](#values). For a server, see [Read files from users](#read-files-from-users).
 
+#### Read a file in another encoding
+
+A Shift_JIS, GBK, Big5 or EUC-KR file often has no declaration. Set `encoding`. A byte order mark still wins.
+
+```ts
+for await (const row of readRows('orders-jp.txt', { encoding: 'shift_jis' })) {
+    console.log(row.values)
+}
+```
+
+An HTML file with `<meta charset="shift_jis">` and a SpreadsheetML file with an XML declaration need no option. The option has no effect on `.xlsx` and `.xls` files. A label that the reader does not know is a `TypeError`. See [Text encodings](#text-encodings).
+
 #### Read an .xls file
 
 The reader opens Excel 97-2003 files (BIFF8). These rules apply:
@@ -634,7 +695,7 @@ Many bank and ERP programs, and SAP, save a report with the name `.xls`. The fil
 
 **How the reader finds the format.** `PK` is `.xlsx`. The compound file signature is `.xls`. Then the reader looks at the first 4,096 bytes. A first element `Workbook` is SpreadsheetML. A first element such as `html`, `table`, `body`, `div` or `meta` is HTML. Text with `<table` or `<html` in the first 4,096 bytes is HTML. Text with a tab in its first line is tab-separated text. Text with a comma or a semicolon in its first line causes `UNSUPPORTED` with the hint to use `csvToXlsx`. Another XML file causes `UNSUPPORTED`.
 
-**Encodings.** The reader reads UTF-8, UTF-16 (little-endian and big-endian, with or without a byte order mark) and windows-1252. A byte order mark wins over every declaration. Without one, the reader uses the `<meta charset>` of HTML or the `encoding` of the XML declaration. The labels `iso-8859-1`, `latin1` and `us-ascii` mean windows-1252, as in browsers. Another encoding, for example `shift_jis`, and UTF-32 cause `UNSUPPORTED` with the name of the encoding. Without a declaration, XML is UTF-8, and HTML is UTF-8 when the first 65,536 bytes are valid UTF-8, else windows-1252. An invalid UTF-8 byte becomes U+FFFD. A NUL in HTML or tab-separated text becomes U+FFFD. A NUL in SpreadsheetML causes `BAD_XML`.
+**Encodings.** The reader reads the encodings of the [Text encodings](#text-encodings) table. The order is: byte order mark, then the `encoding` option, then the `<meta charset>` of HTML or the `encoding` of the XML declaration, then the sniff of the bytes. The labels `iso-8859-1`, `latin1` and `us-ascii` mean windows-1252, as in browsers. UTF-32, `iso-2022-jp` and other encodings cause `UNSUPPORTED` with the name of the encoding. Without a declaration, XML is UTF-8, and HTML is UTF-8 when the first 65,536 bytes are valid UTF-8, else windows-1252. A byte that the encoding cannot decode becomes U+FFFD. A NUL in HTML or tab-separated text becomes U+FFFD. A NUL in SpreadsheetML causes `BAD_XML`. A UTF-16 or multi-byte file goes through a temporary UTF-8 file. See [Limits](#limits).
 
 **HTML rules.**
 
@@ -734,7 +795,7 @@ await writer.end()
 ```
 
 - The writer writes each shared formula as a plain formula in each cell.
-- An array formula needs `array`. The writer writes `t="array"` and the range on the cell. The range is a cell or a range such as `C2:C4`. It must be in the sheet and have 1,048,576 cells at most. The formula must be in the top left cell of the range. Write the other cells of the range yourself, with plain values only. The writer refuses a range that overlaps an open array range, and a formula inside an open array range. It keeps one number for each column (64 KiB at most) to check this. A bad range throws an `Error`.
+- An array formula needs `array`. The writer writes `t="array"` and the range on the cell. The range is a cell or a range such as `C2:C4`. It must be in the sheet and have 1,048,576 cells at most. The formula must be in the top left cell of the range. Write the other cells of the range yourself, with plain values only. The writer refuses a range that overlaps an open array range, and a formula inside an open array range. It keeps one number for each column (256 KiB at most) to check this. A bad range throws an `Error`.
 - A cell cannot have a `FormulaValue` and a `formula`. Use one of them.
 - A formula that you write has 8,192 characters at most.
 
@@ -820,6 +881,11 @@ The keys keep the order of the header. A key such as `"2024"` does not move to t
 - The parser follows RFC 4180: quoted fields, `""`, CR, LF and CRLF line ends, and line ends inside quotes. A character after a closing quote becomes text (`"ab"cd` is `abcd`).
 - **Types.** With `types: true`, the writer rules for `detectNumbers` apply: a plain number such as `12`, `-0.5` or `9.99` becomes a number. These stay text, because Excel would change them: `007` (leading zeros), a number with more than 11 digits, `+5`, a number with spaces, `1e5` and `1,234`. A text of the form `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS[.mmm]]` becomes a date, in `dateTimeZone`, when it is a real date from 1900-03-01. Only `TRUE` and `FALSE` become booleans.
 - A text that starts with `=` is always text, never a formula.
+- **Encoding.** `encoding` takes the labels of the [Text encodings](#text-encodings) table, for example `'shift_jis'` or `'windows-1251'`. A UTF-8, UTF-16LE or UTF-16BE byte order mark wins over `encoding`, and the function removes it. `'latin1'` means windows-1252, as in the reader: the byte 0x80 is the euro sign. A multi-byte character can split between two blocks of the file, and the decoder handles it. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`.
+
+```ts
+await csvToXlsx('orders-kr.csv', 'orders.xlsx', { encoding: 'euc-kr' })
+```
 
 #### From JSON to .xlsx
 
@@ -896,6 +962,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `sheetName` | `"Sheet1"` | The name of the first sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
 | `columnWidths` | none | The width of each column of the first sheet, in characters, from column A. For example `[8, 40]`. Each width is more than 0 and not more than 255. With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width. |
 | `columns`, `freezeRows`, `autoFilter`, `maxRowHeight` | none | See [Sheet layout options](#sheet-layout-options). |
+| `autoWidth`, `maxColumnWidth` | unset, `50` | See [Sheet layout options](#sheet-layout-options) and [Column widths](#column-widths). |
 | `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. The writer also stops holding rows at the cell and character limits of the sample. See [Limits](#limits). |
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
@@ -935,7 +1002,7 @@ Completes the open sheet and starts a new sheet. See [More than one sheet](#more
 | Option | Default | What it does |
 |---|---|---|
 | `position` | after the last tab | The tab position, from 0. `0` puts the tab first. |
-| `columnWidths`, `columns`, `freezeRows`, `autoFilter`, `maxRowHeight` | none | The layout of this sheet. See [Sheet layout](#sheet-layout). |
+| `columnWidths`, `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `autoWidth`, `maxColumnWidth` | none | The layout of this sheet. See [Sheet layout](#sheet-layout). |
 | `expectedRows` | none | The number of data rows that you expect in this sheet. If the rows do not fit, the export stops. |
 
 #### Sheet layout options
@@ -949,6 +1016,8 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 | `freezeRows` | `0` | The number of top rows that stay on the screen when you scroll. Use the number of header rows. |
 | `autoFilter` | `false` | Adds filter buttons to the last header row. The filter covers all columns and all rows of the sheet. |
 | `maxRowHeight` | `409.5` | The maximum row height in points, from 15 to 409.5. |
+| `autoWidth` | unset | Unset: the writer calculates the width of each column, unless you set fixed widths. `false`: the writer calculates no width and holds back no rows. Fixed widths are still written. `true` with fixed widths: the writer writes the fixed widths. It calculates the other columns. A value that is not `true` or `false` is an error. |
+| `maxColumnWidth` | `50` | The largest calculated width, in characters, from 1 to 255. It does not change fixed widths. A value below 10 also sets the minimum width. Another value is an error. |
 
 #### Cell input (`writeRows`)
 
@@ -1061,6 +1130,7 @@ await XlsxTools.convert(html, 'report.xlsx')
 | `maxTextChars` | no limit | The limit for the total text that the workbook gives out, in UTF-16 code units (the `length` of the strings). The reader adds the length of each text cell, from a shared string or from inline text, each time a row gives it out. It counts across all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxTextChars`. It stops a small file that repeats one long string in many cells. Set it on a server that reads files from users. |
 | `maxCells` | no limit | The limit for the cell slots that the workbook gives out. A row has one slot for each column up to its last cell, with the empty cells before it. A cell in column XFD is 16,384 slots. The reader adds the slots of each row each time a row gives it out. It counts across all `rows()` calls of one open workbook, for all formats. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxCells`. It stops a small file that makes many slots. One example is an HTML table with a `rowspan` of 65,534 on 16,384 columns, and then many short rows. Set it on a server that reads files from users. |
 | `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. For an `.xls` file, it limits the bytes that the reader takes from the file streams. It counts all passes and all sheets of one open workbook. For an HTML, SpreadsheetML or tab-separated file, it limits the bytes that the reader reads from the file. It counts all passes: the pre-pass, the conversion of UTF-16 or multi-byte text and each `rows()` call. The conversion counts the source bytes once. The pre-pass and each `rows()` call then count the UTF-8 bytes that they read from the temporary file. This is up to 3 times the source size for each pass. A tab-separated file has no temporary file, so each pass counts the source bytes. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
+| `encoding` | none | The text encoding of HTML, SpreadsheetML and tab-separated files. It takes the labels of the [Text encodings](#text-encodings) table, in any case. The order is: byte order mark, then `encoding`, then the `<meta charset>` or the XML declaration, then the sniff. The option has no effect on `.xlsx` and `.xls` files. A label that the reader does not know is a `TypeError`. `xlsxToCsv` and `xlsxToJson` take it too. |
 | `formulas` | `false` | With `true`, a formula cell is a `FormulaValue` with the formula text and the saved result. See [Read formulas](#read-formulas). |
 | `headerRow` | the first row with a value | `readObjects` only. The row number of the header. |
 
@@ -1082,7 +1152,7 @@ An `.xls` file gives the same values as the same workbook saved as `.xlsx`. A ro
 
 #### xlsxToCsv options
 
-Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars`, `maxCells`) and these:
+Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars`, `maxCells`) and these:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -1108,7 +1178,7 @@ Options: all writer options (`sheetName`, `columnWidths`, `freezeRows`, `maxRows
 | Option | Default | Meaning |
 |---|---|---|
 | `delimiter` | `'auto'` | One character, or `'auto'`. `'auto'` counts `,`, `;`, tab and `\|` outside quotes in the first line (64 KiB at most) and takes the most frequent. With no match, it uses a comma. |
-| `encoding` | `'utf8'` | Also `'latin1'` and `'utf16le'`. The parser drops a byte order mark at the start. |
+| `encoding` | `'utf8'` | The labels of the [Text encodings](#text-encodings) table, in any case, for example `'shift_jis'`, `'gb2312'`, `'euc-kr'`, `'windows-1251'`, `'latin1'` (windows-1252) and `'utf16le'`. A UTF-8, UTF-16LE or UTF-16BE byte order mark wins over this option, and the parser removes it. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`. |
 | `header` | `true` | The first record is the header row. It is bold and frozen (`freezeRows: 1`, unless you set `freezeRows`). |
 | `types` | `true` | Numbers, dates and `TRUE` and `FALSE` get types. With `false`, all cells are text. |
 | `sheetOverflow` | `'error'` | `'error'` throws `SheetRowLimitError` when a sheet is full. `'newSheet'` continues on `Sheet1 (2)`, `Sheet1 (3)` and so on, and repeats the header row. |
@@ -1129,7 +1199,7 @@ Options: all writer options (but not `detectNumbers`) and these:
 
 #### xlsToXlsx options
 
-It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars` and `maxCells`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
+It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars` and `maxCells`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
 
 ### Command line options
 
@@ -1140,7 +1210,10 @@ It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `maxSharedS
 | `--delimiter <character>` | Also `tab`, `comma`, `semicolon`, `pipe`, and `auto` for CSV input. |
 | `--bom`, `--eol <lf\|crlf>`, `--escape-formulas` | CSV output. |
 | `--format <json\|ndjson>`, `--arrays`, `--header-row <number>` | JSON output. |
-| `--no-header`, `--no-types`, `--encoding <name>` | CSV input. `--no-header` also turns off the header style for a workbook file to `.xlsx`. `--no-types` also gives text cells for HTML and tab-separated input. |
+| `--no-header`, `--no-types` | CSV input. `--no-header` also turns off the header style for a workbook file to `.xlsx`. `--no-types` also gives text cells for HTML and tab-separated input. |
+| `--encoding <label>` | The text encoding of the input. It takes the labels of the [Text encodings](#text-encodings) table. It applies to CSV input and to HTML, SpreadsheetML and tab-separated input. A byte order mark wins. A label that the tool does not know is a usage error with the exit code 2. |
+| `--no-auto-width` | `.xlsx` output: calculate no column width and hold back no rows. |
+| `--max-column-width <n>` | `.xlsx` output: the largest calculated width, from 1 to 255. The default is 50. |
 | `--types` | JSON input: type the text. |
 | `--extra-keys <error\|ignore>` | JSON input. What to do with a key that the first object does not have. The default is `error`: the command stops with `UNKNOWN_KEY`. `ignore` does not write the key. |
 | `--utc`, `--serial-dates` | Dates in UTC. The serial number of a date cell. |
@@ -1167,12 +1240,13 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `BAD_XML` | A bad XML or HTML file, a DOCTYPE, an entity declaration, a lone surrogate reference, or a NUL character in SpreadsheetML. Also a file that ends inside a comment, a declaration, a `<script>` or `<style>` element, a `<plaintext>` element or a quoted attribute value. | Check the file. |
 | | `BAD_VALUE` | A value that the format does not allow. Examples: a shared formula without a master before it, a bad `ref`, a bad array range. | Check the file. |
 | | `LIMIT` | A reader limit. See [Limits](#limits). | Set the limit higher, or reject the file. |
-| | `UNSUPPORTED` | The file is an XML file that is not SpreadsheetML. The file is an HTML page with no table. The file is the main page of an Excel web page with frames. The file has UTF-32 text, or an encoding that the reader does not know. The file has comma-separated text. The file is Excel 5.0 or 95 (BIFF5), or Excel 2.x to 4.x. `rows()` of a chart sheet or a macro sheet. A cell for a row that the reader already gave from an `.xls` file. | Open the file in Excel and save it as `.xlsx`. For CSV, use `csvToXlsx`. |
+| | `UNSUPPORTED` | The file is an XML file that is not SpreadsheetML. The file is an HTML page with no table. The file is the main page of an Excel web page with frames. The file has UTF-32 text, or an encoding that the reader does not read. The message lists the encodings that the reader reads. The file has comma-separated text. The file is Excel 5.0 or 95 (BIFF5), or Excel 2.x to 4.x. `rows()` of a chart sheet or a macro sheet. A cell for a row that the reader already gave from an `.xls` file. | Open the file in Excel and save it as `.xlsx`. For CSV, use `csvToXlsx`. |
 | | `UNKNOWN_SHEET` | The sheet name or index does not exist. The message lists the names. | Use a name from `sheets`. |
 | | `CLOSED` | You used the workbook after `close()`. | Open the workbook again. |
+| `TypeError` | | The reader option `encoding` is not a label that the reader knows (`encoding must be a supported text encoding label`). The reader throws it before it opens the file. | Use a label of the [Text encodings](#text-encodings) table. |
 | | `IO` | The reader cannot read the file, or cannot copy the stream to a temporary file. | Check the path and the disk. |
 | **Convert** (`ConvertError`) | | `error.record` is the number of the CSV record or JSON object. Reading an `.xlsx` file can also throw `XlsxReadError`. | |
-| | `BAD_OPTION` | A bad option value. | Fix the option. |
+| | `BAD_OPTION` | A bad option value. A CSV `encoding` that the function does not know is one case. The message lists the names. | Fix the option. |
 | | `BAD_CSV` | The CSV text is not valid. | Check the file. |
 | | `BAD_JSON` | The JSON text is not valid. | Check the file. |
 | | `BAD_VALUE` | A value that the conversion cannot use. | Check the file. |
@@ -1193,7 +1267,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Writer** | | | |
 | | `SheetRowLimitError` | More rows than the sheet holds. | Start a new sheet with `addSheet` before the limit. For the conversions, set `sheetOverflow: 'newSheet'`. |
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
-| | `Error` | A value past an Excel limit. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
+| | `Error` | A value past an Excel limit, or a bad `autoWidth` or `maxColumnWidth`. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
 The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage error).
 
@@ -1214,6 +1288,8 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | `listFormula` | 8,192 characters | fixed | `Error` |
 | Array formula range | 1,048,576 cells | fixed | `Error` |
 | Column width | more than 0, at most 255 | `columns`, `columnWidths` | `Error` |
+| Calculated column width | 10 to 50 characters | `maxColumnWidth` (1 to 255) | `Error` for a bad value |
+| Number format length for the width estimate | 255 characters | fixed | A longer format counts as General. |
 | Row height | 15 to 409.5 points | `maxRowHeight` | |
 | Width sample | 1,000 rows, 131,072 cells, 1,048,576 characters | `widthSampleRows`, `columnWidths` | The widths come from the rows that the writer holds. |
 | Sheet name | 1 to 31 characters, no `[ ] : * ? / \`, unique without regard to case | | `Error` |
@@ -1233,6 +1309,8 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | **Reader, all formats** | | | |
 | Source size | no limit | `maxSourceBytes` | `LIMIT` |
 | Bytes inflated or read | no limit | `maxUncompressedBytes` | `LIMIT` |
+| Bytes of transcoded text (UTF-16 and multi-byte HTML and SpreadsheetML) | The conversion counts the source bytes one time. The pre-pass and each `rows()` call count the UTF-8 bytes that they read from the temporary file. For one open and one full read, the worst case is 7 times the source size. | `maxUncompressedBytes` | `LIMIT` |
+| Temporary UTF-8 file of transcoded text | 3 times the source size, plus 3 bytes. About 1.5 times for Japanese, Chinese and Korean text. | fixed | |
 | Text given out | no limit | `maxTextChars` | `LIMIT` |
 | Cell slots given out | no limit | `maxCells` | `LIMIT` |
 | Shared strings | 256 MiB | `maxSharedStringBytes` | `LIMIT` |
@@ -1255,6 +1333,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Nested substreams | 16 levels | fixed | |
 | **Reader, HTML, SpreadsheetML, tab text** | | | |
 | Format detection, UTF-8 detection | 4,096 bytes, 65,536 bytes | fixed | |
+| Text encoding label | 40 characters | fixed | `UNSUPPORTED` or `TypeError` |
 | Sheets (tables or worksheets) | 4,096 | fixed | `LIMIT` |
 | SpreadsheetML sheet name, date styles | 1,024 characters, 65,536 (id of 64 characters at most) | fixed | `LIMIT` |
 | CSS classes, `<style>` text | 4,096, 1,048,576 characters | fixed | |
@@ -1428,7 +1507,7 @@ Memory stays flat for any number of rows when you obey these rules:
 
 1. `await` each call. The writer also runs calls in order when you do not use `await`, but then your rows wait in memory.
 2. Send rows in pages, for example 1,000 rows for each call. In one call, the writer waits for a slow output after each 256 rows. But all rows of one call, or the HTML of one `writeChunk`, stay in memory until the call is complete.
-3. Set `columnWidths` or `columns` for very long text. Without fixed widths, the writer keeps the first 1,000 rows in memory to calculate the widths. It keeps 131,072 cells or 1,048,576 characters of text at most.
+3. Set `columnWidths` or `columns` for very long text, or set `autoWidth: false`. Without fixed widths, the writer keeps the first 1,000 rows in memory to calculate the widths. It keeps 131,072 cells or 1,048,576 characters of text at most.
 4. Keep the number of different styles low. The writer keeps each different style in memory until the end. The limit is 65,490 styles.
 5. Call `abort(error)` when something fails. It removes the partial file, or destroys the output stream with the error.
 
@@ -1459,7 +1538,7 @@ The tests in [`test/memory-safety.test.ts`](https://github.com/faber-eng/xlsx-to
 | Merged cells | 12 bytes for each merged cell, until the end of the sheet. 12.6 MB for 1,048,576 merged cells. |
 | Different styles | One entry for each style, until the end of the file. |
 | Dropdown lists | One entry for each column. |
-| Array formula ranges | One number for each column, 64 KiB at most. |
+| Array formula ranges | One number for each column, 256 KiB at most. |
 | Links | None. Each link is a `HYPERLINK` formula in its own cell. |
 | Pictures | No image bytes. Each different picture goes one time to a temporary file with the mode `0600`. SHA-256 finds equal images. The anchors of one sheet go to a second temporary file. The writer removes the files when the export ends, stops or fails. `tempDir` sets the folder. A workbook without pictures makes no temporary file. |
 | Charts | A small description for each chart, until its sheet closes. |
@@ -1523,7 +1602,7 @@ These readers keep a few small tables and one block of text. Each has a size and
 | Sheet names (SpreadsheetML) | the names |
 | Date styles (SpreadsheetML) | one short text for each style that shows dates |
 | CSS classes (HTML) | one entry for each class that has a number format |
-| Covered columns of a `rowspan` | 64 KiB, made when the first `rowspan` above 1 comes |
+| Covered columns of a `rowspan` | 128 KiB, made when the first `rowspan` above 1 comes |
 | One block of input and the tag that is not complete at its end | 64 KiB, and a tag of up to 1 MiB |
 | Text that waits for a reference or a UTF-8 character at the end of a block | 32 characters at most |
 | Text of one cell | the text |
@@ -1597,7 +1676,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Done: the writer, the reader for `.xlsx`, `.xls` and the HTML, XML and text files with an `.xls` name, the conversions, pictures, charts and formula reading. Next: automatic column width and more input encodings, templates, `.ods` files, and more sheet features, with the same flat memory, then a speed pass and 1.0.0.
+Done: the writer, the reader for `.xlsx`, `.xls` and the HTML, XML and text files with an `.xls` name, the conversions, pictures, charts and formula reading. Done in 0.24: column width rules and text encodings for Japanese, Chinese, Korean and eastern European text. Next: templates, `.ods` files, and more sheet features, with the same flat memory, then a speed pass and 1.0.0. Two small items follow. First, ISO date text with a trailing `Z` becomes a UTC date with `types: true`. Second, `addSheet` gets a sheet state option (visible, hidden, veryHidden) in step 9.
 
 ```mermaid
 flowchart TB
@@ -1611,15 +1690,15 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Column width,<br/>input encodings"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Fill templates"]
         s7 --> s8["8. Read .ods"] --> s9["9. Protection, comments,<br/>conditional formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b finished
-    class s6c,s7,s8,s9,sp,s10 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c finished
+    class s7,s8,s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
@@ -1661,4 +1740,4 @@ See [AGENTS.md](https://github.com/faber-eng/xlsx-tools/blob/main/AGENTS.md).
 
 ## License
 
-MIT. See [LICENSE](https://github.com/faber-eng/xlsx-tools/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/faber-eng/xlsx-tools/blob/main/LICENSE). The text decoders use the index tables of the WHATWG Encoding Standard. See [THIRD_PARTY_NOTICES.md](https://github.com/faber-eng/xlsx-tools/blob/main/THIRD_PARTY_NOTICES.md).

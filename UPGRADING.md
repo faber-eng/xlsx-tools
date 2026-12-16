@@ -2,6 +2,18 @@
 
 This file tells you what to change when you upgrade. The newest version is first. The full list of changes is in [CHANGELOG.md](https://github.com/faber-eng/xlsx-tools/blob/main/CHANGELOG.md).
 
+## Upgrade from 0.23
+
+The writer calculates column widths with new rules. The bytes of the output change for some sheets. These are sheets with wide characters (Chinese, Japanese, Korean, full-width forms, emoji). Other cases are text with line breaks and numbers with a number format. A font size other than 11 and a cell with a `colspan` of 2 or more also change the output. A column can be wider or narrower than in 0.23. A number format such as `#,##0.00` now gets a column that is wide enough, and Excel no longer shows `#####`. A title cell with a `colspan` no longer makes its column wide. To get the old widths, set the widths yourself: `columnWidths` or `columns[].width` write fixed widths, and the writer then calculates nothing. Two new options help: `autoWidth: false` turns the calculation off, and `maxColumnWidth` sets the largest calculated width (50 by default).
+
+`csvToXlsx` with `encoding: 'latin1'` now reads windows-1252, as the reader does. The bytes 0x80 to 0x9F now give the characters that Excel shows (for example the euro sign for 0x80). Before, they gave control characters. The other bytes do not change. For true ISO-8859-1, decode the bytes yourself before you call the function.
+
+A byte order mark now wins over the `encoding` option of `csvToXlsx`. A UTF-8, UTF-16LE or UTF-16BE mark sets the encoding, and the function removes it. Before, `encoding: 'utf8'` (the default) gave broken text for a UTF-16 file with a mark. If you set `encoding` for a file with a mark of another encoding, remove the option or the mark.
+
+`maxUncompressedBytes` counts UTF-16 and multi-byte (Shift_JIS, GBK and so on) HTML and SpreadsheetML files in a new way. The conversion counts the source bytes one time. The pre-pass and each `rows()` call then count the UTF-8 bytes that they read from the temporary file. That file is up to 3 times the source size. A limit of 2 times the source size is not enough for these files. For one open and one full read, the worst case is 7 times. A tab-separated file has no temporary file and counts the source bytes only. UTF-16 files counted this way before.
+
+The reader now knows more encodings. A file in Shift_JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR, windows-1250 or windows-1251 no longer causes `UNSUPPORTED`. If your code catches `UNSUPPORTED` to find such files, change it. The new option `encoding` of the readers, the conversions and the command line sets the encoding. The message of `UNSUPPORTED` for an encoding now lists all the encodings that the reader reads.
+
 ## Upgrade from 0.22
 
 A cell without `backgroundColor` now has no fill. Before, the default style filled each cell with white, and Excel did not show its gridlines. Now Excel shows the gridlines. To keep the white fill, set `backgroundColor: '#FFFFFF'` on the cells or in the CSS. `backgroundColor: 'none'` and `backgroundColor: 'transparent'` now give no fill. Before, they gave a black fill.

@@ -12,7 +12,7 @@ import { AddChartOptions, ChartError, resolveChart } from './chart-types'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
 import {
-    ColumnOptions, EXCEL_MAX_ROWS, SheetLayoutOptions, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetLayout, assertSheetName
+    BATCH_CELLS, ColumnOptions, EXCEL_MAX_ROWS, SheetLayoutOptions, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetLayout, assertSheetName
 } from './workbook-writer'
 
 export type { ColumnOptions }
@@ -302,8 +302,8 @@ class StreamingXlsxWriter implements XlsxWriter {
                 this.writer.markHeaderRows()
             }
             this.dataWritten = true
-            for (let start = 0; start < objects.length; start += ROWS_BETWEEN_FLUSHES) {
-                const end = Math.min(start + ROWS_BETWEEN_FLUSHES, objects.length)
+            for (let start = 0; start < objects.length;) {
+                const end = Math.min(start + Math.max(1, Math.min(ROWS_BETWEEN_FLUSHES, Math.floor(BATCH_CELLS / active.length))), objects.length)
                 const rows: RowInput[] = new Array(end - start)
                 for (let index = start; index < end; index++) {
                     const object = objects[index]
@@ -314,6 +314,7 @@ class StreamingXlsxWriter implements XlsxWriter {
                     rows[index - start] = { cells }
                 }
                 await this.addRows(rows)
+                start = end
             }
         })
     }

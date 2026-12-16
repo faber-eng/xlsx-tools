@@ -6,6 +6,7 @@ import { assertDestination } from './text-output'
 import { byteChunks } from './text-source'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { XlsxSource } from './xlsx-reader'
+import { BATCH_CELLS, BATCH_CHARS } from './workbook-writer'
 import { ObjectColumn, XlsxWriteResult, XlsxWriterOptions, objectHeaderRow } from './xlsx-writer'
 
 export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers'> {
@@ -91,10 +92,14 @@ export async function jsonToXlsx(source: XlsxSource, destination: string | Writa
     if (extraKeys !== 'error' && extraKeys !== 'ignore') throw new ConvertError('BAD_OPTION', `extraKeys must be 'error' or 'ignore'`)
     let header: RowInput | undefined
     let batch: Record<string, unknown>[] = []
+    let batchCells = 0
+    let batchBytes = 0
     const flush = async (): Promise<void> => {
         if (batch.length === 0) return
         const objects = batch
         batch = []
+        batchCells = 0
+        batchBytes = 0
         await target.current.writeObjects(objects, columns)
     }
     const startColumns = (first: Record<string, unknown>): Promise<void> => {
@@ -126,7 +131,9 @@ export async function jsonToXlsx(source: XlsxSource, destination: string | Writa
             await target.nextSheet(header)
         }
         batch.push(object)
-        if (batch.length >= ROWS_PER_BATCH) await flush()
+        batchCells += (columns as readonly ObjectColumn[]).length
+        batchBytes += scanner.lastRecordBytes
+        if (batch.length >= ROWS_PER_BATCH || batchCells >= BATCH_CELLS || batchBytes >= BATCH_CHARS) await flush()
     }
 
     try {

@@ -16,7 +16,8 @@ Each version has these sections when they apply:
 - Memory use of the column width sample. The writer holds the first 1,000 rows to find the column widths. For wide rows this was too much. A CSV file with 1,000 rows of 16,384 fields could use several GB of memory.
 - The writer now stops the sample at 131,072 cells or at 1,048,576 characters of text, or at `widthSampleRows` rows. It stops at the first limit that it reaches. A sample uses 25 MB at most.
 - A sheet that stays under these limits is not different. A wider sheet gets its column widths from the rows that the writer holds at the stop.
-- `csvToXlsx` now also sends a batch of rows to the writer at 65,536 cells. The old batch limit was 256 rows only.
+- `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` now also send a batch of rows to the writer at 65,536 cells or at 1,048,576 characters. The old batch limit was 256 rows only. A JSON file with 256 objects of 16,384 keys could use several GB of memory. For JSON, the characters are the bytes of the text of each object, so nested values count too.
+- `writeObjects` now builds its rows in groups of 65,536 cells at most, and not always 256 rows.
 
 ## 0.23.0 (2026-12-16)
 

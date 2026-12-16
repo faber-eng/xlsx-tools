@@ -20,7 +20,7 @@ before(() => {
         require.resolve('typescript/bin/tsc'),
         '--outDir', compiledDirectory, '--rootDir', repositoryRoot,
         '--module', 'commonjs', '--target', 'ES2020', '--lib', 'ES2020,ES2022.Error', '--esModuleInterop', '--skipLibCheck', '--types', 'node',
-        path.join(repositoryRoot, 'test', 'support', 'wide-csv-child.ts')
+        path.join(repositoryRoot, 'test', 'support', 'wide-csv-child.ts'), path.join(repositoryRoot, 'test', 'support', 'wide-json-child.ts')
     ], { cwd: repositoryRoot, encoding: 'utf8' })
     assert.equal(compile.status, 0, compile.stdout + compile.stderr)
 })
@@ -48,6 +48,29 @@ test(`csvToXlsx of ${rowCount} rows with ${fieldCount} fields runs under a ${hea
         rows++
     }
     assert.equal(rows, rowCount)
+})
+
+test('jsonToXlsx of 300 objects with 16,384 keys runs under a 64 MB heap limit', async () => {
+    const output = temporaryPath('wide-json.xlsx')
+    const objects = 300
+    const child = spawnSync(process.execPath, [
+        `--max-old-space-size=${heapLimitMB}`, '--expose-gc',
+        path.join(compiledDirectory, 'test', 'support', 'wide-json-child.js'), output, String(objects), String(fieldCount)
+    ], { encoding: 'utf8', timeout: 300000 })
+    assert.equal(child.status, 0, child.stderr.slice(0, 600))
+    const result = JSON.parse(child.stdout.trim().split('\n').pop() as string)
+    assert.equal(result.rows, objects)
+    const samples = result.afterGcMB as number[]
+    assert.ok(samples.length >= 5)
+    const worst = Math.max(...samples)
+    assert.ok(worst < 40, `live heap reached ${worst} MB`)
+
+    let rows = 0
+    for await (const row of readRows(output)) {
+        if (rows === 0) assert.equal(row.values.length, fieldCount)
+        if (++rows === 3) break
+    }
+    assert.equal(rows, 3)
 })
 
 function textRow(cells: number, text: string): GridCell[] {

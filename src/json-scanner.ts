@@ -80,6 +80,8 @@ export class JsonRecordScanner {
 
     /** The keys of the first object in the order of the text. It is set after the first `next()` that returns an object. */
     firstRecordKeys: string[] | undefined
+    /** The size in bytes of the text of the object that the last `next()` returned. */
+    lastRecordBytes = 0
 
     constructor(format: JsonFormat | 'auto', private readonly maxRecordBytes: number) {
         this.format = format === 'auto' ? undefined : format
@@ -234,6 +236,7 @@ export class JsonRecordScanner {
             this.parts = []
         }
         this.partsBytes = 0
+        this.lastRecordBytes = size
         return { end, value: this.parse(bytes) }
     }
 

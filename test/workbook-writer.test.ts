@@ -41,6 +41,18 @@ test('row height and column width use the rules of the current version', () => {
     assert.equal(columnWidths([[{ value: 'x'.repeat(200) }]])[0], 50.83203125)
 })
 
+test('a cell has no fill unless backgroundColor is a color', async () => {
+    const { buffer } = await writeToBuffer([[
+        { value: 'default' },
+        { value: 'none', style: { backgroundColor: 'none' } },
+        { value: 'transparent', style: { backgroundColor: ' Transparent ' } },
+        { value: 'white', style: { backgroundColor: '#fff' } },
+        { value: 'yellow', style: { backgroundColor: 'FFFF00' } }
+    ]])
+    const fills = (await readXlsx(buffer)).rows[0].cells.map(cell => cell.style?.fill)
+    assert.deepEqual(fills, [null, null, null, 'FFFFFF', 'FFFF00'])
+})
+
 test('the writer writes values, styles, widths, heights and merges', async () => {
     const header: GridCell = { value: 'Title', style: { backgroundColor: '007bff', color: 'FFFFFF', fontWeight: 'bold', fontSize: 16 } }
     const { buffer } = await writeToBuffer([
@@ -62,7 +74,7 @@ test('the writer writes values, styles, widths, heights and merges', async () =>
 
     const [text, number] = sheet.rows[1].cells
     assert.equal(text.value, 'a & <b>')
-    assert.equal(text.style?.fill, 'FFFFFF')
+    assert.equal(text.style?.fill, null)
     assert.deepEqual(text.style?.alignment, { horizontal: 'center', vertical: 'center', wrapText: true })
     assert.equal(number.value, '42')
     assert.equal(number.style?.alignment.horizontal, 'right')

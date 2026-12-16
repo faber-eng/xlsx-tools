@@ -4,6 +4,7 @@ export type BorderStyle = 'thin' | 'medium' | 'thick' | 'none'
 export type VerticalAlign = 'top' | 'center' | 'bottom'
 
 export interface CellStyle {
+    /** The fill color, for example `#FFFF00`. With no value, `none` or `transparent`, the cell has no fill and Excel shows its gridlines. */
     backgroundColor?: string
     textAlign?: 'left' | 'center' | 'right'
     fontSize?: number
@@ -23,7 +24,7 @@ export interface CellStyle {
 
 export const DEFAULT_FONT_SIZE = 11
 const DEFAULT_FONT_NAME = 'Calibri'
-const DEFAULT_FILL_COLOR = 'FFFFFF'
+const NO_FILL = '<fill><patternFill patternType="none"/></fill>'
 
 const emptyBorder = '<border><left/><right/><top/><bottom/><diagonal/></border>'
 const FIRST_CUSTOM_NUMBER_FORMAT_ID = 164
@@ -80,7 +81,9 @@ function fontXml(style: CellStyle | undefined): string {
 }
 
 function fillXml(style: CellStyle | undefined): string {
-    const color = toArgb(style?.backgroundColor ?? DEFAULT_FILL_COLOR)
+    const background = style?.backgroundColor?.trim().toLowerCase()
+    if (!background || background === 'none' || background === 'transparent') return NO_FILL
+    const color = toArgb(style?.backgroundColor)
     return `<fill><patternFill patternType="solid"><fgColor rgb="${color}"/></patternFill></fill>`
 }
 
@@ -104,7 +107,7 @@ function styleKey(style: CellStyle | undefined): string {
 export class StyleRegistry {
     private readonly fonts = new InternedList([`<font><sz val="${DEFAULT_FONT_SIZE}"/><name val="${DEFAULT_FONT_NAME}"/></font>`])
     private readonly fills = new InternedList([
-        '<fill><patternFill patternType="none"/></fill>',
+        NO_FILL,
         '<fill><patternFill patternType="gray125"/></fill>'
     ])
     private readonly borders = new InternedList([emptyBorder])

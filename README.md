@@ -107,13 +107,13 @@ The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) fo
 
 ## Speed and memory
 
-These results come from a Windows 10 laptop with Node.js 26.13 and Bun 1.4.4, with version 0.22.1. Each row has 5 columns with styles. Each result is the median of 3 runs. The write and read tests use the same file.
+These results come from a Windows 10 laptop with Node.js 26.13 and Bun 1.4.4. The write tests use version 0.23.0, and the read tests use 0.22.1. The reader did not change in 0.23.0. Each row has 5 columns with the default style. Each result is the median of 3 runs. The write and read tests use the same file.
 
 | Rows | Action | Node.js 26 time | Node.js 26 memory (peak) | Bun 1.4 time | Bun 1.4 memory (peak) | File size |
 |---|---|---|---|---|---|---|
-| 100,000 | Write | 0.9 s | 106 MB | 0.9 s | 67 MB | 3.4 MB |
+| 100,000 | Write | 0.9 s | 107 MB | 1.0 s | 65 MB | 3.4 MB |
 | 100,000 | Read | 0.9 s | 79 MB | 0.8 s | 64 MB | 3.4 MB |
-| 1,000,000 | Write | 7.3 s | 134 MB | 7.3 s | 66 MB | 33 MB |
+| 1,000,000 | Write | 7.7 s | 134 MB | 7.4 s | 66 MB | 33 MB |
 | 1,000,000 | Read | 6.9 s | 92 MB | 6.2 s | 65 MB | 33 MB |
 
 "Memory (peak)" is the largest memory use of the process during the action. Run `node bench/compare/run.js ours 1000000` to write, and `node bench/compare/read.js ours 1000000 plain` to read.
@@ -122,27 +122,27 @@ This library can write and read 1,000,000 rows when Node.js has only 48 MB of me
 
 ### Compared with other libraries
 
-The same 5 columns (a number, two texts, an amount and a status) on the same laptop. Each result is the median of 3 runs. This library always writes a style (border, fill and alignment) on each cell.
+The same 5 columns (a number, two texts, an amount and a status) on the same laptop. Each result is the median of 3 runs. This library always writes a style (border and alignment) on each cell. Run `node bench/compare/run.js ours 1000000` or `ours-styled` to repeat a test.
 
 **Without styles.** The other libraries write no styles.
 
 | Rows | Library | Node.js 26 time | Node.js 26 memory (peak) | Bun 1.4 time | Bun 1.4 memory (peak) |
 |---|---|---|---|---|---|
-| 100,000 | **@faber-eng/xlsx-tools 0.22.1** | **0.9 s** | **106 MB** | **0.9 s** | **67 MB** |
+| 100,000 | **@faber-eng/xlsx-tools 0.23.0** | **0.9 s** | **107 MB** | **1.0 s** | **65 MB** |
 | 100,000 | SheetJS `xlsx` 0.20.3 | 1.7 s | 395 MB | 1.6 s | 373 MB |
 | 100,000 | `exceljs` 4.4.0, streaming writer | 1.6 s | 126 MB | 1.4 s | 130 MB |
-| 1,000,000 | **@faber-eng/xlsx-tools 0.22.1** | **7.3 s** | **134 MB** | **7.3 s** | **66 MB** |
+| 1,000,000 | **@faber-eng/xlsx-tools 0.23.0** | **7.7 s** | **134 MB** | **7.4 s** | **66 MB** |
 | 1,000,000 | SheetJS `xlsx` 0.20.3 | 20.9 s | 1,941 MB | 16.1 s | 3,602 MB |
 | 1,000,000 | `exceljs` 4.4.0, streaming writer | 7.9 s | 426 MB | 8.1 s | 507 MB |
 
-**With styles.** Each library writes a border, a fill and an alignment on each cell.
+**With styles.** Each library writes a border, a fill and an alignment on each cell. This library gets `backgroundColor: '#FFFFFF'` on each cell (`ours-styled`).
 
 | Rows | Library | Node.js 26 time | Node.js 26 memory (peak) | Bun 1.4 time | Bun 1.4 memory (peak) |
 |---|---|---|---|---|---|
-| 100,000 | **@faber-eng/xlsx-tools 0.22.1** | **0.9 s** | **106 MB** | **0.9 s** | **67 MB** |
+| 100,000 | **@faber-eng/xlsx-tools 0.23.0** | **1.2 s** | **127 MB** | **1.2 s** | **63 MB** |
 | 100,000 | `xlsx-js-style` 1.2.0 (SheetJS with styles) | 3.2 s | 374 MB | 2.1 s | 440 MB |
 | 100,000 | `exceljs` 4.4.0, streaming writer | 1.7 s | 131 MB | 1.5 s | 135 MB |
-| 1,000,000 | **@faber-eng/xlsx-tools 0.22.1** | **7.3 s** | **134 MB** | **7.3 s** | **66 MB** |
+| 1,000,000 | **@faber-eng/xlsx-tools 0.23.0** | **9.0 s** | **130 MB** | **10.3 s** | **65 MB** |
 | 1,000,000 | `xlsx-js-style` 1.2.0 (SheetJS with styles) | 30.1 s | 2,183 MB | 21.1 s | 3,734 MB |
 | 1,000,000 | `exceljs` 4.4.0, streaming writer | 10.7 s | 447 MB | 10.0 s | 569 MB |
 
@@ -940,7 +940,7 @@ A cell without a style gets the default style. The default style has these value
 - Font: Calibri, size 11.
 - Text: centered, on more than one line when necessary.
 - Borders: thin.
-- Background: white.
+- Background: none. Excel shows its gridlines. Set `backgroundColor` to fill a cell. The values `none` and `transparent` also give no fill.
 
 The library stores each different style one time. Many cells with the same style do not make the file larger.
 

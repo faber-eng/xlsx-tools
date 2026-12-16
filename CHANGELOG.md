@@ -9,6 +9,14 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.23.0 (2026-12-16)
+
+### Changed
+
+- A cell without `backgroundColor` now has no fill. Before, the default style filled each cell with white, and Excel did not show its gridlines. Now Excel shows the gridlines. To keep the white fill, set `backgroundColor: '#FFFFFF'` on the cells or in the CSS.
+- `backgroundColor: 'none'` and `backgroundColor: 'transparent'` now give no fill. Before, they gave a black fill.
+- README: the write speed tables now show 0.23.0. The table "With styles" now sets a fill on each cell of this library, as the other libraries do (`node bench/compare/run.js ours-styled`). Before, the default white fill did this.
+
 ## 0.22.1 (2026-12-16)
 
 ### Fixed

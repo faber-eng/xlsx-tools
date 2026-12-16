@@ -21,6 +21,8 @@ Each version has these sections when they apply:
 - The option `maxColumnWidth`, from 1 to 255 characters. It sets the largest calculated width. The default is 50. It does not change fixed widths. If it is less than 10, the minimum width becomes the same value. A value that is not a number from 1 to 255 is an error.
 - The command line options `--no-auto-width` and `--max-column-width <n>` for conversions to `.xlsx`.
 - The sheets that `sheetOverflow: 'newSheet'` adds keep `autoWidth` and `maxColumnWidth`.
+- The option `encoding` of `csvToXlsx` takes the same labels as the reader, for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'euc-kr'` or `'windows-1251'`, in any case. It also takes the names `cp932`, `cp936`, `cp949` and `cp950`. The tool decodes the multi-byte encodings in a stream, and a character can be split between two blocks of the file. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`. The message lists the names.
+- The command line option `--encoding <label>` takes the same labels. It applies to CSV input and to HTML, SpreadsheetML and tab-separated input. A label that the tool does not know is a usage error with the exit code 2.
 
 ### Changed
 
@@ -36,6 +38,8 @@ Each version has these sections when they apply:
 - A number now counts the text that its number format shows. This covers the integer digits, the group separators, the decimals, `%`, the sign, the quoted text and the date letters. Before, the writer used the longer of the value and the format code. A value such as `1234567.5` with `#,##0.00` got a column that was too narrow, and Excel showed `#####`. A number without a format counts 11 characters at most, like Excel.
 - A cell with a font size now counts `ceil(length * fontSize / 11)` characters. Bold text does not change the width.
 - The column width is still a whole number of characters, and the minimum and maximum widths do not change.
+- `csvToXlsx` now reads a UTF-16 file with a byte order mark correctly when you do not set `encoding`. Before, the default `'utf8'` gave broken text. A UTF-8, UTF-16LE or UTF-16BE byte order mark now wins over the `encoding` option, and the function removes it.
+- `csvToXlsx` with `encoding: 'latin1'` now reads windows-1252, as the reader does. Before, it read ISO-8859-1: the byte 0x80 gave U+0080, and now it gives the euro sign. The bytes 0x80 to 0x9F now give the characters that Excel shows. The bytes of the other characters do not change.
 
 ## 0.23.1 (2026-12-16)
 

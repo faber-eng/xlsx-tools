@@ -226,7 +226,7 @@ test('csvToXlsx: bad options are rejected', async () => {
     const sink = () => new CollectingWritable()
     await assert.rejects(csvToXlsx(Buffer.from('a'), sink(), { delimiter: ';;' }), (error: ConvertError) => error.code === 'BAD_OPTION')
     await assert.rejects(csvToXlsx(Buffer.from('a'), sink(), { delimiter: '"' }), (error: ConvertError) => error.code === 'BAD_OPTION')
-    await assert.rejects(csvToXlsx(Buffer.from('a'), sink(), { encoding: 'ascii' as 'utf8' }), (error: ConvertError) => error.code === 'BAD_OPTION')
+    await assert.rejects(csvToXlsx(Buffer.from('a'), sink(), { encoding: 'klingon' as 'utf8' }), (error: ConvertError) => error.code === 'BAD_OPTION')
     await assert.rejects(csvToXlsx(Buffer.from('a'), sink(), { sheetOverflow: 'x' as 'error' }), (error: ConvertError) => error.code === 'BAD_OPTION')
 })
 

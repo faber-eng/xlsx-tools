@@ -21,6 +21,25 @@ export type TextEncoding =
     | 'big5'
     | 'euc-kr'
 
+/** The canonical names of the text encodings. Each WHATWG label, and the names `cp932`, `cp936`, `cp949` and `cp950`, maps to one of them. */
+export type TextEncodingName =
+    | 'utf-8'
+    | 'utf-16le'
+    | 'utf-16be'
+    | 'windows-1252'
+    | 'windows-1250'
+    | 'windows-1251'
+    | 'shift_jis'
+    | 'euc-jp'
+    | 'gbk'
+    | 'gb18030'
+    | 'big5'
+    | 'euc-kr'
+
+export const TEXT_ENCODING_NAMES: readonly TextEncodingName[] = [
+    'utf-8', 'utf-16le', 'utf-16be', 'windows-1252', 'windows-1250', 'windows-1251', 'shift_jis', 'euc-jp', 'gbk', 'gb18030', 'big5', 'euc-kr'
+]
+
 export const TEXT_TEMP_PREFIX = 'xlsx-tools-text-'
 export const TRANSCODED_FILE_NAME = 'source-utf8'
 

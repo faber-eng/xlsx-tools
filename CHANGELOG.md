@@ -13,6 +13,8 @@ Each version has these sections when they apply:
 
 ### Added
 
+- Decoders for Shift_JIS, EUC-JP, GB18030, GBK, Big5, EUC-KR, windows-1250 and windows-1251, built from the WHATWG Encoding Standard. The reader does not use them yet. The library does not use `TextDecoder` for these encodings, because Node.js and Bun give different output. The tables are in `THIRD_PARTY_NOTICES.md` under a BSD 3-Clause License and CC BY 4.0. They add about 86 kB to the package.
+- The encoding label table has all WHATWG labels of these encodings and the names `cp932`, `cp936`, `cp949`, `cp950`, `utf8` and `utf16le`. A text file that declares one of the new encodings is still `UNSUPPORTED`.
 - The option `autoWidth` for `createXlsxWriter`, `addSheet`, `convert`, `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx`. With `false`, the writer calculates no column width and holds back no rows, so the first rows reach the output at once. Fixed widths are still written. With `true` and fixed widths, the writer writes the fixed widths and calculates the columns that have no fixed width. Without a value, the behavior does not change.
 - The option `maxColumnWidth`, from 1 to 255 characters. It sets the largest calculated width. The default is 50. It does not change fixed widths. If it is less than 10, the minimum width becomes the same value. A value that is not a number from 1 to 255 is an error.
 - The command line options `--no-auto-width` and `--max-column-width <n>` for conversions to `.xlsx`.

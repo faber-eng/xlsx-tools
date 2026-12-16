@@ -247,6 +247,11 @@ function utf16WithoutBom(head: Buffer): 'utf16le' | 'utf16be' | undefined {
     return undefined
 }
 
+// The reader reads only these encodings until the legacy decoders are connected.
+function isReadableEncoding(encoding: TextEncoding): boolean {
+    return encoding === 'utf8' || encoding === 'utf16le' || encoding === 'utf16be' || encoding === 'windows-1252'
+}
+
 function declaredEncoding(label: string): TextEncoding {
     const encoding = labelEncoding(label)
     if (encoding === undefined) throw encodingError(label)

@@ -20,7 +20,8 @@
         "README.md",
         "CHANGELOG.md",
         "UPGRADING.md",
-        "LICENSE"
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md"
     ],
     "scripts": {
         "build": "tsc",

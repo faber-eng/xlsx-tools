@@ -2,11 +2,24 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { StringDecoder } from 'string_decoder'
+import type { LegacyEncoding } from './legacy-decoders'
 import { RandomAccess, READ_BLOCK_BYTES } from './random-access'
 import { spendTextBudget, TextReadBudget } from './text-range'
 import { XlsxReadError } from './xlsx-read-error'
 
-export type TextEncoding = 'utf8' | 'utf16le' | 'utf16be' | 'windows-1252'
+export type TextEncoding =
+    | 'utf8'
+    | 'utf16le'
+    | 'utf16be'
+    | 'windows-1252'
+    | 'windows-1250'
+    | 'windows-1251'
+    | 'shift_jis'
+    | 'euc-jp'
+    | 'gbk'
+    | 'gb18030'
+    | 'big5'
+    | 'euc-kr'
 
 export const TEXT_TEMP_PREFIX = 'xlsx-tools-text-'
 export const TRANSCODED_FILE_NAME = 'source-utf8'
@@ -22,7 +35,7 @@ const WINDOWS_1252_LABELS = [
     'windows-1252', 'cp1252', 'x-cp1252', 'iso-8859-1', 'iso8859-1', 'iso_8859-1', 'latin1', 'l1', 'cp819', 'ibm819', 'csisolatin1',
     'us-ascii', 'ascii', 'ansi_x3.4-1968', 'iso-ir-100'
 ]
-const UTF16LE_LABELS = ['utf-16', 'utf-16le', 'unicode', 'ucs-2']
+const UTF16LE_LABELS = ['utf-16', 'utf-16le', 'utf16le', 'unicode', 'ucs-2']
 const UTF16BE_LABELS = ['utf-16be']
 const MAX_LABEL_CHARS = 40
 
@@ -49,6 +62,25 @@ export function encodingError(label: string): XlsxReadError {
         shown += code >= 32 && code <= 126 ? label[index] : '?'
     }
     return new XlsxReadError('UNSUPPORTED', `The file uses the text encoding "${shown}". ${UNSUPPORTED_ENCODING_HINT}`)
+}
+
+/** The decoder of an encoding that has no fast path. GBK uses the gb18030 decoder, as the WHATWG standard says. */
+export function legacyEncodingOf(encoding: TextEncoding): LegacyEncoding | undefined {
+    switch (encoding) {
+        case 'windows-1250':
+        case 'windows-1251':
+        case 'windows-1252':
+        case 'shift_jis':
+        case 'euc-jp':
+        case 'gb18030':
+        case 'big5':
+        case 'euc-kr':
+            return encoding
+        case 'gbk':
+            return 'gb18030'
+        default:
+            return undefined
+    }
 }
 
 export function labelEncoding(label: string): TextEncoding | undefined {

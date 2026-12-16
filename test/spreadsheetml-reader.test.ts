@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
+import { buildEncoded, ENCODED_CASES, encodedFileName } from './support/encoded-samples'
+import * as fs from 'fs'
+import * as path from 'path'
 import { openWorkbook } from '../index'
 import { cellData, failureOf, rowsOf, spreadsheetMl, valuesOf, worksheet } from './support/text-helpers'
 
@@ -183,3 +186,27 @@ test('the pre-pass and the row pass agree when an attribute holds an end tag', a
     assert.deepEqual(await valuesOf(file, 0), [['one'], ['two']])
     assert.deepEqual(await valuesOf(file, 1), [['next']])
 })
+
+const encodedFixtures = path.join(__dirname, 'fixtures', 'read', 'text', 'encodings')
+
+for (const caseData of ENCODED_CASES) {
+    const built = buildEncoded(caseData, 'xml')
+
+    test(`${caseData.name}: the XML declaration, with a character across the 64 KiB block`, async () => {
+        const file = path.join(encodedFixtures, encodedFileName(caseData, 'xml'))
+        assert.deepEqual(fs.readFileSync(file), built.bytes)
+        assert.deepEqual(await valuesOf(file), built.rows)
+        assert.deepEqual(await valuesOf(built.bytes), built.rows)
+    })
+
+    test(`${caseData.name}: the encoding option wins over a wrong declaration`, async () => {
+        const wrong = Buffer.from(built.bytes.toString('latin1').replace(`encoding="${caseData.label}"`, 'encoding="utf-8"'), 'latin1')
+        assert.deepEqual(await valuesOf(wrong, 0, { encoding: caseData.label }), built.rows)
+    })
+
+    test(`${caseData.name}: a declaration that the reader does not know does not matter when the option is set`, async () => {
+        const unknown = Buffer.from(built.bytes.toString('latin1').replace(`encoding="${caseData.label}"`, 'encoding="x-unknown"'), 'latin1')
+        assert.equal((await failureOf(unknown)).code, 'UNSUPPORTED')
+        assert.deepEqual(await valuesOf(unknown, 0, { encoding: caseData.label }), built.rows)
+    })
+}

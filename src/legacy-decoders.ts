@@ -129,41 +129,41 @@ let eucKrTable: Uint32Array | undefined
 const singleByteTables = new Map<string, Uint32Array>()
 
 function jis0208(): Uint32Array {
-    if (jis0208Table === undefined) jis0208Table = readIndex(require('./encoding-tables/jis0208').JIS0208_DEFLATED_BASE64)
+    if (jis0208Table === undefined) jis0208Table = readIndex((require('./encoding-tables/jis0208') as typeof import('./encoding-tables/jis0208')).JIS0208_DEFLATED_BASE64)
     return jis0208Table
 }
 
 function jis0212(): Uint32Array {
-    if (jis0212Table === undefined) jis0212Table = readIndex(require('./encoding-tables/jis0212').JIS0212_DEFLATED_BASE64)
+    if (jis0212Table === undefined) jis0212Table = readIndex((require('./encoding-tables/jis0212') as typeof import('./encoding-tables/jis0212')).JIS0212_DEFLATED_BASE64)
     return jis0212Table
 }
 
 function gb18030(): Uint32Array {
-    if (gb18030Table === undefined) gb18030Table = readIndex(require('./encoding-tables/gb18030').GB18030_DEFLATED_BASE64)
+    if (gb18030Table === undefined) gb18030Table = readIndex((require('./encoding-tables/gb18030') as typeof import('./encoding-tables/gb18030')).GB18030_DEFLATED_BASE64)
     return gb18030Table
 }
 
 function gb18030RangeTable(): RangeTable {
-    if (gb18030Ranges === undefined) gb18030Ranges = readRanges(require('./encoding-tables/gb18030-ranges').GB18030_RANGES_DEFLATED_BASE64)
+    if (gb18030Ranges === undefined) gb18030Ranges = readRanges((require('./encoding-tables/gb18030-ranges') as typeof import('./encoding-tables/gb18030-ranges')).GB18030_RANGES_DEFLATED_BASE64)
     return gb18030Ranges
 }
 
 function big5(): Uint32Array {
-    if (big5Table === undefined) big5Table = readIndex(require('./encoding-tables/big5').BIG5_DEFLATED_BASE64)
+    if (big5Table === undefined) big5Table = readIndex((require('./encoding-tables/big5') as typeof import('./encoding-tables/big5')).BIG5_DEFLATED_BASE64)
     return big5Table
 }
 
 function eucKr(): Uint32Array {
-    if (eucKrTable === undefined) eucKrTable = readIndex(require('./encoding-tables/euc-kr').EUC_KR_DEFLATED_BASE64)
+    if (eucKrTable === undefined) eucKrTable = readIndex((require('./encoding-tables/euc-kr') as typeof import('./encoding-tables/euc-kr')).EUC_KR_DEFLATED_BASE64)
     return eucKrTable
 }
 
-function singleByte(encoding: 'windows-1250' | 'windows-1251' | 'windows-1252'): Uint32Array {
+export function singleByteTable(encoding: 'windows-1250' | 'windows-1251' | 'windows-1252'): Uint32Array {
     let table = singleByteTables.get(encoding)
     if (table !== undefined) return table
-    if (encoding === 'windows-1250') table = readIndex(require('./encoding-tables/windows-1250').WINDOWS_1250_DEFLATED_BASE64)
-    else if (encoding === 'windows-1251') table = readIndex(require('./encoding-tables/windows-1251').WINDOWS_1251_DEFLATED_BASE64)
-    else table = readIndex(require('./encoding-tables/windows-1252').WINDOWS_1252_DEFLATED_BASE64)
+    if (encoding === 'windows-1250') table = readIndex((require('./encoding-tables/windows-1250') as typeof import('./encoding-tables/windows-1250')).WINDOWS_1250_DEFLATED_BASE64)
+    else if (encoding === 'windows-1251') table = readIndex((require('./encoding-tables/windows-1251') as typeof import('./encoding-tables/windows-1251')).WINDOWS_1251_DEFLATED_BASE64)
+    else table = readIndex((require('./encoding-tables/windows-1252') as typeof import('./encoding-tables/windows-1252')).WINDOWS_1252_DEFLATED_BASE64)
     if (table.length !== 128) throw new Error('The encoding table is damaged.')
     singleByteTables.set(encoding, table)
     return table
@@ -177,7 +177,7 @@ class SingleByteDecoder implements LegacyDecoder {
     private readonly table: Uint32Array
 
     constructor(encoding: 'windows-1250' | 'windows-1251' | 'windows-1252') {
-        this.table = singleByte(encoding)
+        this.table = singleByteTable(encoding)
     }
 
     decode(bytes: Uint8Array, out: Utf8Sink): void {

@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
+import { buildEncoded, ENCODED_CASES, encodedFileName } from './support/encoded-samples'
 import * as fs from 'fs'
 import * as path from 'path'
 import { failureOf, rowsOf, valuesOf } from './support/text-helpers'
@@ -68,4 +69,34 @@ test('NUL past the sniffed bytes becomes U+FFFD in a field', async () => {
 
 test('NUL in the sniffed bytes is not tsv', async () => {
     assert.equal((await failureOf(Buffer.from('a\tb\u0000c\n1\t2\n'))).code, 'NOT_ZIP')
+})
+
+
+for (const caseData of ENCODED_CASES) {
+    const built = buildEncoded(caseData, 'tsv')
+    const file = path.join(fixtures, 'encodings', encodedFileName(caseData, 'tsv'))
+
+    test(`${caseData.name}: the option decodes the text, with a character across the 64 KiB block and a lone lead byte at the end`, async () => {
+        assert.deepEqual(fs.readFileSync(file), built.bytes)
+        const options = { types: false, encoding: caseData.label }
+        assert.deepEqual(await valuesOf(file, 0, options), built.rows)
+        assert.deepEqual(await valuesOf(built.bytes, 0, options), built.rows)
+        assert.deepEqual(await valuesOf(fs.createReadStream(file), 0, options), built.rows)
+    })
+}
+
+test('tab-separated text without the option and with a Shift_JIS byte reads as windows-1252', async () => {
+    assert.deepEqual(await valuesOf(Buffer.from([0x61, 0x09, 0x93, 0xfa, 0x0a, 0x62, 0x09, 0x63])), [['a', '“ú'], ['b', 'c']])
+})
+
+test('tab-separated text: a Shift_JIS lead byte before a tab or a line end gives U+FFFD and keeps the separator', async () => {
+    const file = Buffer.from([0x61, 0x81, 0x09, 0x62, 0x81, 0x0d, 0x0a, 0x63, 0x09, 0x64])
+    assert.deepEqual(await valuesOf(file, 0, { encoding: 'shift_jis' }), [['a�', 'b�'], ['c', 'd']])
+})
+
+test('tab-separated text: the option wins over the sniff, and a UTF-8 BOM wins over the option', async () => {
+    const text = Buffer.from('a\t日本\nb\tc\n')
+    assert.deepEqual(await valuesOf(text), [['a', '日本'], ['b', 'c']])
+    assert.deepEqual(await valuesOf(text, 0, { encoding: 'windows-1252' }), [['a', 'æ—¥æœ¬'], ['b', 'c']])
+    assert.deepEqual(await valuesOf(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), text]), 0, { encoding: 'windows-1252' }), [['a', '日本'], ['b', 'c']])
 })

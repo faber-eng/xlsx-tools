@@ -6,6 +6,7 @@ import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
 import { RowQueue, yieldQueued } from './row-queue'
 import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
+import { labelEncoding, TextEncoding } from './text-encoding'
 import { detectSource, ENCODING_SNIFF_BYTES, OpenedSource, openSource, removeTemporaryDirectory } from './workbook-source'
 import { TsvWorkbookReader } from './tsv-reader'
 import { HtmlWorkbookReader } from './html-reader'
@@ -76,6 +77,14 @@ export interface OpenWorkbookOptions {
      * with the code `LIMIT`. The default is no limit. Set it on a server that reads files from users.
      */
     maxCells?: number
+    /**
+     * The text encoding of an HTML, SpreadsheetML or tab-separated file. It has no effect on .xlsx and .xls files.
+     * The reader accepts the WHATWG labels of UTF-8, UTF-16, windows-1250, windows-1251, windows-1252, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR
+     * (for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'latin1'`), in any case. A byte order mark in the file wins over this option.
+     * This option wins over the `<meta charset>` of an HTML file, the XML declaration of a SpreadsheetML file and the sniff of the bytes.
+     * Without it, the reader uses that order. A byte that the encoding cannot decode gives U+FFFD. A label that the reader does not know throws a `TypeError`.
+     */
+    encoding?: string
 }
 
 /** Options of the rows of one sheet. They are not part of `ReadOptions`, so the conversions never read formulas. */
@@ -536,10 +545,15 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     if (maxTextChars !== undefined && (!Number.isFinite(maxTextChars) || maxTextChars < 0)) throw new TypeError('maxTextChars must be a number of characters, 0 or more')
     const maxCells = options.maxCells
     if (maxCells !== undefined && (!Number.isFinite(maxCells) || maxCells < 0)) throw new TypeError('maxCells must be a number of cells, 0 or more')
+    let requested: TextEncoding | undefined
+    if (options.encoding !== undefined) {
+        requested = typeof options.encoding === 'string' ? labelEncoding(options.encoding) : undefined
+        if (requested === undefined) throw new TypeError('encoding must be a supported text encoding label')
+    }
     const text: TextBudget | undefined = maxTextChars === undefined ? undefined : { limit: maxTextChars, used: 0 }
     const opened = await openSource(source, maxSourceBytes)
     try {
-        const workbook = await openFormat(opened, budget, text)
+        const workbook = await openFormat(opened, budget, text, requested)
         return maxCells === undefined ? workbook : new CellLimitedWorkbook(workbook, maxCells)
     } catch (error) {
         await opened.dispose()
@@ -547,8 +561,8 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     }
 }
 
-async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined): Promise<XlsxWorkbook> {
-    const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES))
+async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined, requested: TextEncoding | undefined): Promise<XlsxWorkbook> {
+    const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES), requested)
     switch (detected.format) {
         case 'xls': return await XlsWorkbookReader.open(opened, budget, text)
         case 'spreadsheetml': return await SpreadsheetMlWorkbookReader.open(opened, detected, budget, text)

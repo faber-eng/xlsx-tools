@@ -91,3 +91,12 @@ write('spreadsheetml-hand.xml', `<ss:Workbook xmlns:ss="urn:schemas-microsoft-co
 
 const sap = 'Material\tDescription\tQty\r\n100\t"two\tcolumns\r\nand two lines"\t5\r\n200\tplain\t007\r\n'
 write('sap-export.xls', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(sap, 'utf16le')]))
+
+const encoded = require('./encoded-samples')
+const encodedDirectory = path.join(directory, 'encodings')
+fs.mkdirSync(encodedDirectory, { recursive: true })
+for (const caseData of encoded.CASES) {
+    for (const format of Object.keys(encoded.FORMATS)) {
+        fs.writeFileSync(path.join(encodedDirectory, encoded.fileName(caseData, format)), encoded.build(caseData, format).bytes)
+    }
+}

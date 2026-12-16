@@ -247,11 +247,6 @@ function utf16WithoutBom(head: Buffer): 'utf16le' | 'utf16be' | undefined {
     return undefined
 }
 
-// The reader reads only these encodings until the legacy decoders are connected.
-function isReadableEncoding(encoding: TextEncoding): boolean {
-    return encoding === 'utf8' || encoding === 'utf16le' || encoding === 'utf16be' || encoding === 'windows-1252'
-}
-
 function declaredEncoding(label: string): TextEncoding {
     const encoding = labelEncoding(label)
     if (encoding === undefined) throw encodingError(label)
@@ -293,7 +288,7 @@ function isUtf32Mark(head: Buffer): boolean {
         (head[0] === 0 && head[1] === 0 && head[2] === 0xfe && head[3] === 0xff)
 }
 
-function textSource(head: Buffer): DetectedSource {
+function textSource(head: Buffer, requested: TextEncoding | undefined): DetectedSource {
     if (isUtf32Mark(head)) throw utf32Error()
     let encoding: TextEncoding | undefined
     let bomLength = 0
@@ -307,11 +302,8 @@ function textSource(head: Buffer): DetectedSource {
         encoding = 'utf16be'
         bomLength = 2
     }
-    let hasMark = encoding !== undefined
-    if (encoding === undefined) {
-        encoding = utf16WithoutBom(head)
-        hasMark = encoding !== undefined
-    }
+    if (encoding === undefined) encoding = requested ?? utf16WithoutBom(head)
+    const hasMark = encoding !== undefined
     const text = headText(head, encoding, bomLength)
     let start = 0
     while (start < text.length && isTextSpace(text.charCodeAt(start))) start++
@@ -354,16 +346,17 @@ function textSource(head: Buffer): DetectedSource {
 
 /**
  * Finds the file format and the text encoding from the first bytes, not from the file name. `head` is the first
- * min(65,536, size) bytes. Throws an `XlsxReadError` for each file that the reader cannot open.
+ * min(65,536, size) bytes. `requested` is the encoding that the caller chose. A byte order mark wins over it, and it wins over the
+ * declaration in the file and over the sniff. Throws an `XlsxReadError` for each file that the reader cannot open.
  */
-export function detectSource(head: Buffer): DetectedSource {
+export function detectSource(head: Buffer, requested?: TextEncoding): DetectedSource {
     if (head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b) return { format: 'xlsx', encoding: undefined, bomLength: 0 }
     if (startsWithCompoundMagic(head)) return { format: 'xls', encoding: undefined, bomLength: 0 }
     if (startsWithOldBiff(head)) {
         throw new XlsxReadError('UNSUPPORTED',
             `The file is an Excel 2.x, 3.x or 4.x workbook. The reader opens .xlsx files and Excel 97-2003 .xls files (BIFF8). ${FIX_IT}`)
     }
-    return textSource(head)
+    return textSource(head, requested)
 }
 
 /** The format part of `detectSource`. */

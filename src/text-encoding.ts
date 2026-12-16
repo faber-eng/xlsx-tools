@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { StringDecoder } from 'string_decoder'
-import type { LegacyEncoding } from './legacy-decoders'
+import { createLegacyDecoder, LegacyDecoder, LegacyEncoding, maxDecodedBytes, singleByteTable, Utf8Sink } from './legacy-decoders'
 import { RandomAccess, READ_BLOCK_BYTES } from './random-access'
 import { spendTextBudget, TextReadBudget } from './text-range'
 import { XlsxReadError } from './xlsx-read-error'
@@ -30,25 +30,40 @@ export const WINDOWS_1252_HIGH: readonly number[] = [
     0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178
 ]
 
-const UTF8_LABELS = ['utf-8', 'utf8', 'unicode-1-1-utf-8']
-const WINDOWS_1252_LABELS = [
-    'windows-1252', 'cp1252', 'x-cp1252', 'iso-8859-1', 'iso8859-1', 'iso_8859-1', 'latin1', 'l1', 'cp819', 'ibm819', 'csisolatin1',
-    'us-ascii', 'ascii', 'ansi_x3.4-1968', 'iso-ir-100'
-]
-const UTF16LE_LABELS = ['utf-16', 'utf-16le', 'utf16le', 'unicode', 'ucs-2']
-const UTF16BE_LABELS = ['utf-16be']
 const MAX_LABEL_CHARS = 40
+
+/** The WHATWG labels, and the names cp932, cp936, cp949 and cp950 that users type often. */
+const LABELS_OF: ReadonlyArray<readonly [TextEncoding, readonly string[]]> = [
+    ['utf8', ['unicode-1-1-utf-8', 'unicode11utf8', 'unicode20utf8', 'utf-8', 'utf8', 'x-unicode20utf8']],
+    ['utf16le', ['csunicode', 'iso-10646-ucs-2', 'ucs-2', 'unicode', 'unicodefeff', 'utf-16', 'utf-16le', 'utf16le']],
+    ['utf16be', ['unicodefffe', 'utf-16be']],
+    ['windows-1252', [
+        'ansi_x3.4-1968', 'ascii', 'cp1252', 'cp819', 'csisolatin1', 'ibm819', 'iso-8859-1', 'iso-ir-100', 'iso8859-1', 'iso88591',
+        'iso_8859-1', 'iso_8859-1:1987', 'l1', 'latin1', 'us-ascii', 'windows-1252', 'x-cp1252'
+    ]],
+    ['windows-1250', ['cp1250', 'windows-1250', 'x-cp1250']],
+    ['windows-1251', ['cp1251', 'windows-1251', 'x-cp1251']],
+    ['shift_jis', ['cp932', 'csshiftjis', 'ms932', 'ms_kanji', 'shift-jis', 'shift_jis', 'sjis', 'windows-31j', 'x-sjis']],
+    ['euc-jp', ['cseucpkdfmtjapanese', 'euc-jp', 'x-euc-jp']],
+    ['gbk', ['chinese', 'cp936', 'csgb2312', 'csiso58gb231280', 'gb2312', 'gb_2312', 'gb_2312-80', 'gbk', 'iso-ir-58', 'x-gbk']],
+    ['gb18030', ['gb18030']],
+    ['big5', ['big5', 'big5-hkscs', 'cn-big5', 'cp950', 'csbig5', 'x-x-big5']],
+    ['euc-kr', [
+        'cp949', 'cseuckr', 'csksc56011987', 'euc-kr', 'iso-ir-149', 'korean', 'ks_c_5601-1987', 'ks_c_5601-1989', 'ksc5601', 'ksc_5601', 'windows-949'
+    ]]
+]
 
 export const TEXT_ENCODING_LABELS: ReadonlyMap<string, TextEncoding> = (() => {
     const map = new Map<string, TextEncoding>()
-    for (let index = 0; index < UTF8_LABELS.length; index++) map.set(UTF8_LABELS[index], 'utf8')
-    for (let index = 0; index < WINDOWS_1252_LABELS.length; index++) map.set(WINDOWS_1252_LABELS[index], 'windows-1252')
-    for (let index = 0; index < UTF16LE_LABELS.length; index++) map.set(UTF16LE_LABELS[index], 'utf16le')
-    for (let index = 0; index < UTF16BE_LABELS.length; index++) map.set(UTF16BE_LABELS[index], 'utf16be')
+    for (let group = 0; group < LABELS_OF.length; group++) {
+        const encoding = LABELS_OF[group][0]
+        const labels = LABELS_OF[group][1]
+        for (let index = 0; index < labels.length; index++) map.set(labels[index], encoding)
+    }
     return map
 })()
 
-export const UNSUPPORTED_ENCODING_HINT = 'The reader reads UTF-8, UTF-16 and windows-1252 (Latin-1) text. Open the file in Excel and save it as .xlsx.'
+export const UNSUPPORTED_ENCODING_HINT = 'The reader reads UTF-8, UTF-16, windows-1250, windows-1251, windows-1252, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR text. Open the file in Excel and save it as .xlsx.'
 
 export function utf32Error(): XlsxReadError {
     return new XlsxReadError('UNSUPPORTED', `The file uses UTF-32 text. ${UNSUPPORTED_ENCODING_HINT}`)
@@ -142,20 +157,58 @@ function hasHighByte(view: string): boolean {
     return highByte.test(view)
 }
 
+export type EightBitEncoding = 'utf8' | 'windows-1250' | 'windows-1251' | 'windows-1252'
+
+const highHalves = new Map<string, string[]>()
+
+function highHalf(encoding: 'windows-1250' | 'windows-1251'): string[] {
+    let half = highHalves.get(encoding)
+    if (half === undefined) {
+        const table = singleByteTable(encoding)
+        half = new Array<string>(128)
+        for (let index = 0; index < 128; index++) half[index] = String.fromCharCode(table[index])
+        highHalves.set(encoding, half)
+    }
+    return half
+}
+
+export function isSingleByteEncoding(encoding: TextEncoding): encoding is 'windows-1250' | 'windows-1251' | 'windows-1252' {
+    return encoding === 'windows-1250' || encoding === 'windows-1251' || encoding === 'windows-1252'
+}
+
+export function isMultiByteEncoding(encoding: TextEncoding): boolean {
+    return encoding === 'shift_jis' || encoding === 'euc-jp' || encoding === 'gbk' || encoding === 'gb18030' || encoding === 'big5' || encoding === 'euc-kr'
+}
+
 /** Turns a latin1 view of bytes (one character for each byte) into the text that the bytes mean. */
-export function decodeLatin1View(view: string, encoding: 'utf8' | 'windows-1252'): string {
+export function decodeLatin1View(view: string, encoding: EightBitEncoding): string {
     if (encoding === 'utf8') {
         if (!hasHighByte(view)) return view
         return Buffer.from(view, 'latin1').toString('utf8')
     }
-    if (!hasHighControl(view)) return view
+    if (encoding === 'windows-1252') {
+        if (!hasHighControl(view)) return view
+        let result = ''
+        let last = 0
+        const length = view.length
+        for (let index = 0; index < length; index++) {
+            const code = view.charCodeAt(index)
+            if (code >= 0x80 && code <= 0x9f) {
+                result += view.substring(last, index) + String.fromCharCode(WINDOWS_1252_HIGH[code - 0x80])
+                last = index + 1
+            }
+        }
+        return result + view.substring(last)
+    }
+    if (!hasHighByte(view)) return view
+    const half = highHalf(encoding)
     let result = ''
     let last = 0
     const length = view.length
     for (let index = 0; index < length; index++) {
         const code = view.charCodeAt(index)
-        if (code >= 0x80 && code <= 0x9f) {
-            result += view.substring(last, index) + String.fromCharCode(WINDOWS_1252_HIGH[code - 0x80])
+        if (code >= 0x80) {
+            result += view.substring(last, index) + half[code - 0x80]
             last = index + 1
         }
     }
@@ -199,8 +252,8 @@ export function decodeUtf16(bytes: Buffer, encoding: 'utf16le' | 'utf16be'): str
     return swapper.pendingByte === -1 ? text + decoder.end() : text + '�'
 }
 
-async function writeAll(output: fs.WriteStream, data: string): Promise<void> {
-    if (output.write(data, 'utf8')) return
+async function writeAll(output: fs.WriteStream, data: string | Uint8Array): Promise<void> {
+    if (typeof data === 'string' ? output.write(data, 'utf8') : output.write(data)) return
     await new Promise<void>((resolve, reject) => {
         const onError = (error: Error): void => reject(error)
         output.once('error', onError)
@@ -218,20 +271,71 @@ function finishFile(output: fs.WriteStream): Promise<void> {
     })
 }
 
+/** Turns the blocks of a source into UTF-8, with state between the blocks. */
+export interface BlockTranscoder {
+    write(block: Buffer): string | Uint8Array
+    end(): string | Uint8Array
+}
+
+export class Utf16Transcoder implements BlockTranscoder {
+    private readonly decoder = new StringDecoder('utf16le')
+    private readonly swapper: Utf16BigEndianSwapper | undefined
+
+    constructor(encoding: 'utf16le' | 'utf16be') {
+        if (encoding === 'utf16be') this.swapper = new Utf16BigEndianSwapper()
+    }
+
+    write(block: Buffer): string {
+        return this.decoder.write(this.swapper === undefined ? block : this.swapper.swap(block))
+    }
+
+    end(): string {
+        return this.swapper !== undefined && this.swapper.pendingByte !== -1 ? '\ufffd' : this.decoder.end()
+    }
+}
+
+/** The output is a copy, because the file stream can keep it after the next block. */
+export class LegacyTranscoder implements BlockTranscoder {
+    private readonly decoder: LegacyDecoder
+    private readonly sink = new Utf8Sink(maxDecodedBytes(READ_BLOCK_BYTES))
+
+    constructor(encoding: TextEncoding) {
+        this.decoder = createLegacyDecoder(legacyEncodingOf(encoding) as LegacyEncoding)
+    }
+
+    write(block: Buffer): Uint8Array {
+        this.sink.reset()
+        this.decoder.decode(block, this.sink)
+        return Buffer.from(this.sink.bytes.subarray(0, this.sink.length))
+    }
+
+    end(): Uint8Array {
+        this.sink.reset()
+        this.decoder.finish(this.sink)
+        return Buffer.from(this.sink.bytes.subarray(0, this.sink.length))
+    }
+}
+
+/** The transcoder of an encoding that the tokenizers cannot read from a latin1 view. Undefined for UTF-8 and the single-byte encodings. */
+export function transcoderFor(encoding: TextEncoding): BlockTranscoder | undefined {
+    if (encoding === 'utf16le' || encoding === 'utf16be') return new Utf16Transcoder(encoding)
+    if (isMultiByteEncoding(encoding)) return new LegacyTranscoder(encoding)
+    return undefined
+}
+
 /**
- * Copies the bytes [start, end) of a UTF-16 source to a new UTF-8 file in a new temporary directory.
- * The reader needs byte offsets, and in UTF-16 text they are not the offsets of the characters.
+ * Copies the bytes [start, end) of a source to a new UTF-8 file in a new temporary directory.
+ * The reader needs byte offsets, and in UTF-16 and multi-byte text they are not the offsets of the characters.
+ * The file has at most 3 bytes for each input byte, plus 3. The pass counts the input bytes against the budget.
  * Returns the directory. The file in it has the name `TRANSCODED_FILE_NAME`.
  */
-export async function transcodeUtf16ToUtf8File(
-    access: RandomAccess, start: number, end: number, encoding: 'utf16le' | 'utf16be', budget: TextReadBudget | undefined
+export async function transcodeToUtf8File(
+    access: RandomAccess, start: number, end: number, transcoder: BlockTranscoder, budget: TextReadBudget | undefined
 ): Promise<string> {
     const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), TEXT_TEMP_PREFIX))
     const output = fs.createWriteStream(path.join(directory, TRANSCODED_FILE_NAME))
     output.on('error', () => {})
     try {
-        const decoder = new StringDecoder('utf16le')
-        const swapper = encoding === 'utf16be' ? new Utf16BigEndianSwapper() : undefined
         const block = Buffer.allocUnsafe(READ_BLOCK_BYTES)
         let position = start
         while (position < end) {
@@ -245,11 +349,11 @@ export async function transcodeUtf16ToUtf8File(
                 await access.readInto(block, length, position)
                 bytes = block.subarray(0, length)
             }
-            const text = decoder.write(swapper === undefined ? bytes : swapper.swap(bytes))
-            if (text.length > 0) await writeAll(output, text)
+            const converted = transcoder.write(bytes)
+            if (converted.length > 0) await writeAll(output, converted)
             position += length
         }
-        const tail = swapper !== undefined && swapper.pendingByte !== -1 ? '�' : decoder.end()
+        const tail = transcoder.end()
         if (tail.length > 0) await writeAll(output, tail)
         await finishFile(output)
         return directory

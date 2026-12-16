@@ -7,6 +7,7 @@ import { assertDestination } from './text-output'
 import { byteChunks } from './text-source'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { XlsxSource } from './xlsx-reader'
+import { BATCH_CELLS, BATCH_CHARS } from './workbook-writer'
 import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
 
 export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers'> {
@@ -156,6 +157,12 @@ function typedCell(text: string): CellInput {
     return { value: text }
 }
 
+function fieldCharacters(record: string[]): number {
+    let characters = 0
+    for (let index = 0; index < record.length; index++) characters += record[index].length
+    return characters
+}
+
 function bodyRow(record: string[], types: boolean): RowInput {
     const cells: CellInput[] = new Array(record.length)
     if (types) {
@@ -196,11 +203,16 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
     }, overflow)
 
     let batch: RowInput[] = []
+    let batchCells = 0
+    let batchChars = 0
+    let widest = 0
     let header: RowInput | undefined
     const flush = async (): Promise<void> => {
         if (batch.length === 0) return
         const rows = batch
         batch = []
+        batchCells = 0
+        batchChars = 0
         await target.current.writeRows(rows)
     }
     const add = async (record: string[]): Promise<void> => {
@@ -209,15 +221,21 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
             await target.nextSheet(header)
         }
         batch.push(bodyRow(record, types))
-        if (batch.length >= ROWS_PER_BATCH) await flush()
+        batchCells += widest
+        batchChars += fieldCharacters(record)
+        if (batch.length >= ROWS_PER_BATCH || batchCells >= BATCH_CELLS || batchChars >= BATCH_CHARS) await flush()
     }
     const onRecord = (record: string[]): Promise<void> | void => {
+        if (record.length > widest) widest = record.length
         if (hasHeader && header === undefined) {
             header = headerRow(record)
             return target.current.writeHeader([header])
         }
-        if (batch.length + 1 < ROWS_PER_BATCH && !target.needsNextSheet(batch.length)) {
+        const characters = fieldCharacters(record)
+        if (batch.length + 1 < ROWS_PER_BATCH && batchCells + widest < BATCH_CELLS && batchChars + characters < BATCH_CHARS && !target.needsNextSheet(batch.length)) {
             batch.push(bodyRow(record, types))
+            batchCells += widest
+            batchChars += characters
             return undefined
         }
         return add(record)

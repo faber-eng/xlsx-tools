@@ -186,7 +186,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `sheetName` | `"Sheet1"` | The name of the first sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
 | `columnWidths` | none | The width of each column of the first sheet, in characters, from column A. For example `[8, 40]`. Each width is more than 0 and not more than 255. With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width. |
 | `columns`, `freezeRows`, `autoFilter`, `maxRowHeight` | none | See [Sheet layout](#sheet-layout). |
-| `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. |
+| `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. The writer also stops holding rows at 131,072 cells or at 1,048,576 characters of text. |
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
@@ -802,7 +802,7 @@ Each buffer that holds input has a limit:
 | One CSV field | 32,767 characters | `FIELD_TOO_LONG` (also for an unclosed quote) |
 | One CSV record | 16,384 fields, 33,554,432 characters | `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` |
 | The start of a CSV file, for `delimiter: 'auto'` | 64 KiB | The detection uses the 64 KiB that it has |
-| One JSON object | 16 MiB (`maxRecordBytes`), 64 levels | `RECORD_TOO_LARGE`, `TOO_DEEP` |
+| One JSON object | 16 MiB (`maxRecordBytes`), 1,048,576 values (each `{`, `[` and `,` outside a string), 64 levels | `RECORD_TOO_LARGE`, `TOO_DEEP` |
 | The text that waits for the destination | about 64 KiB, and one row | |
 | A batch of rows for the writer | 256 rows | |
 
@@ -1217,7 +1217,7 @@ A `ChartError` has a `code`. The error stops the export, like other errors of th
 - **One sheet at a time.** You cannot go back to a sheet after `addSheet`.
 - **`convert` and `createStreamProcessor` write one sheet.** Use `createXlsxWriter` for more sheets.
 - **Values are text by default.** Declare the type in the header to get numbers and dates. See [Numbers and dates](#numbers-and-dates).
-- **Column widths** come from the first 1,000 rows. Change this number with `widthSampleRows`, or set each width with `columnWidths`.
+- **Column widths** come from the first 1,000 rows. Change this number with `widthSampleRows`, or set each width with `columnWidths`. The writer holds these rows in memory. It stops at 131,072 cells or at 1,048,576 characters of text, when this comes before the row limit. The widths then come from the rows that it holds. A sample of this size uses 25 MB at most. The conversions `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` also pass rows to the writer in groups of 256 rows, 65,536 cells or 1,048,576 characters at most.
 - **16,384 columns in each row.** This is the Excel limit. A `colspan` past the last column stops at the last column. A cell that starts after the last column causes an error.
 - **Cell text** stops at 32,767 characters. This is the Excel limit for one cell. The library keeps only these characters while it reads the HTML.
 - **65,490 different cell styles in each file.** This is the Excel limit. Each different set of color, font, border, alignment and number format is one style. More styles cause an error, because Excel cannot open the file. Do not make a new color for each row.
@@ -1232,7 +1232,7 @@ Memory stays flat for any number of rows when you obey these rules:
 
 1. `await` each call. The writer also runs calls in order when you do not use `await`, but then your rows wait in memory.
 2. Send rows in pages, for example 1,000 rows for each call. In one call, the writer waits for a slow output after each 256 rows. But all rows of one call, or the HTML of one `writeChunk`, stay in memory until the call is complete.
-3. Set `columnWidths` or `columns` for very long text. Without fixed widths, the writer keeps the first 1,000 rows in memory to calculate the widths.
+3. Set `columnWidths` or `columns` for very long text. Without fixed widths, the writer keeps the first 1,000 rows in memory to calculate the widths. It keeps 131,072 cells or 1,048,576 characters of text at most.
 4. Keep the number of different styles low. The writer keeps each different style in memory until the end. The limit is 65,490 styles.
 5. Call `abort(error)` when something fails. It removes the partial file, or destroys the output stream with the error.
 

@@ -8,7 +8,7 @@ import { OpenWorkbookOptions, ReadOptions, openWorkbook, resolveSheetIndex } fro
 import { XlsxSource } from './xlsx-reader'
 import { XlsxReadError } from './xlsx-read-error'
 import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
-import { assertSheetName } from './workbook-writer'
+import { BATCH_CELLS, BATCH_CHARS, assertSheetName } from './workbook-writer'
 
 export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers'>, Omit<ReadOptions, 'blankRows'>, OpenWorkbookOptions {
     /** The sheet to read: its name or its zero-based index. The default is the first sheet. */
@@ -24,6 +24,15 @@ const ROWS_PER_BATCH = 256
 function cellOf(value: CellValue, timeZone: 'local' | 'utc'): CellInput {
     if (value instanceof Date && dateToSerial(value, timeZone) === undefined) return { value: dateText(value, timeZone) }
     return { value }
+}
+
+function textCharacters(values: readonly CellValue[]): number {
+    let characters = 0
+    for (let index = 0; index < values.length; index++) {
+        const value = values[index]
+        if (typeof value === 'string') characters += value.length
+    }
+    return characters
 }
 
 function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: boolean): RowInput {
@@ -70,6 +79,8 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
         writerOptions.sheetName = options.sheetName ?? workbook.sheets[index].name
         let batch: RowInput[] = []
         let batchRows = 0
+        let batchCells = 0
+        let batchChars = 0
         let nextNumber = 1
         let header: RowInput | undefined
         const flush = async (): Promise<void> => {
@@ -77,6 +88,8 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
             const rows = batch
             batch = []
             batchRows = 0
+            batchCells = 0
+            batchChars = 0
             await target.current.writeRows(rows)
         }
         const rows = workbook.rows(index, { dates: options.dates, dateTimeZone: options.dateTimeZone, maxSharedStringBytes: options.maxSharedStringBytes, types: options.types, blankRows: false })
@@ -98,7 +111,9 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
             if (gap > 0) body.skipRows = gap
             batch.push(body)
             batchRows += gap + 1
-            if (batch.length >= ROWS_PER_BATCH) await flush()
+            batchCells += row.values.length
+            batchChars += textCharacters(row.values)
+            if (batch.length >= ROWS_PER_BATCH || batchCells >= BATCH_CELLS || batchChars >= BATCH_CHARS) await flush()
         }
         await flush()
         return await target.end()

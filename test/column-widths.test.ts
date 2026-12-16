@@ -5,7 +5,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { PassThrough, Readable } from 'stream'
 import { unzipSync } from 'fflate'
-import { CellInput, RowInput, createXlsxWriter } from '../index'
+import { CellInput, RowInput, createXlsxWriter, csvToXlsx } from '../index'
 import { readXlsx } from './support/read-xlsx'
 
 function temporaryPath(name: string): string {
@@ -201,4 +201,119 @@ test('the batch size does not change the calculated widths', async () => {
     }
     const whole = await calculatedWidths(rows)
     for (const batchSize of [1, 7, 64]) assert.deepEqual(await calculatedWidths(rows, { batchSize }), whole)
+})
+
+async function sheetWidths(options: { autoWidth?: boolean, maxColumnWidth?: number, columnWidths?: number[] }, rows: CellInput[][]): Promise<number[]> {
+    const target = temporaryPath('options.xlsx')
+    const writer = createXlsxWriter(target, options)
+    const input: RowInput[] = []
+    for (const cells of rows) input.push({ cells })
+    await writer.writeRows(input)
+    await writer.end()
+    return readXlsx(fs.readFileSync(target)).columnWidths
+}
+
+test('autoWidth false writes no calculated width and holds back no rows', async () => {
+    assert.deepEqual(await sheetWidths({ autoWidth: false }, [[{ value: 'x'.repeat(30) }]]), [])
+    assert.deepEqual(await sheetWidths({ autoWidth: false, columnWidths: [12] }, [[{ value: 'x'.repeat(30) }, { value: 'y'.repeat(30) }]]), [12])
+
+    const output = new PassThrough()
+    let received = 0
+    output.on('data', chunk => { received += chunk.length })
+    const writer = createXlsxWriter(output, { autoWidth: false })
+    let batches = 0
+    for (; batches < 20 && received === 0; batches++) {
+        const rows = []
+        for (let index = 0; index < 500; index++) rows.push({ cells: [{ value: `row ${batches} ${index} ${'z'.repeat(40)}` }] })
+        await writer.writeRows(rows)
+        await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.ok(received > 0)
+    assert.ok(batches <= 2)
+    await writer.abort()
+})
+
+test('autoWidth true with fixed widths calculates only the columns without a fixed width', async () => {
+    const rows: CellInput[][] = [[{ value: 'x'.repeat(100) }, { value: 'y'.repeat(30) }, { value: 'z'.repeat(8) }]]
+    assert.deepEqual(
+        await sheetWidths({ autoWidth: true, columnWidths: [20] }, rows),
+        [20, widthOfCharacters(32), widthOfCharacters(10)]
+    )
+    assert.deepEqual(await sheetWidths({ columnWidths: [20] }, rows), [20])
+
+    const target = temporaryPath('columns.xlsx')
+    const writer = createXlsxWriter(target, { autoWidth: true, columns: [undefined, { width: 15 }] })
+    await writer.writeRows([{ cells: rows[0] }])
+    await writer.end()
+    assert.deepEqual(readXlsx(fs.readFileSync(target)).columnWidths, [widthOfCharacters(50), 15, widthOfCharacters(10)])
+})
+
+test('autoWidth true with fixed widths holds the rows until the sample is full', async () => {
+    const output = new PassThrough()
+    let received = 0
+    output.on('data', chunk => { received += chunk.length })
+    const writer = createXlsxWriter(output, { autoWidth: true, columnWidths: [10], widthSampleRows: 100000 })
+    const rows = []
+    for (let index = 0; index < 200; index++) rows.push({ cells: [{ value: `row ${index} ${'z'.repeat(40)}` }] })
+    await writer.writeRows(rows)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(received, 0)
+    await writer.abort()
+})
+
+test('maxColumnWidth limits the calculated width only', async () => {
+    const rows: CellInput[][] = [[{ value: 'x'.repeat(100) }, { value: 'y'.repeat(100) }]]
+    assert.deepEqual(await sheetWidths({}, rows), [widthOfCharacters(50), widthOfCharacters(50)])
+    assert.deepEqual(await sheetWidths({ maxColumnWidth: 20 }, rows), [widthOfCharacters(20), widthOfCharacters(20)])
+    assert.deepEqual(await sheetWidths({ maxColumnWidth: 120 }, rows), [widthOfCharacters(102), widthOfCharacters(102)])
+    assert.deepEqual(await sheetWidths({ maxColumnWidth: 5 }, [[{ value: 'abc' }, { value: 'x'.repeat(100) }]]), [widthOfCharacters(5), widthOfCharacters(5)])
+    assert.deepEqual(await sheetWidths({ maxColumnWidth: 20, autoWidth: true, columnWidths: [80] }, rows), [80, widthOfCharacters(20)])
+    assert.deepEqual(await sheetWidths({ maxColumnWidth: 20, columnWidths: [80, 70] }, rows), [80, 70])
+})
+
+test('bad autoWidth and maxColumnWidth values are errors', async () => {
+    const target = temporaryPath('bad.xlsx')
+    for (const maxColumnWidth of [0, 0.5, 256, -1, NaN, Infinity, '20' as unknown as number]) {
+        assert.throws(() => createXlsxWriter(target, { maxColumnWidth }), /maxColumnWidth must be a number from 1 to 255/)
+    }
+    for (const autoWidth of ['no' as unknown as boolean, 1 as unknown as boolean, null as unknown as boolean]) {
+        assert.throws(() => createXlsxWriter(target, { autoWidth }), /autoWidth must be true or false/)
+    }
+    const writer = createXlsxWriter(target)
+    await assert.rejects(writer.addSheet('Two', { maxColumnWidth: 300 }), /maxColumnWidth must be a number from 1 to 255/)
+    await writer.abort()
+})
+
+test('addSheet can change autoWidth and maxColumnWidth for one sheet', async () => {
+    const target = temporaryPath('override.xlsx')
+    const writer = createXlsxWriter(target, { maxColumnWidth: 20 })
+    await writer.writeRows([{ cells: [{ value: 'x'.repeat(100) }] }])
+    await writer.addSheet('Wide', { maxColumnWidth: 80 })
+    await writer.writeRows([{ cells: [{ value: 'x'.repeat(100) }] }])
+    await writer.addSheet('Off', { autoWidth: false })
+    await writer.writeRows([{ cells: [{ value: 'x'.repeat(100) }] }])
+    await writer.addSheet('Inherit')
+    await writer.writeRows([{ cells: [{ value: 'x'.repeat(100) }] }])
+    await writer.end()
+    const data = fs.readFileSync(target)
+    const widths = sheetPaths(data).map(sheetPath => readXlsx(data, sheetPath).columnWidths)
+    assert.deepEqual(widths, [[widthOfCharacters(20)], [widthOfCharacters(80)], [], [widthOfCharacters(50)]])
+})
+
+test('csvToXlsx gives both options to the overflow sheets and rejects bad values', async () => {
+    let csv = 'name,note\n'
+    for (let index = 0; index < 20; index++) csv += `n${index},${'x'.repeat(60)}\n`
+    for (const [options, expected] of [
+        [{ maxColumnWidth: 12 }, [widthOfCharacters(10), widthOfCharacters(12)]],
+        [{ autoWidth: false }, []]
+    ] as const) {
+        const target = temporaryPath('overflow.xlsx')
+        await csvToXlsx(Buffer.from(csv), target, { ...options, maxRows: 8, sheetOverflow: 'newSheet' })
+        const data = fs.readFileSync(target)
+        const paths = sheetPaths(data)
+        assert.ok(paths.length >= 3)
+        for (const sheetPath of paths) assert.deepEqual(readXlsx(data, sheetPath).columnWidths, expected)
+    }
+    await assert.rejects(csvToXlsx(Buffer.from(csv), temporaryPath('bad.xlsx'), { maxColumnWidth: 0 }), /maxColumnWidth must be a number from 1 to 255/)
+    await assert.rejects(csvToXlsx(Buffer.from(csv), temporaryPath('bad.xlsx'), { autoWidth: 'yes' as unknown as boolean }), /autoWidth must be true or false/)
 })

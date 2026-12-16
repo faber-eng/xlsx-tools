@@ -167,3 +167,14 @@ test('the CSS of a cell wins over its column, also when the CSS has the default 
     assert.equal(alignment(styles, cellStyleIndexes(sheet, 2)[0]), '<alignment horizontal="center" vertical="center" wrapText="1"/>')
     assert.equal(alignment(styles, cellStyleIndexes(sheet, 3)[0]), '<alignment horizontal="center" vertical="top" wrapText="0"/>')
 })
+
+test('autoWidth and maxColumnWidth are layout options: the sheet XML shows them', async () => {
+    const target = temporaryPath('auto-width.xlsx')
+    const writer = createXlsxWriter(target, { autoWidth: false })
+    await writer.writeRows([{ cells: [{ value: 'x'.repeat(40) }] }])
+    await writer.addSheet('Limited', { maxColumnWidth: 8 })
+    await writer.writeRows([{ cells: [{ value: 'x'.repeat(40) }] }])
+    await writer.end()
+    assert.ok(!readPart(target, 'xl/worksheets/sheet1.xml').includes('<cols>'))
+    assert.ok(readPart(target, 'xl/worksheets/sheet2.xml').includes('<col min="1" max="1" width="8.83203125" customWidth="1"/>'))
+})

@@ -8,7 +8,7 @@ export type SheetOverflow = 'error' | 'newSheet'
 export const BOLD_HEADER = { fontWeight: 'bold' } as const
 
 const MAX_SHEET_NAME_CHARS = 31
-const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight'] as const
+const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight', 'autoWidth', 'maxColumnWidth'] as const
 
 export function assertSheetOverflow(value: unknown): SheetOverflow {
     if (value === undefined) return 'error'

@@ -31,6 +31,14 @@ export interface SheetLayout {
     autoFilter?: boolean
     /** The maximum row height in points, from 15 to 409.5. The default is 409.5. */
     maxRowHeight?: number
+    /**
+     * Without a value, the writer calculates the width of each column, unless the sheet has fixed widths.
+     * `false`: the writer calculates no width and holds back no rows. Fixed widths are still written.
+     * `true` with fixed widths: the writer writes the fixed widths and calculates the columns that have no fixed width.
+     */
+    autoWidth?: boolean
+    /** The largest calculated width, in characters, from 1 to 255. The default is 50. Fixed widths do not change. */
+    maxColumnWidth?: number
 }
 
 export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, ImageOptions {
@@ -100,7 +108,7 @@ export interface ObjectColumn {
     listLastRow?: number
 }
 
-const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight'] as const
+const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight', 'autoWidth', 'maxColumnWidth'] as const
 
 function sheetLayout(options: SheetLayout, fallback: SheetLayout | undefined): SheetLayoutOptions {
     const layout: SheetLayoutOptions = {}

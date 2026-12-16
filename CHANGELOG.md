@@ -11,6 +11,13 @@ Each version has these sections when they apply:
 
 ## 0.24.0 (unreleased)
 
+### Added
+
+- The option `autoWidth` for `createXlsxWriter`, `addSheet`, `convert`, `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx`. With `false`, the writer calculates no column width and holds back no rows, so the first rows reach the output at once. Fixed widths are still written. With `true` and fixed widths, the writer writes the fixed widths and calculates the columns that have no fixed width. Without a value, the behavior does not change.
+- The option `maxColumnWidth`, from 1 to 255 characters. It sets the largest calculated width. The default is 50. It does not change fixed widths. If it is less than 10, the minimum width becomes the same value. A value that is not a number from 1 to 255 is an error.
+- The command line options `--no-auto-width` and `--max-column-width <n>` for conversions to `.xlsx`.
+- The sheets that `sheetOverflow: 'newSheet'` adds keep `autoWidth` and `maxColumnWidth`.
+
 ### Changed
 
 - The writer now calculates column widths with new rules. The width of a column can be different from 0.23. Each rule fixes a width that was wrong. To keep a width, set `columnWidths` or `columns[].width`.

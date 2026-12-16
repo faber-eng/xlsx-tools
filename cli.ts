@@ -75,11 +75,13 @@ To .xlsx:
   --no-header                The first CSV record is data, not a header.
   --no-types                 Write all CSV cells as text. Without it, numbers, dates and TRUE or FALSE get types.
   --types                    JSON input: also write numbers and dates in strings as typed cells.
+  --no-auto-width            Do not calculate the column widths. The tool then holds back no rows, so the first rows reach the file sooner.
+  --max-column-width <n>     The largest calculated column width, in characters, from 1 to 255. The default is 50.
 
 From a workbook file to .xlsx:
   The tool copies the values of one sheet. It copies no formulas, styles or other sheets.
   These options work: --sheet (the sheet to read; the new sheet has the same name), --utc, --serial-dates,
-  --no-header, --no-types, --sheet-overflow, --max-uncompressed-bytes, --max-source-bytes, --max-text-chars and --max-cells.
+  --no-header, --no-types, --no-auto-width, --max-column-width, --sheet-overflow, --max-uncompressed-bytes, --max-source-bytes, --max-text-chars and --max-cells.
 
 Exit codes: 0 done, 1 conversion error, 2 usage error.
 `
@@ -101,6 +103,8 @@ const OPTIONS = {
     'no-types': { type: 'boolean' },
     types: { type: 'boolean' },
     'no-header': { type: 'boolean' },
+    'no-auto-width': { type: 'boolean' },
+    'max-column-width': { type: 'string' },
     'header-row': { type: 'string' },
     format: { type: 'string' },
     arrays: { type: 'boolean' },
@@ -175,6 +179,13 @@ function bytesOf(option: string, value: string | undefined): number | undefined 
     return Number(value)
 }
 
+function columnWidthOf(value: string | undefined): number | undefined {
+    if (value === undefined) return undefined
+    const width = /^\d+(\.\d+)?$/.test(value) ? Number(value) : NaN
+    if (!(width >= 1 && width <= 255)) fail('--max-column-width must be a number from 1 to 255')
+    return width
+}
+
 async function sheetOf(input: string, sheet: string | undefined): Promise<string | number | undefined> {
     if (sheet === undefined) return undefined
     if (!/^\d+$/.test(sheet)) return sheet
@@ -219,6 +230,8 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     const overflow = choice(values['sheet-overflow'], ['error', 'new-sheet'] as const, '--sheet-overflow')
     const sheetOverflow = overflow === 'new-sheet' ? 'newSheet' as const : 'error' as const
     const timeZone = values.utc === true ? 'utc' as const : undefined
+    const maxColumnWidth = columnWidthOf(values['max-column-width'])
+    const autoWidth = values['no-auto-width'] === true ? false : undefined
 
     if (from === 'workbook' && to === 'xlsx') {
         const options: XlsToXlsxOptions = {
@@ -230,7 +243,9 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
             header: values['no-header'] === true ? false : undefined,
             types: values['no-types'] === true ? false : undefined,
             sheetOverflow,
-            dateTimeZone: timeZone
+            dateTimeZone: timeZone,
+            autoWidth,
+            maxColumnWidth
         }
         if (values['serial-dates']) options.dates = false
         await xlsToXlsx(source as string, destination, options)
@@ -267,6 +282,8 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
             sheetOverflow,
             sheetName: values.sheet,
             dateTimeZone: timeZone,
+            autoWidth,
+            maxColumnWidth,
             encoding: choice(values.encoding, ['utf8', 'latin1', 'utf16le'] as const, '--encoding')
         }
         await csvToXlsx(source as string, destination, options)
@@ -277,7 +294,9 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
             extraKeys: choice(values['extra-keys'], ['error', 'ignore'] as const, '--extra-keys'),
             sheetOverflow,
             sheetName: values.sheet,
-            dateTimeZone: timeZone
+            dateTimeZone: timeZone,
+            autoWidth,
+            maxColumnWidth
         }
         await jsonToXlsx(source as string, destination, options)
     }

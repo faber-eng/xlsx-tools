@@ -1676,7 +1676,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Done: the writer, the reader for `.xlsx`, `.xls` and the HTML, XML and text files with an `.xls` name, the conversions, pictures, charts and formula reading. Done in 0.24: column width rules and text encodings for Japanese, Chinese, Korean and eastern European text. Next: templates, `.ods` files, and more sheet features, with the same flat memory, then a speed pass and 1.0.0. Two small items follow. First, ISO date text with a trailing `Z` becomes a UTC date with `types: true`. Second, `addSheet` gets a sheet state option (visible, hidden, veryHidden) in step 9.
+Done: the writer, the reader for `.xlsx`, `.xls` and the HTML, XML and text files with an `.xls` name, the conversions, pictures, charts and formula reading. Done in 0.24: column width rules and text encodings for Japanese, Chinese, Korean and eastern European text. Next: templates, `.ods` files, and more sheet features, with the same flat memory, then a speed pass and 1.0.0. A small release comes after 0.24. ISO date text with a trailing `Z` becomes a UTC date with `types: true`, and `addSheet` gets a sheet state option (visible, hidden, veryHidden).
 
 ```mermaid
 flowchart TB

@@ -51,10 +51,10 @@ flowchart TB
 
 | Step | What | Why |
 |---|---|---|
-| After 6c. ISO dates with a `Z` | Text such as `2026-12-17T10:00:00Z` becomes a UTC date with `types: true`, in the conversions and in the readers for HTML and tab text | The `Z` means UTC. A small fix |
+| After 6c. ISO dates with a `Z`, hidden sheets | Text such as `2026-12-17T10:00:00Z` becomes a UTC date with `types: true`, in the conversions and in the readers for HTML and tab text. `addSheet` gets a sheet state option: `visible`, `hidden` or `veryHidden` | The `Z` means UTC. Reports often have a hidden sheet for lists and lookups |
 | 7. Fill templates | Open a styled file and write rows into a marked area | Many companies make reports from a template |
 | 8. Read .ods | A streaming reader for OpenDocument spreadsheets. Until then, an `.ods` file causes a named error. | LibreOffice users save `.ods` files |
-| 9. Sheet features | Sheet protection, comments, conditional formatting and rich text | Reports need these features. `addSheet` also gets a sheet state option: `visible`, `hidden` or `veryHidden` |
+| 9. Sheet features | Sheet protection, comments, conditional formatting and rich text | Reports need these features |
 
 After step 9: a speed pass over the JavaScript code, a review of the API, and then 1.0.0.
 

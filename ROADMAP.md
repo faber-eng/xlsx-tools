@@ -17,7 +17,7 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Fill templates"]
-        s7 --> s8["8. Read .ods"] --> s9["9. Protection, comments,<br/>conditional formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Read .ods"] --> s9["9. Protection, passwords,<br/>comments, conditional<br/>formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
@@ -54,7 +54,7 @@ flowchart TB
 | After 6c. ISO dates with a `Z`, hidden sheets | Text such as `2026-12-17T10:00:00Z` becomes a UTC date with `types: true`, in the conversions and in the readers for HTML and tab text. `addSheet` gets a sheet state option: `visible`, `hidden` or `veryHidden` | The `Z` means UTC. Reports often have a hidden sheet for lists and lookups |
 | 7. Fill templates | Open a styled file and write rows into a marked area | Many companies make reports from a template |
 | 8. Read .ods | A streaming reader for OpenDocument spreadsheets. Until then, an `.ods` file causes a named error. | LibreOffice users save `.ods` files |
-| 9. Sheet features | Sheet protection, comments, conditional formatting and rich text | Reports need these features |
+| 9. Sheet features | Sheet protection, comments, conditional formatting and rich text. Read and write files that have an open password, with a `password` option: AES for `.xlsx`, RC4 for `.xls` (read only). The reader decrypts to a temporary file in blocks, so memory stays flat. A limit stops a file that asks for too many key rounds | Reports need these features. Many companies send their reports with a password |
 
 After step 9: a speed pass over the JavaScript code, a review of the API, and then 1.0.0.
 

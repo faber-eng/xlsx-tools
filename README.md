@@ -1321,7 +1321,7 @@ Without shared strings, the peak RSS of `readRows` goes from 79 MB to 92 MB for 
 
 #### Read speed of .xls files
 
-Version 0.17.0, the version that added the `.xls` reader. `bench/compare/read-xls.js` makes the input with SheetJS (`bookType: 'biff8'`) and reads it with each runner. An `.xls` sheet has 65,536 rows, so the large case has 16 sheets (1,048,576 rows, 161.6 MB). Each number is the median of 3 runs on Windows 10 with Node.js 26.
+Measured with version 0.18.0, the version that added the `.xls` reader. `bench/compare/read-xls.js` makes the input with SheetJS (`bookType: 'biff8'`) and reads it with each runner. An `.xls` sheet has 65,536 rows, so the large case has 16 sheets (1,048,576 rows, 161.6 MB). Each number is the median of 3 runs on Windows 10 with Node.js 26.
 
 Text in the cells (LABEL records):
 
@@ -1335,7 +1335,7 @@ Shared strings (one sheet): this library 0.26 s and 64 MB, SheetJS 2.55 s and 36
 
 #### Read speed of HTML, SpreadsheetML and tab-separated text
 
-Version 0.18.0, the version that added these readers. `bench/compare/read-text.js` makes a file with 1,048,576 rows of 10 cells (text, numbers, a date and a boolean) as SpreadsheetML and as HTML. Then it reads the file with each runner. Each number is the median of 3 runs on Windows 10 with Node.js 26.
+Measured with version 0.19.0, the version that added these readers. `bench/compare/read-text.js` makes a file with 1,048,576 rows of 10 cells (text, numbers, a date and a boolean) as SpreadsheetML and as HTML. Then it reads the file with each runner. Each number is the median of 3 runs on Windows 10 with Node.js 26.
 
 1,048,576 rows of 10 cells:
 
@@ -1362,11 +1362,11 @@ SheetJS reads the whole file into one JavaScript string. V8 does not make a stri
 
 #### Read speed of formulas
 
-Version 0.22.0, the version that added the option `formulas`. 1,000,000 rows of 5 formula cells read in about 8 seconds with 81 MB of memory. With shared formulas it takes about 7.4 seconds with 112 MB.
+Measured with version 0.22.0, the version that added the option `formulas`. 1,000,000 rows of 5 formula cells read in about 8 seconds with 81 MB of memory. With shared formulas it takes about 7.4 seconds with 112 MB.
 
 ### Convert speed
 
-Version 0.16.0, the version that added the conversions. 1,000,000 rows of 5 columns (a number, three texts and a decimal), Node.js 26, Windows 10, one run each, peak RSS of the process. The script is [`bench/compare/convert.js`](https://github.com/faber-eng/xlsx-tools/blob/main/bench/compare/convert.js).
+Measured with version 0.17.0, the version that added the conversions. 1,000,000 rows of 5 columns (a number, three texts and a decimal), Node.js 26, Windows 10, one run each, peak RSS of the process. The script is [`bench/compare/convert.js`](https://github.com/faber-eng/xlsx-tools/blob/main/bench/compare/convert.js).
 
 | Conversion | Library | Seconds | Peak RSS (MB) |
 |---|---|---|---|
@@ -1381,8 +1381,8 @@ SheetJS finished both runs, with 14 to 15 times more memory. The memory test ([`
 
 ### Pictures and charts
 
-- **Pictures** (version 0.19.0). A picture adds about 870 bytes of XML to the file before compression. A workbook with a picture in each of 1,000,000 rows takes about 2.9 times as long as the same workbook without pictures. The peak RSS is about 12 MB higher. See `bench/images.ts`. The memory test writes 200,000 rows with 20,000 pictures with a heap limit of 48 MB.
-- **Charts** (version 0.20.0). A test with 1,000,000 rows and 4 charts runs with a 48 MB heap. The time and the peak RSS are the same as for the file without charts.
+- **Pictures** (measured with version 0.20.0). A picture adds about 870 bytes of XML to the file before compression. A workbook with a picture in each of 1,000,000 rows takes about 2.9 times as long as the same workbook without pictures. The peak RSS is about 12 MB higher. See `bench/images.ts`. The memory test writes 200,000 rows with 20,000 pictures with a heap limit of 48 MB.
+- **Charts** (measured with version 0.21.0). A test with 1,000,000 rows and 4 charts runs with a 48 MB heap. The time and the peak RSS are the same as for the file without charts.
 
 ### Compared with other libraries
 

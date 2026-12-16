@@ -9,6 +9,21 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.24.0 (unreleased)
+
+### Changed
+
+- The writer now calculates column widths with new rules. The width of a column can be different from 0.23. Each rule fixes a width that was wrong. To keep a width, set `columnWidths` or `columns[].width`.
+- A title cell with a `colspan` of 2 or more does not change the width of its column. Before, a title such as `<th colspan="4">Sales Report</th>` made the first column wide. A cell with an image keeps its rule.
+
+### Fixed
+
+- A character that is wide in East Asian text now counts as 2 characters. These are the characters with the East Asian Width W or F (Unicode 16.0): Chinese, Japanese and Korean characters, full-width forms and most emoji. A surrogate pair counts as one character. Before, the writer counted UTF-16 units, so a column of Japanese text was too narrow.
+- A text with line breaks now counts its longest line. Before, it counted the full length.
+- A number now counts the text that its number format shows. This covers the integer digits, the group separators, the decimals, `%`, the sign, the quoted text and the date letters. Before, the writer used the longer of the value and the format code. A value such as `1234567.5` with `#,##0.00` got a column that was too narrow, and Excel showed `#####`. A number without a format counts 11 characters at most, like Excel.
+- A cell with a font size now counts `ceil(length * fontSize / 11)` characters. Bold text does not change the width.
+- The column width is still a whole number of characters, and the minimum and maximum widths do not change.
+
 ## 0.23.1 (2026-12-16)
 
 ### Fixed

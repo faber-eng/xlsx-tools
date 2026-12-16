@@ -17,6 +17,7 @@ import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BY
 import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
+import { cellValueWidth } from './column-width'
 import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './xml'
 
 export const EXCEL_MAX_ROWS = 1048576
@@ -51,6 +52,7 @@ export interface GridCell {
     omitted?: boolean
     image?: PlacedImage
     imageColumns?: number
+    spanColumns?: number
 }
 
 function sampleCharacters(cells: GridCell[]): number {
@@ -429,7 +431,8 @@ export function columnWidths(rows: GridCell[][]): number[] {
     for (const row of rows) {
         for (let columnIndex = 0; columnIndex < row.length; columnIndex++) {
             const cell = row[columnIndex]
-            let length = displayLength(cell)
+            if (cell.spanColumns !== undefined) continue
+            let length = cellValueWidth(cell.value, cell.style?.numberFormat, cell.style?.fontSize)
             const image = cell.image
             if (image !== undefined && (cell.imageColumns ?? 1) === 1) length = Math.max(length, Math.ceil(image.width / PIXELS_PER_CHARACTER))
             longest[columnIndex] = Math.max(longest[columnIndex] ?? 0, length)

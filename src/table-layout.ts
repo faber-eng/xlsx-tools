@@ -138,6 +138,7 @@ export class TableLayout {
                 cell.image = placed
                 cell.imageColumns = columnSpan
             }
+            if (columnSpan > 1) cell.spanColumns = columnSpan
             cells[column] = cell
             for (let offset = 1; offset < columnSpan; offset++) {
                 const filler: GridCell = { value: '', style: cell.style }

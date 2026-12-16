@@ -161,3 +161,12 @@ test('oracle: all one-byte and two-byte inputs equal the Bun TextDecoder', { ski
         }
     }
 })
+
+test('a write past the end of the output buffer fails and does not cut the text', () => {
+    const sink = new Utf8Sink(4)
+    sink.put(0x3042)
+    sink.assertWithinBounds()
+    sink.put(0x3042)
+    assert.throws(() => sink.assertWithinBounds(), /larger than its reserve/)
+    assert.throws(() => sink.toString(), /larger than its reserve/)
+})

@@ -7,6 +7,7 @@ import { PassThrough, Readable } from 'stream'
 import { unzipSync } from 'fflate'
 import { CellInput, RowInput, createXlsxWriter, csvToXlsx } from '../index'
 import { readXlsx } from './support/read-xlsx'
+import { cellValueWidth } from '../src/column-width'
 
 function temporaryPath(name: string): string {
     return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-widths-')), name)
@@ -316,4 +317,48 @@ test('csvToXlsx gives both options to the overflow sheets and rejects bad values
     }
     await assert.rejects(csvToXlsx(Buffer.from(csv), temporaryPath('bad.xlsx'), { maxColumnWidth: 0 }), /maxColumnWidth must be a number from 1 to 255/)
     await assert.rejects(csvToXlsx(Buffer.from(csv), temporaryPath('bad.xlsx'), { autoWidth: 'yes' as unknown as boolean }), /autoWidth must be true or false/)
+})
+
+test('a number format that ends with a backslash, an underscore or an asterisk gives a width', async () => {
+    for (const numberFormat of ['0\\', '0_', '0*', '\\', '_', '*', '', ';', ';;;', '[$']) {
+        const width = cellValueWidth(1, numberFormat, undefined)
+        assert.ok(Number.isInteger(width) && width >= 0, `format ${JSON.stringify(numberFormat)}`)
+        const target = temporaryPath('ending.xlsx')
+        const writer = createXlsxWriter(target)
+        await writer.writeRows([{ cells: [{ value: 1, style: { numberFormat } }] }])
+        await writer.end()
+        assert.equal(readXlsx(fs.readFileSync(target)).rows.length, 1)
+    }
+    const target = temporaryPath('html-ending.xlsx')
+    const writer = createXlsxWriter(target)
+    await writer.writeChunk('<tr><td data-type="number" data-format="0\\">1</td><td data-type="number" data-format="0_">1</td></tr>')
+    await writer.end()
+    assert.equal(readXlsx(fs.readFileSync(target)).rows.length, 1)
+})
+
+test('a number format of more than 255 characters uses the General width and costs no parse time', () => {
+    const long = '[$' + 'x'.repeat(200_000)
+    const started = Date.now()
+    assert.equal(cellValueWidth(12345, long, undefined), 5)
+    assert.ok(Date.now() - started < 100)
+})
+
+test('random number formats never throw and give a finite width', () => {
+    let seed = 20261217
+    const next = (): number => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+        return seed
+    }
+    const alphabet = '0#?.,%;"\\_*[]$-@EeyYmMdDhHsS/ AP'
+    for (let round = 0; round < 5000; round++) {
+        const length = next() % 301
+        let format = ''
+        for (let index = 0; index < length; index++) {
+            format += next() % 8 === 0 ? String.fromCharCode(next() % 256) : alphabet[next() % alphabet.length]
+        }
+        for (const value of [0, 1, -1, 12345.678, -0.5, 1e22]) {
+            const width = cellValueWidth(value, format, undefined)
+            assert.ok(Number.isInteger(width) && width >= 0, `format ${JSON.stringify(format)}`)
+        }
+    }
 })

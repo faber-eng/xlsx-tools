@@ -24,8 +24,14 @@ Each version has these sections when they apply:
 - The option `encoding` of `csvToXlsx` takes the same labels as the reader, for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'euc-kr'` or `'windows-1251'`, in any case. It also takes the names `cp932`, `cp936`, `cp949` and `cp950`. The tool decodes the multi-byte encodings in a stream, and a character can be split between two blocks of the file. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`. The message lists the names.
 - The command line option `--encoding <label>` takes the same labels. It applies to CSV input and to HTML, SpreadsheetML and tab-separated input. A label that the tool does not know is a usage error with the exit code 2.
 
+### Fixed
+
+- The writer no longer crashes with a `TypeError` when a number format ends with `\`, `_` or `*`, for example `0\`. This applies to `numberFormat` and to `data-format` in HTML. The width of a cell uses a format of 255 characters or less. A longer format gives the General width. Before, a long format with `[$` took a long time to parse.
+- The decoders of the legacy encodings now throw an error when they write past the end of their output buffer. Before, a typed array dropped the bytes without a message. No input causes this today. The check runs one time for each block, so the speed does not change.
+
 ### Changed
 
+- `maxUncompressedBytes` for UTF-16 and multi-byte HTML and SpreadsheetML files counts like this: the conversion counts the source bytes one time. The pre-pass and each `rows()` call then count the UTF-8 bytes that they read from the temporary file. That file is up to 3 times the source size, and about 1.5 times for Japanese, Chinese and Korean text. UTF-16 files counted the same way before. A limit of 2 times the source size is not enough for a file of this kind. For one open and one full read, the worst case is 7 times the source size. A tab-separated file has no temporary file and counts the source bytes only.
 - The writer now calculates column widths with new rules. The width of a column can be different from 0.23. Each rule fixes a width that was wrong. To keep a width, set `columnWidths` or `columns[].width`.
 - A title cell with a `colspan` of 2 or more does not change the width of its column. Before, a title such as `<th colspan="4">Sales Report</th>` made the first column wide. A cell with an image keeps its rule.
 

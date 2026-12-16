@@ -54,7 +54,7 @@ export interface ReadOptions {
 export interface OpenWorkbookOptions {
     /**
      * A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers.
-     * For an HTML, SpreadsheetML or tab-separated file it counts the bytes that the reader reads from the file, in all passes. Use it for files from users. The default is no limit.
+     * For an HTML, SpreadsheetML or tab-separated file it counts the bytes that the reader reads, in all passes. For a UTF-16 or multi-byte source (not tab-separated), the conversion counts the source bytes once. Each later pass counts the UTF-8 bytes that it reads from the temporary file. Use it for files from users. The default is no limit.
      */
     maxUncompressedBytes?: number
     /**

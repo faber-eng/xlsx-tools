@@ -26,6 +26,11 @@ export class Utf8Sink {
         this.length = 0
     }
 
+    /** `put` moves `length` past the end when a write does not fit, and a typed array drops that write without an error. */
+    assertWithinBounds(): void {
+        if (this.length > this.bytes.length) throw new Error('The UTF-8 output of a decoder is larger than its reserve.')
+    }
+
     put(codePoint: number): void {
         const bytes = this.bytes
         let at = this.length
@@ -48,6 +53,7 @@ export class Utf8Sink {
     }
 
     toString(): string {
+        this.assertWithinBounds()
         return Buffer.from(this.bytes.buffer, this.bytes.byteOffset, this.length).toString('utf8')
     }
 }
@@ -496,7 +502,25 @@ class Gb18030Decoder implements LegacyDecoder {
     }
 }
 
+class CheckedDecoder implements LegacyDecoder {
+    constructor(private readonly inner: LegacyDecoder) {}
+
+    decode(bytes: Uint8Array, out: Utf8Sink): void {
+        this.inner.decode(bytes, out)
+        out.assertWithinBounds()
+    }
+
+    finish(out: Utf8Sink): void {
+        this.inner.finish(out)
+        out.assertWithinBounds()
+    }
+}
+
 export function createLegacyDecoder(encoding: LegacyEncoding): LegacyDecoder {
+    return new CheckedDecoder(createInnerDecoder(encoding))
+}
+
+function createInnerDecoder(encoding: LegacyEncoding): LegacyDecoder {
     switch (encoding) {
         case 'shift_jis':
             return new ShiftJisDecoder()

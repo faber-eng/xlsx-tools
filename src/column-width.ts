@@ -1,5 +1,5 @@
 import { WIDE_RANGES } from './east-asian-width'
-import { DEFAULT_FONT_SIZE } from './style-registry'
+import { DEFAULT_FONT_SIZE, EXCEL_MAX_NUMBER_FORMAT_LENGTH } from './style-registry'
 
 const FIRST_WIDE_CODE_POINT = 0x1100
 const GENERAL_MAX_CHARACTERS = 11
@@ -109,8 +109,8 @@ function parseSection(format: string, start: number, end: number): NumberSection
             if (close < 0 || close >= end) close = end
             const first = format[index + 1]
             if (first === '$') {
-                const dash = format.indexOf('-', index + 2)
-                const symbolEnd = dash >= 0 && dash < close ? dash : close
+                let symbolEnd = index + 2
+                while (symbolEnd < close && format[symbolEnd] !== '-') symbolEnd++
                 literalLength += displayWidth(format.slice(index + 2, symbolEnd))
             } else if (isElapsedTimeLetter(first)) {
                 section.isDate = true
@@ -184,7 +184,7 @@ function parseFormat(format: string): NumberSection[] {
             const close = format.indexOf('"', index + 1)
             index = close < 0 ? format.length : close + 1
         } else if (character === '\\' || character === '_' || character === '*') {
-            index += 2
+            index = Math.min(index + 2, format.length)
         } else if (character === '[') {
             const close = format.indexOf(']', index + 1)
             index = close < 0 ? format.length : close + 1
@@ -214,8 +214,9 @@ function generalLength(value: number): number {
 }
 
 export function formattedNumberLength(value: number, format: string | undefined): number {
-    if (format === undefined || format === '' || !Number.isFinite(value)) return generalLength(value)
+    if (format === undefined || format === '' || format.length > EXCEL_MAX_NUMBER_FORMAT_LENGTH || !Number.isFinite(value)) return generalLength(value)
     const sections = sectionsOf(format)
+    if (sections.length === 0) return generalLength(value)
     let section = sections[0]
     let signLength = 0
     if (value < 0) {

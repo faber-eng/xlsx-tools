@@ -8,6 +8,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { Readable } from 'stream'
 import { openWorkbook, readRows, XlsxReadError } from '../index'
+import { decodeLegacy } from '../src/legacy-decoders'
 import { cellData, failureOf, rowsOf, spreadsheetMl, table, valuesOf, worksheet } from './support/text-helpers'
 import { collectGarbage } from './support/runtime'
 
@@ -551,6 +552,19 @@ test('multi-byte text: a limit below the input size fails with LIMIT in each for
         const error = await failureOf(file, { encoding: 'shift_jis', maxUncompressedBytes: file.length - 1 })
         assert.equal(error.code, 'LIMIT', format)
     }
+})
+
+test('maxUncompressedBytes counts the source bytes once for the conversion and the UTF-8 bytes of the temporary file in each later pass', async () => {
+    const file = fs.readFileSync(path.join(encodedFiles, 'shift_jis-html.xls'))
+    const utf8Size = Buffer.byteLength(decodeLegacy('shift_jis', file))
+    assert.ok(utf8Size > file.length)
+    const error = await failureOf(file, { encoding: 'shift_jis', maxUncompressedBytes: file.length + utf8Size - 1 })
+    assert.equal(error.code, 'LIMIT')
+    const workbook = await openWorkbook(file, { encoding: 'shift_jis', maxUncompressedBytes: file.length + utf8Size })
+    await assert.rejects(async () => { for await (const _row of workbook.rows()) { } }, { code: 'LIMIT' })
+    await workbook.close()
+    const rows = await valuesOf(file, undefined, { encoding: 'shift_jis', maxUncompressedBytes: file.length + 2 * utf8Size })
+    assert.ok(rows.length > 0)
 })
 
 test('break closes the file', async () => {

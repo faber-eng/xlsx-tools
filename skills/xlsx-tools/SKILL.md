@@ -107,7 +107,7 @@ await writer.writeChunk(summaryRowsHtml)
 - `style` on `<tr>`, `<th>` and `<td>`. A cell style has priority over the row style.
 - CSS: `background-color`, `color`, `font-size` (px), `font-weight`, `text-align`, `border`, `border-color`, `border-style`, `white-space` (`nowrap`), `vertical-align`.
 - Classes: `text-left`, `text-center`, `text-right`, `bold`, `font-bold`, `font-normal`, `border-none`.
-- Defaults: Calibri 11, centered, wrapped text, thin borders.
+- Defaults: Calibri 11, centered, wrapped text, thin borders, no fill (Excel shows its gridlines). `background-color: none` or `transparent` also gives no fill.
 
 ## Formulas, links, lists and objects
 

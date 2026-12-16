@@ -295,7 +295,7 @@ function contentHash(zip: Uint8Array): string {
     return hash.digest('hex')
 }
 
-test('plain and image-only workbooks have the same entries and bytes as 0.20.1 (the compression is not compared, because zlib builds differ)', async () => {
+test('plain and image-only workbooks have the same entries and bytes as 0.23.0 (the compression is not compared, because zlib builds differ)', async () => {
     const realNow = Date.now
     Date.now = () => 1700000000000
     try {
@@ -305,24 +305,24 @@ test('plain and image-only workbooks have the same entries and bytes as 0.20.1 (
         assert.equal(await hash(async writer => {
             await writer.writeHeader('<tr><th>A</th><th>B</th></tr>')
             await writer.writeRows([{ cells: [{ value: 'x' }, { value: 1 }] }, { cells: [{ value: 'y' }, { value: 2 }] }])
-        }), 'c71cc5d20762396c5fabb39a4ad8a2686d9542db424cff42dec7ad96f4d556dc')
+        }), 'b7bcd1d4de329545d22b59198297d3f6f917a0f432072cf2ba34f79d217c7596')
         assert.equal(await hash(async writer => {
             await writer.writeRows([{ cells: [{ value: 'x' }] }])
             await writer.addSheet('Two', { position: 0 })
             await writer.writeRows([{ cells: [{ value: 'z' }] }])
-        }), 'c8c4aa0f93f49a398b171053283550b5cc238c53538a30276414ada30e640e9d')
+        }), 'a34459eec2d5faf0b677b48a2693edb39c881a4094f850e81ad2e0726a1dcd82')
         assert.equal(await hash(async writer => {
             await writer.writeRows([{ cells: [{ value: 'x' }] }])
             await writer.addImage(png, { cell: 'C3', alt: 'logo' })
             await writer.addImage(small, { cell: 'D5', width: 50 })
             await writer.addImage(png, { cell: 'E7' })
-        }), '34fed7e9f4176436ee938d452261d5d96f52ef8a4f67537c0676e1cfcbb421ae')
+        }), '737e7bdc044a3e4f1a8c678fceced213a4564ba1f0d8744d3102eb855c0b867d')
         assert.equal(await hash(async writer => {
             await writer.writeRows([{ cells: [{ value: 'x' }, { value: '', image: { source: png } }] }, { cells: [{ value: 'y' }, { value: '', image: { source: small } }] }])
             await writer.addSheet('S2')
             await writer.writeRows([{ cells: [{ value: '', image: { source: png } }] }])
             await writer.addImage(small, { cell: 'B2' })
-        }), 'b3d1b57ad17d47cb90a05a96a44d901f8c7a11f910ed6ca1e51fe3554a574c76')
+        }), '0a6671dfc9949f6580c034fd2b5ccf2fb5e6069b5ecf8e4b8eb8eb561ae9d735')
     } finally {
         Date.now = realNow
     }

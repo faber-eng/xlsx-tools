@@ -11,8 +11,17 @@ const fixedDefects: Record<string, (golden: SheetModel) => void> = {
     }
 }
 
+function removeDefaultWhiteFill(golden: SheetModel): void {
+    for (const row of golden.rows) {
+        for (const cell of row.cells) {
+            if (cell.style?.fill === 'FFFFFF') cell.style.fill = null
+        }
+    }
+}
+
 export function readGolden(name: string): SheetModel {
     const golden: SheetModel = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'golden', `${name}.json`), 'utf8'))
+    removeDefaultWhiteFill(golden)
     fixedDefects[name]?.(golden)
     return golden
 }

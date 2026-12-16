@@ -12,7 +12,9 @@ function row(index) {
 const header = ['ID', 'Name', 'Email', 'Amount', 'Status']
 const BATCH = 1000
 
-async function ours() {
+const whiteFill = { backgroundColor: '#FFFFFF' }
+
+async function ours(styled) {
     const { createXlsxWriter } = require('../../dist/index.js')
     const writer = createXlsxWriter(out)
     await writer.writeRows([{ cells: header.map(value => ({ value })) }])
@@ -21,7 +23,7 @@ async function ours() {
         for (let index = start; index < Math.min(start + BATCH, rows); index++) {
             const values = row(index)
             const cells = []
-            for (const value of values) cells.push({ value })
+            for (const value of values) cells.push(styled ? { value, style: whiteFill } : { value })
             batch.push({ cells })
         }
         await writer.writeRows(batch)
@@ -81,7 +83,8 @@ async function xlsxJsStyle() {
 }
 
 const runners = {
-    ours,
+    ours: () => ours(false),
+    'ours-styled': () => ours(true),
     sheetjs,
     exceljs: () => exceljsStream(false),
     'exceljs-styled': () => exceljsStream(true),

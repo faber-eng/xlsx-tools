@@ -26,17 +26,6 @@ Each version has these sections when they apply:
 
 ### Fixed
 
-- The writer no longer crashes with a `TypeError` when a number format ends with `\`, `_` or `*`, for example `0\`. This applies to `numberFormat` and to `data-format` in HTML. The width of a cell uses a format of 255 characters or less. A longer format gives the General width. Before, a long format with `[$` took a long time to parse.
-- The decoders of the legacy encodings now throw an error when they write past the end of their output buffer. Before, a typed array dropped the bytes without a message. No input causes this today. The check runs one time for each block, so the speed does not change.
-
-### Changed
-
-- `maxUncompressedBytes` for UTF-16 and multi-byte HTML and SpreadsheetML files counts like this: the conversion counts the source bytes one time. The pre-pass and each `rows()` call then count the UTF-8 bytes that they read from the temporary file. That file is up to 3 times the source size, and about 1.5 times for Japanese, Chinese and Korean text. UTF-16 files counted the same way before. A limit of 2 times the source size is not enough for a file of this kind. For one open and one full read, the worst case is 7 times the source size. A tab-separated file has no temporary file and counts the source bytes only.
-- The writer now calculates column widths with new rules. The width of a column can be different from 0.23. Each rule fixes a width that was wrong. To keep a width, set `columnWidths` or `columns[].width`.
-- A title cell with a `colspan` of 2 or more does not change the width of its column. Before, a title such as `<th colspan="4">Sales Report</th>` made the first column wide. A cell with an image keeps its rule.
-
-### Fixed
-
 - The reader now knows all WHATWG labels of UTF-8, UTF-16 and windows-1252. Before, labels such as `iso88591`, `iso_8859-1:1987`, `csunicode`, `unicodefffe` and `unicode11utf8` were `UNSUPPORTED`.
 - The `UNSUPPORTED` message for a text encoding now lists all the encodings that the reader reads.
 - A character that is wide in East Asian text now counts as 2 characters. These are the characters with the East Asian Width W or F (Unicode 16.0): Chinese, Japanese and Korean characters, full-width forms and most emoji. A surrogate pair counts as one character. Before, the writer counted UTF-16 units, so a column of Japanese text was too narrow.
@@ -46,6 +35,12 @@ Each version has these sections when they apply:
 - The column width is still a whole number of characters, and the minimum and maximum widths do not change.
 - `csvToXlsx` now reads a UTF-16 file with a byte order mark correctly when you do not set `encoding`. Before, the default `'utf8'` gave broken text. A UTF-8, UTF-16LE or UTF-16BE byte order mark now wins over the `encoding` option, and the function removes it.
 - `csvToXlsx` with `encoding: 'latin1'` now reads windows-1252, as the reader does. Before, it read ISO-8859-1: the byte 0x80 gave U+0080, and now it gives the euro sign. The bytes 0x80 to 0x9F now give the characters that Excel shows. The bytes of the other characters do not change.
+
+### Changed
+
+- `maxUncompressedBytes` for UTF-16 and multi-byte HTML and SpreadsheetML files counts like this: the conversion counts the source bytes one time. The pre-pass and each `rows()` call then count the UTF-8 bytes that they read from the temporary file. That file is up to 3 times the source size, and about 1.5 times for Japanese, Chinese and Korean text. UTF-16 files counted the same way before. A limit of 2 times the source size is not enough for a file of this kind. For one open and one full read, the worst case is 7 times the source size. A tab-separated file has no temporary file and counts the source bytes only.
+- The writer now calculates column widths with new rules. The width of a column can be different from 0.23. Each rule fixes a width that was wrong. To keep a width, set `columnWidths` or `columns[].width`.
+- A title cell with a `colspan` of 2 or more does not change the width of its column. Before, a title such as `<th colspan="4">Sales Report</th>` made the first column wide. A cell with an image keeps its rule.
 
 ## 0.23.1 (2026-12-16)
 

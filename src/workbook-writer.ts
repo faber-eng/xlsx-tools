@@ -28,6 +28,7 @@ export const BATCH_CHARS = 1048576
 export const BATCH_VALUES = 262144
 
 const PENDING_FLUSH_LENGTH = 64 * 1024
+const ROW_PIECE_LENGTH = 256 * 1024
 const MIN_ROW_HEIGHT = 15
 export const MAX_ROW_HEIGHT = 409.5
 const DEFAULT_COLUMN_WIDTH = 8.43
@@ -449,7 +450,7 @@ export class WorkbookStreamWriter {
     private readonly defaultSheetName: string
     private readonly defaultLayout: SheetLayoutOptions
     private readonly widthSampleRows: number
-    emittedCells = 0
+    private emittedCellCount = 0
     private readonly maxRows: number
     private sheet: OpenSheet | undefined
     private createdSheets = 0
@@ -500,6 +501,10 @@ export class WorkbookStreamWriter {
             this.zipBytes += chunk.length
             sink.write(chunk)
         })
+    }
+
+    get emittedCells(): number {
+        return this.emittedCellCount
     }
 
     /** The number of rows in the open sheet. */
@@ -597,7 +602,7 @@ export class WorkbookStreamWriter {
 
     writeRow(cells: GridCell[]): void {
         const sheet = this.openSheet()
-        this.emittedCells += cells.length
+        this.emittedCellCount += cells.length
         this.assertCanWrite(1)
         sheet.record.rows++
         this.totalRows++
@@ -977,7 +982,7 @@ export class WorkbookStreamWriter {
             } else {
                 xml += `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cellText(value))}</t></is></c>`
             }
-            if (xml.length >= PENDING_FLUSH_LENGTH) {
+            if (xml.length >= ROW_PIECE_LENGTH) {
                 this.append(xml)
                 xml = ''
             }

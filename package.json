@@ -19,6 +19,7 @@
         "skills",
         "README.md",
         "CHANGELOG.md",
+        "UPGRADING.md",
         "LICENSE"
     ],
     "scripts": {

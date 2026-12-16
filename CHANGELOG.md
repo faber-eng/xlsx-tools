@@ -17,6 +17,9 @@ Each version has these sections when they apply:
 - The writer now stops the sample at 131,072 cells or at 1,048,576 characters of text, or at `widthSampleRows` rows. It stops at the first limit that it reaches. A sample uses 25 MB at most.
 - A sheet that stays under these limits is not different. A wider sheet gets its column widths from the rows that the writer holds at the stop.
 - `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` now also send a batch of rows to the writer at 65,536 cells or at 1,048,576 characters. The old batch limit was 256 rows only. A JSON file with 256 objects of 16,384 keys could use several GB of memory. For JSON, the characters are the bytes of the text of each object, so nested values count too.
+- `jsonToXlsx` now stops a JSON object that has more than 1,048,576 values with `RECORD_TOO_LARGE`. A value is each `{`, each `[` and each `,` outside a string. Before, one object of 4 MB with many `[]` could use more than 64 MB, and one object of 15 MB with many `{}` used 343 MB. The limit of `maxRecordBytes` does not change. The values of the objects of a batch now also count for the batch limit, at 262,144 values.
+- A row with many long text cells is now written in parts of 64 KiB. Before, the writer made the XML of the whole row as one string. One CSV row of 1,000 fields of 32,760 `&` needed 368 MB of heap, and now it needs 72 MB. The file is the same.
+- The writer now waits for the output after each 65,536 cells that it writes, and not only after 256 rows. A CSV file where the first row is wide and the other rows are short had 10 MB of output waiting in memory. The writer pads each short row to the widest row, so `csvToXlsx` now counts the widest row for each row of the batch.
 - `writeObjects` now builds its rows in groups of 65,536 cells at most, and not always 256 rows.
 
 ## 0.23.0 (2026-12-16)

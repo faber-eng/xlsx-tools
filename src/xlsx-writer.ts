@@ -429,6 +429,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private async addRows(rows: RowInput[]): Promise<void> {
         if (this.closed) throw new Error('The writer is closed')
         let rowsSinceFlush = 0
+        let cellsAtFlush = this.writer.emittedCells
         for (const row of rows) {
             if (rowHasImage(row)) {
                 if (this.closed) throw new Error('The writer is closed')
@@ -436,8 +437,9 @@ class StreamingXlsxWriter implements XlsxWriter {
             } else {
                 this.layout.addRow(row)
             }
-            if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES) {
+            if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES || this.writer.emittedCells - cellsAtFlush >= BATCH_CELLS) {
                 rowsSinceFlush = 0
+                cellsAtFlush = this.writer.emittedCells
                 await this.writer.flushed()
             }
         }

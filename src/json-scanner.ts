@@ -2,6 +2,7 @@ import { ConvertError } from './convert-error'
 
 export const JSON_MAX_RECORD_BYTES = 16 * 1048576
 export const JSON_MAX_DEPTH = 64
+export const JSON_MAX_RECORD_VALUES = 1048576
 
 export type JsonFormat = 'array' | 'ndjson'
 
@@ -73,6 +74,7 @@ export class JsonRecordScanner {
     private parts: Buffer[] = []
     private partsBytes = 0
     private depth = 0
+    private values = 0
     private inString = false
     private escaped = false
     private recordNumber = 0
@@ -82,6 +84,8 @@ export class JsonRecordScanner {
     firstRecordKeys: string[] | undefined
     /** The size in bytes of the text of the object that the last `next()` returned. */
     lastRecordBytes = 0
+    /** The number of `{`, `[` and `,` outside strings in the object that the last `next()` returned. */
+    lastRecordValues = 0
 
     constructor(format: JsonFormat | 'auto', private readonly maxRecordBytes: number) {
         this.format = format === 'auto' ? undefined : format
@@ -150,6 +154,7 @@ export class JsonRecordScanner {
                         this.recordNumber++
                         this.phase = IN_ELEMENT
                         this.depth = 0
+                        this.values = 0
                         this.inString = false
                         this.escaped = false
                         this.partsBytes = 0
@@ -190,6 +195,7 @@ export class JsonRecordScanner {
         const chunk = this.chunk
         const length = chunk.length
         let depth = this.depth
+        let values = this.values
         let inString = this.inString
         let escaped = this.escaped
         let end = -1
@@ -201,7 +207,10 @@ export class JsonRecordScanner {
                 else if (code === QUOTE) inString = false
             } else if (code === QUOTE) {
                 inString = true
+            } else if (code === COMMA) {
+                values++
             } else if (code === OPEN_BRACE || code === OPEN_BRACKET) {
+                values++
                 if (++depth > JSON_MAX_DEPTH) {
                     throw new ConvertError('TOO_DEEP', `Record ${this.recordNumber} has more than ${JSON_MAX_DEPTH} levels of nesting`, this.recordNumber)
                 }
@@ -218,10 +227,14 @@ export class JsonRecordScanner {
         if (size > this.maxRecordBytes) {
             throw new ConvertError('RECORD_TOO_LARGE', `Record ${this.recordNumber} has more than ${this.maxRecordBytes} bytes. Set the maxRecordBytes option to a higher value.`, this.recordNumber)
         }
+        if (values > JSON_MAX_RECORD_VALUES) {
+            throw new ConvertError('RECORD_TOO_LARGE', `Record ${this.recordNumber} has more than ${JSON_MAX_RECORD_VALUES} values (objects, arrays and items). The limit is fixed.`, this.recordNumber)
+        }
         if (end === -1) {
             this.parts.push(chunk.subarray(from, to))
             this.partsBytes = size
             this.depth = depth
+            this.values = values
             this.inString = inString
             this.escaped = escaped
             this.elementStart = 0
@@ -237,6 +250,7 @@ export class JsonRecordScanner {
         }
         this.partsBytes = 0
         this.lastRecordBytes = size
+        this.lastRecordValues = values
         return { end, value: this.parse(bytes) }
     }
 

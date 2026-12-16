@@ -802,7 +802,7 @@ Each buffer that holds input has a limit:
 | One CSV field | 32,767 characters | `FIELD_TOO_LONG` (also for an unclosed quote) |
 | One CSV record | 16,384 fields, 33,554,432 characters | `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` |
 | The start of a CSV file, for `delimiter: 'auto'` | 64 KiB | The detection uses the 64 KiB that it has |
-| One JSON object | 16 MiB (`maxRecordBytes`), 64 levels | `RECORD_TOO_LARGE`, `TOO_DEEP` |
+| One JSON object | 16 MiB (`maxRecordBytes`), 1,048,576 values (each `{`, `[` and `,` outside a string), 64 levels | `RECORD_TOO_LARGE`, `TOO_DEEP` |
 | The text that waits for the destination | about 64 KiB, and one row | |
 | A batch of rows for the writer | 256 rows | |
 

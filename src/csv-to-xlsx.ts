@@ -205,6 +205,7 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
     let batch: RowInput[] = []
     let batchCells = 0
     let batchChars = 0
+    let widest = 0
     let header: RowInput | undefined
     const flush = async (): Promise<void> => {
         if (batch.length === 0) return
@@ -220,19 +221,20 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
             await target.nextSheet(header)
         }
         batch.push(bodyRow(record, types))
-        batchCells += record.length
+        batchCells += widest
         batchChars += fieldCharacters(record)
         if (batch.length >= ROWS_PER_BATCH || batchCells >= BATCH_CELLS || batchChars >= BATCH_CHARS) await flush()
     }
     const onRecord = (record: string[]): Promise<void> | void => {
+        if (record.length > widest) widest = record.length
         if (hasHeader && header === undefined) {
             header = headerRow(record)
             return target.current.writeHeader([header])
         }
         const characters = fieldCharacters(record)
-        if (batch.length + 1 < ROWS_PER_BATCH && batchCells + record.length < BATCH_CELLS && batchChars + characters < BATCH_CHARS && !target.needsNextSheet(batch.length)) {
+        if (batch.length + 1 < ROWS_PER_BATCH && batchCells + widest < BATCH_CELLS && batchChars + characters < BATCH_CHARS && !target.needsNextSheet(batch.length)) {
             batch.push(bodyRow(record, types))
-            batchCells += record.length
+            batchCells += widest
             batchChars += characters
             return undefined
         }

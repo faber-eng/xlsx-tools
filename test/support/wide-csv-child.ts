@@ -1,12 +1,12 @@
 import { Readable } from 'stream'
 import { csvToXlsx } from '../../index'
+import { collectGarbage } from './runtime'
 
-const [outputPath, rowsArgument, fieldsArgument] = process.argv.slice(2)
+const [outputPath, rowsArgument, fieldsArgument, lengthArgument] = process.argv.slice(2)
 const rowCount = Number(rowsArgument)
 const fieldCount = Number(fieldsArgument)
-const sampleEveryRows = 100
-const gc = (global as { gc?: () => void }).gc as () => void
-const line = Buffer.from('a,'.repeat(fieldCount - 1) + 'a\n')
+const fieldLength = Number(lengthArgument ?? 1)
+const line = Buffer.from((('a'.repeat(fieldLength) + ',').repeat(fieldCount - 1)) + 'a'.repeat(fieldLength) + '\n')
 const samples: number[] = []
 let produced = 0
 
@@ -18,8 +18,8 @@ const source = new Readable({
             return
         }
         produced++
-        if (produced % sampleEveryRows === 0) {
-            gc()
+        if (produced <= 32 || produced % 100 === 0) {
+            collectGarbage()
             samples.push(process.memoryUsage().heapUsed / 1048576)
         }
         this.push(line)

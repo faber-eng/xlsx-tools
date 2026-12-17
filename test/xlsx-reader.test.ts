@@ -310,3 +310,10 @@ test('readObjects: many equal header names get suffixes in linear time', async (
     }
     assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`)
 })
+
+test('tags after the sheet data do not make rows', async () => {
+    const controls = '<controls><control><controlPr><anchor><from><xdr:col>1</xdr:col><xdr:row>1</xdr:row></from><to><xdr:col>1</xdr:col><xdr:row>2</xdr:row></to></anchor></controlPr></control></controls>'
+    const file = buildXlsx('<?xml version="1.0"?><worksheet xmlns:xdr="urn:xdr"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>' + controls + '</worksheet>')
+    const rows = await collect(file)
+    assert.deepEqual(rows, [{ number: 1, values: [1] }])
+})

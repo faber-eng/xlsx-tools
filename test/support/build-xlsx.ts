@@ -8,6 +8,8 @@ export interface BuildOptions {
     sharedStrings?: string
     styles?: string
     extraParts?: Record<string, string>
+    /** Parts to leave out of the zip. Their relationships stay. */
+    omitParts?: string[]
     date1904?: boolean
     level?: 0 | 6
 }
@@ -41,6 +43,7 @@ export function buildXlsx(sheet: string, options: BuildOptions = {}): Buffer {
     }
     parts['xl/_rels/workbook.xml.rels'] = strToU8(`<?xml version="1.0"?><Relationships xmlns="${PACKAGE_REL}">${relationships}</Relationships>`)
     for (const name of Object.keys(options.extraParts ?? {})) parts[name] = strToU8((options.extraParts as Record<string, string>)[name])
+    for (const name of options.omitParts ?? []) delete parts[name]
     return Buffer.from(zipSync(parts, { level: options.level ?? 6 }))
 }
 

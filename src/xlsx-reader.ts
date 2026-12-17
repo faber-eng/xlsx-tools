@@ -308,7 +308,7 @@ class WorkbookReader implements XlsxWorkbook {
             this.sharedStrings = (async () => {
                 if (this.sharedStringsPart === undefined) return undefined
                 const entry = this.archive.find(this.sharedStringsPart)
-                if (!entry) throw new XlsxReadError('MISSING_PART', `The shared strings part ${this.sharedStringsPart} is not in the file`)
+                if (!entry) return undefined
                 const table = new SharedStringTable(limit)
                 await scanEntry(this.archive, entry, this.registry, new SharedStringsHandler(table))
                 table.finish()

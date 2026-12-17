@@ -50,6 +50,18 @@ test('a zip file without a workbook relationship fails', async () => {
     assert.equal((await failure(file)).code, 'MISSING_PART')
 })
 
+test('a missing shared strings or styles part is optional', async () => {
+    const omitParts = ['xl/sharedStrings.xml', 'xl/styles.xml']
+    const numbers = buildXlsx(simpleSheet, { sharedStrings: sharedStringsXml(['a']), styles: '<styleSheet/>', omitParts })
+    const rows: unknown[] = []
+    for await (const row of readRows(numbers)) rows.push(row.values)
+    assert.deepEqual(rows, [[1]])
+    const strings = buildXlsx(sheetXml('<row r="1"><c r="A1" t="s"><v>0</v></c></row>'), { sharedStrings: sharedStringsXml(['a']), omitParts })
+    const error = await failure(strings)
+    assert.equal(error.code, 'BAD_VALUE')
+    assert.match(error.message, /shared string 0, which does not exist/)
+})
+
 test('a DOCTYPE or custom entity fails', async () => {
     const doctype = buildXlsx('<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x "boom">]><worksheet><sheetData/></worksheet>')
     const error = await failure(doctype)

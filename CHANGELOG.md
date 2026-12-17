@@ -9,6 +9,17 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.25.0 (2026-12-17)
+
+### Added
+
+- `.toArray({ maxRows })` on the result of `readRows` and `readObjects`, and on `workbook.rows()` and `workbook.objects()`. It collects a small sheet in an array: `ReadRow[]` or `ReadObject[]`. The result is still an async generator, so `for await`, `next()` and `[Symbol.asyncIterator]()` work as before. The whole sheet stays in memory. `maxRows` is 100,000 by default and must be a whole number from 1 to 1,048,576, else the call is a `TypeError`. Past the limit, the reader stops at once, closes the source and throws an `XlsxReadError` with the code `LIMIT`. The message tells you to set a higher `maxRows` or to use `for await`. There are no `load...` functions: `read...` always streams.
+- The package exports the types `ReadStream` and `ToArrayOptions`. The guide has a new section, "A small lookup sheet and a large data sheet".
+
+### Changed
+
+- The return type of `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` is now `ReadStream<T>`, which extends `AsyncGenerator<T, void, undefined>`. Code that uses these functions does not change.
+
 ## 0.24.0 (2026-12-17)
 
 ### Added

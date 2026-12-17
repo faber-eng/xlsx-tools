@@ -108,6 +108,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Sheet layout | Freeze rows, filter buttons, column widths, wrap, row height | No | The writer calculates widths from the first 1,000 rows. | [Sheet layout](#sheet-layout) |
 | Column width | Calculated from the content: wide characters count 2, the longest line, the text of the number format, the font size. A `colspan` cell does not count. `autoWidth: false` turns it off. `maxColumnWidth` sets the maximum. | No | 10 to 50 characters by default. Fixed widths always win. | [Column widths](#column-widths) |
 | Objects | `writeObjects` | `readObjects` | The keys come from the header row. | [Write objects](#write-objects) |
+| Small sheet in an array | No | `readRows(...).toArray()`, `readObjects(...).toArray()` | The whole sheet stays in memory. 100,000 rows by default (`maxRows`). | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | Outputs | A file, any `Writable` (HTTP response, S3), a `Buffer` | | | [Write a large table](#write-a-large-table) |
 | Limits for files from users | | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells` | All limits are off by default. Set them on a server. | [Read files from users](#read-files-from-users) |
 
@@ -172,22 +173,14 @@ for await (const order of readObjects('orders.xlsx', { sheet: 'Orders' })) {
 }
 ```
 
-A small sheet can go into memory, and a large sheet can stream. For example, put a small list of products into a `Map`, then stream the orders:
+`for await` gives one row at a time, so memory stays flat. For a small sheet, use `.toArray()`. It gives all rows in one array. Example:
 
 ```ts
-import { readObjects } from '@faber-eng/xlsx-tools'
-
-const priceBySku = new Map()
-for await (const product of readObjects('orders.xlsx', { sheet: 'Products' })) {
-    priceBySku.set(product.SKU, product.Price)
-}
-
-for await (const order of readObjects('orders.xlsx', { sheet: 'Orders' })) {
-    const price = priceBySku.get(order.SKU)
-}
+const products = await readObjects('orders.xlsx', { sheet: 'Products' }).toArray()
+const rows = await readRows('orders.xlsx', { sheet: 'Products' }).toArray({ maxRows: 5000 })
 ```
 
-Each call opens the file again. This is good for a path or a `Buffer`. For a stream, such as an upload, use [`openWorkbook`](#read-files): it reads the stream one time and gives each sheet.
+`.toArray()` keeps the whole sheet in memory. It stops at 100,000 rows with an `XlsxReadError` with the code `LIMIT`. Set `maxRows` to change the limit. To use a small sheet as a lookup table for a large sheet, see [A small lookup sheet and a large data sheet](#a-small-lookup-sheet-and-a-large-data-sheet).
 
 ### Convert
 
@@ -690,16 +683,61 @@ try {
 The signatures:
 
 ```ts
-readRows(source: XlsxSource, options?: ReadRowsOptions): AsyncGenerator<ReadRow>
-readObjects(source: XlsxSource, options?: ReadObjectsOptions): AsyncGenerator<ReadObject>
+readRows(source: XlsxSource, options?: ReadRowsOptions): ReadStream<ReadRow>
+readObjects(source: XlsxSource, options?: ReadObjectsOptions): ReadStream<ReadObject>
 openWorkbook(source: XlsxSource, options?: OpenWorkbookOptions): Promise<XlsxWorkbook>
+
+interface ReadStream<T> extends AsyncGenerator<T, void, undefined> {
+    toArray(options?: { maxRows?: number }): Promise<T[]>
+}
 ```
+
+A `ReadStream` is an async generator. `for await`, `next()` and `[Symbol.asyncIterator]()` work as before. `workbook.rows()` and `workbook.objects()` also give a `ReadStream`.
 
 `source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
 
 The reader finds the format from the first bytes of the file, not from its name. A file with the wrong extension works. `workbook.format` is `'xlsx'`, `'xls'`, `'html'`, `'spreadsheetml'` or `'tsv'`. `'xls'` means Excel 97-2003 (BIFF8). See [Read an .xls file](#read-an-xls-file) and [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text).
 
-A `break`, a `return` or an error closes the file and all streams. Use `for await`. Do not put all rows into one array, because then memory grows with the file.
+A `break`, a `return` or an error closes the file and all streams. Use `for await` for a large sheet. Do not put all rows of a large sheet into one array, because then memory grows with the file.
+
+#### Collect a small sheet with toArray
+
+`.toArray()` reads the sheet to the end and gives all rows in an array. `readRows(...).toArray()` gives `ReadRow[]`. `readObjects(...).toArray()` gives `ReadObject[]`. The same method is on `workbook.rows()` and `workbook.objects()`.
+
+```ts
+const products = await readObjects('orders.xlsx', { sheet: 'Products' }).toArray()
+const rows = await readRows('orders.xlsx', { sheet: 'Products' }).toArray({ maxRows: 5000 })
+```
+
+- **Memory.** The whole sheet stays in memory. The array holds one object for each row, and each row holds its cells. Memory grows with the size of the sheet. Use `.toArray()` only for a sheet that you know is small.
+- **Limit.** `maxRows` is 100,000 by default. It must be a whole number from 1 to 1,048,576. Another value is a `TypeError`.
+- **Past the limit.** The reader stops at once and closes the source. It does not read the rest of the file. It throws an `XlsxReadError` with the code `LIMIT`. The message tells you to set a higher `maxRows` or to use `for await`.
+- **Close.** `.toArray()` closes the file when it ends and when it fails, as `for await` does.
+
+#### A small lookup sheet and a large data sheet
+
+A workbook can have a small sheet of prices and a large sheet of orders. Put the small sheet into a `Map` with `.toArray()`. Then stream the large sheet from the same open workbook. `openWorkbook` reads a stream source one time, so this also works for an upload.
+
+```ts
+import { openWorkbook } from '@faber-eng/xlsx-tools'
+
+const workbook = await openWorkbook(upload)
+try {
+    const priceBySku = new Map()
+    const products = await workbook.objects('Products').toArray()
+    for (let index = 0; index < products.length; index++) {
+        priceBySku.set(products[index].SKU, products[index].Price)
+    }
+
+    for await (const order of workbook.objects('Orders')) {
+        const price = priceBySku.get(order.SKU)
+    }
+} finally {
+    await workbook.close()
+}
+```
+
+The `Products` sheet is in memory. The `Orders` sheet streams, one row at a time.
 
 `type` is `'worksheet'`, `'chartsheet'` or `'other'`. Only a worksheet has rows. `'other'` is a macro sheet, a dialog sheet or a sheet with no part in the file. `rows()` of a sheet that is not a worksheet causes `UNSUPPORTED`. To read all sheets, skip the sheets that are not worksheets. Without a `sheet` option, the reader reads the first worksheet.
 
@@ -989,6 +1027,7 @@ The options and the exit codes are in [Command line options](#command-line-optio
 | `formula`, `link`, `image` | Function | Make the values of a formula, a link and a picture for `writeObjects`. | [Write objects](#write-objects) |
 | `FormulaValue` | Class | A formula cell that the reader gives with `formulas: true`. | [Read formulas](#read-formulas) |
 | `readRows`, `readObjects`, `openWorkbook` | Function | Read a workbook file row by row. | [Read files](#read-files) |
+| `ReadStream`, `ToArrayOptions` | Type | The result of `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()`. It is async-iterable and has `toArray({ maxRows })`. | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | `xlsxToCsv`, `xlsxToJson`, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx` | Function | Convert files with streams. | [Convert files](#convert-files) |
 | `XlsxReadError`, `ConvertError`, `ImageError`, `ChartError`, `SheetRowLimitError`, `WorkbookLimitError` | Class | The errors of the library. | [Errors](#errors) |
 | `EXCEL_MAX_ROWS` | Constant | 1,048,576, the number of rows in one sheet. | [Limits](#limits) |
@@ -1361,6 +1400,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Temporary UTF-8 file of transcoded text | 3 times the source size, plus 3 bytes. About 1.5 times for Japanese, Chinese and Korean text. | fixed | |
 | Text given out | no limit | `maxTextChars` | `LIMIT` |
 | Cell slots given out | no limit | `maxCells` | `LIMIT` |
+| Rows that `toArray()` collects | 100,000 | `maxRows` of `toArray` (1 to 1,048,576) | `LIMIT`, and the reader closes the source |
 | Shared strings | 256 MiB | `maxSharedStringBytes` | `LIMIT` |
 | Cell styles, number formats | 1,000,000, 65,536 | fixed | `LIMIT` |
 | Sheets, relationships | 4,096, 8,192 | fixed | `LIMIT` |

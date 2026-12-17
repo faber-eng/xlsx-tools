@@ -11,7 +11,7 @@ import { READ_BLOCK_BYTES } from './random-access'
 import { rangeChunks, TextReadBudget } from './text-range'
 import type { DetectedSource, OpenedSource } from './workbook-source'
 import { XlsxReadError } from './xlsx-read-error'
-import { ReadObject, ReadOptions, ReadRow, SheetInfo, XlsxWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions } from './xlsx-reader'
+import { ReadObject, ReadOptions, ReadRow, SheetInfo, RawWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions } from './xlsx-reader'
 import type { StreamRegistry } from './zip-reader'
 
 const TAB = 9
@@ -67,7 +67,7 @@ class BlockDecoder {
 }
 
 /** Reads tab-separated text, for example Excel "Unicode Text" or an SAP export, with the name .xls. There is one sheet. */
-export class TsvWorkbookReader implements XlsxWorkbook {
+export class TsvWorkbookReader implements RawWorkbook {
     readonly format = 'tsv' as const
     readonly sheets: readonly SheetInfo[] = [{ name: 'Sheet1', index: 0, state: 'visible', type: 'worksheet' }]
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }

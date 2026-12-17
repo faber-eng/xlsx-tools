@@ -11,3 +11,5 @@ export class WorkbookLimitError extends Error {
         this.name = 'WorkbookLimitError'
     }
 }
+
+export const MAX_SHEET_ROWS = 1048576

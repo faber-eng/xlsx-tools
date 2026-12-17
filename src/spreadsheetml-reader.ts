@@ -9,7 +9,7 @@ import { rangeChunks, TextReadBudget } from './text-range'
 import type { DetectedSource, OpenedSource } from './workbook-source'
 import { XlsxReadError } from './xlsx-read-error'
 import {
-    FormulaReadOptions, ReadObject, ReadOptions, ReadRow, SheetInfo, XlsxWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions
+    FormulaReadOptions, ReadObject, ReadOptions, ReadRow, SheetInfo, RawWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions
 } from './xlsx-reader'
 import { XmlScanner } from './xml-scanner'
 import type { StreamRegistry } from './zip-reader'
@@ -30,7 +30,7 @@ export async function* settleQueue(scanner: XmlScanner, queue: RowQueue<ReadCell
 }
 
 /** Reads a SpreadsheetML 2003 file (Excel "XML Spreadsheet 2003"). It never loads the file: a pre-pass finds the byte range of each sheet. */
-export class SpreadsheetMlWorkbookReader implements XlsxWorkbook {
+export class SpreadsheetMlWorkbookReader implements RawWorkbook {
     readonly format = 'spreadsheetml' as const
     readonly sheets: readonly SheetInfo[]
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }

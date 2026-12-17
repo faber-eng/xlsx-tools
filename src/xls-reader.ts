@@ -9,7 +9,7 @@ import {
 } from './xls-globals'
 import { XlsSheetRows } from './xls-sheet-rows'
 import {
-    ReadObject, ReadOptions, ReadRow, SheetInfo, XlsxWorkbook, keyedRows, notWorksheetError, objectOf, resolveSheetIndex, validateReadOptions
+    ReadObject, ReadOptions, ReadRow, SheetInfo, RawWorkbook, keyedRows, notWorksheetError, objectOf, resolveSheetIndex, validateReadOptions
 } from './xlsx-reader'
 import { XlsxReadError } from './xlsx-read-error'
 import { StreamRegistry } from './zip-reader'
@@ -20,7 +20,7 @@ async function openAccess(opened: OpenedSource): Promise<RandomAccess> {
 }
 
 /** Reads an Excel 97-2003 .xls file (BIFF8) with random access to the compound file. It never loads the file. */
-export class XlsWorkbookReader implements XlsxWorkbook {
+export class XlsWorkbookReader implements RawWorkbook {
     readonly format = 'xls' as const
     private data: Promise<XlsGlobalsData> | undefined
     private closing: Promise<void> | undefined

@@ -2,6 +2,10 @@
 
 This file tells you what to change when you upgrade. The newest version is first. The full list of changes is in [CHANGELOG.md](https://github.com/faber-eng/xlsx-tools/blob/main/CHANGELOG.md).
 
+## Upgrade from 0.24
+
+`readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` now give a `ReadStream`, which has the new method `toArray({ maxRows })`. A `ReadStream` is an `AsyncGenerator`, so your loops do not change. If you implement `XlsxWorkbook` yourself, return a `ReadStream` from `rows()` and `objects()`. To wrap a generator, add a `toArray` method to it.
+
 ## Upgrade from 0.23
 
 The writer calculates column widths with new rules. The bytes of the output change for some sheets. These are sheets with wide characters (Chinese, Japanese, Korean, full-width forms, emoji). Other cases are text with line breaks and numbers with a number format. A font size other than 11 and a cell with a `colspan` of 2 or more also change the output. A column can be wider or narrower than in 0.23. A number format such as `#,##0.00` now gets a column that is wide enough, and Excel no longer shows `#####`. A title cell with a `colspan` no longer makes its column wide. To get the old widths, set the widths yourself: `columnWidths` or `columns[].width` write fixed widths, and the writer then calculates nothing. Two new options help: `autoWidth: false` turns the calculation off, and `maxColumnWidth` sets the largest calculated width (50 by default).

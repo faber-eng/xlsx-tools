@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as util from 'util'
 import { csvToXlsx, jsonToXlsx, openWorkbook, xlsToXlsx, xlsxToCsv, xlsxToJson } from './index'
+import { labelEncoding, TEXT_ENCODING_NAMES } from './src/text-encoding'
 import type { CsvToXlsxOptions, JsonToXlsxOptions, XlsToXlsxOptions, XlsxToCsvOptions, XlsxToJsonOptions } from './index'
 
 const EXIT_OK = 0
@@ -40,16 +41,20 @@ Commands:
             The tool does not write .xls, HTML or XML files.
             A conversion from CSV to JSON is not supported. Convert to .xlsx first.
             Use - for standard input or standard output. Then --from or --to is required.
-  sheets    Print one line for each sheet: index, name and state, separated by tabs.
+  sheets    Print one line for each sheet: index, name, state and type, separated by tabs.
 
 Options for all conversions:
   --from <format>            xlsx, xls, html, xml, spreadsheetml, csv, tsv, json or ndjson. Overrides the extension of the input.
                              The names xls, html, xml and spreadsheetml all mean a workbook file.
   --to <format>              The same list. Overrides the extension of the output.
-  --sheet <name|index>       The sheet to read from a workbook file. An HTML file has the sheets Table1, Table2 and so on. The default is the first sheet.
+  --sheet <name|index>       The sheet to read from a workbook file. An HTML file has the sheets Table1, Table2 and so on. The default is the first worksheet.
                              For an .xlsx output from CSV or JSON, this is the name of the sheet.
   --delimiter <character>    The CSV delimiter. Also: tab, comma, semicolon, pipe.
                              For CSV input the default is auto, for CSV output a comma.
+  --encoding <label>         The text encoding of the input. It applies to CSV input and to HTML, SpreadsheetML and tab-separated input.
+                             Labels: utf-8, utf-16le, utf-16be, windows-1250, windows-1251, windows-1252 (latin1), shift_jis (sjis, cp932), euc-jp,
+                             gbk (gb2312, cp936), gb18030, big5 (cp950) and euc-kr (cp949). A byte order mark in the file wins.
+                             For CSV the default is utf-8. For a workbook file the tool reads the declaration or the bytes.
   --sheet-overflow <mode>    error (default) or new-sheet. For .xlsx output: what to do when a sheet is full.
   --extra-keys <mode>        error (default) or ignore. For JSON input: what to do with a key that the first object does not have.
 
@@ -71,15 +76,16 @@ From a workbook file:
   --max-cells <number>       The most cell slots that the reader gives out. A row has one slot for each column up to its last cell. Stops a file of far-right cells.
 
 To .xlsx:
-  --encoding <name>          utf8 (default), latin1 or utf16le. The input encoding of CSV.
   --no-header                The first CSV record is data, not a header.
   --no-types                 Write all CSV cells as text. Without it, numbers, dates and TRUE or FALSE get types.
   --types                    JSON input: also write numbers and dates in strings as typed cells.
+  --no-auto-width            Do not calculate the column widths. The tool then holds back no rows, so the first rows reach the file sooner.
+  --max-column-width <n>     The largest calculated column width, in characters, from 1 to 255. The default is 50.
 
 From a workbook file to .xlsx:
   The tool copies the values of one sheet. It copies no formulas, styles or other sheets.
   These options work: --sheet (the sheet to read; the new sheet has the same name), --utc, --serial-dates,
-  --no-header, --no-types, --sheet-overflow, --max-uncompressed-bytes, --max-source-bytes, --max-text-chars and --max-cells.
+  --no-header, --no-types, --no-auto-width, --max-column-width, --sheet-overflow, --max-uncompressed-bytes, --max-source-bytes, --max-text-chars and --max-cells.
 
 Exit codes: 0 done, 1 conversion error, 2 usage error.
 `
@@ -101,6 +107,8 @@ const OPTIONS = {
     'no-types': { type: 'boolean' },
     types: { type: 'boolean' },
     'no-header': { type: 'boolean' },
+    'no-auto-width': { type: 'boolean' },
+    'max-column-width': { type: 'string' },
     'header-row': { type: 'string' },
     format: { type: 'string' },
     arrays: { type: 'boolean' },
@@ -163,6 +171,12 @@ function choice<T extends string>(value: string | undefined, allowed: readonly T
     return value as T
 }
 
+function encodingOf(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined
+    if (labelEncoding(value) === undefined) fail(`--encoding must be one of: ${TEXT_ENCODING_NAMES.join(', ')}`)
+    return value
+}
+
 function headerRowOf(value: string | undefined): number | undefined {
     if (value === undefined) return undefined
     if (!/^[1-9]\d*$/.test(value)) fail('--header-row must be a row number of 1 or more')
@@ -175,11 +189,18 @@ function bytesOf(option: string, value: string | undefined): number | undefined 
     return Number(value)
 }
 
-async function sheetOf(input: string, sheet: string | undefined): Promise<string | number | undefined> {
+function columnWidthOf(value: string | undefined): number | undefined {
+    if (value === undefined) return undefined
+    const width = /^\d+(\.\d+)?$/.test(value) ? Number(value) : NaN
+    if (!(width >= 1 && width <= 255)) fail('--max-column-width must be a number from 1 to 255')
+    return width
+}
+
+async function sheetOf(input: string, sheet: string | undefined, encoding?: string): Promise<string | number | undefined> {
     if (sheet === undefined) return undefined
     if (!/^\d+$/.test(sheet)) return sheet
     if (input !== '-') {
-        const workbook = await openWorkbook(input)
+        const workbook = await openWorkbook(input, { encoding })
         try {
             for (const info of workbook.sheets) {
                 if (info.name === sheet) return sheet
@@ -219,10 +240,13 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     const overflow = choice(values['sheet-overflow'], ['error', 'new-sheet'] as const, '--sheet-overflow')
     const sheetOverflow = overflow === 'new-sheet' ? 'newSheet' as const : 'error' as const
     const timeZone = values.utc === true ? 'utc' as const : undefined
+    const maxColumnWidth = columnWidthOf(values['max-column-width'])
+    const autoWidth = values['no-auto-width'] === true ? false : undefined
+    const encoding = encodingOf(values.encoding)
 
     if (from === 'workbook' && to === 'xlsx') {
         const options: XlsToXlsxOptions = {
-            sheet: await sheetOf(input, values.sheet),
+            sheet: await sheetOf(input, values.sheet, encoding),
             maxUncompressedBytes: bytesOf('--max-uncompressed-bytes', values['max-uncompressed-bytes']),
             maxSourceBytes: bytesOf('--max-source-bytes', values['max-source-bytes']),
             maxTextChars: bytesOf('--max-text-chars', values['max-text-chars']),
@@ -230,7 +254,10 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
             header: values['no-header'] === true ? false : undefined,
             types: values['no-types'] === true ? false : undefined,
             sheetOverflow,
-            dateTimeZone: timeZone
+            dateTimeZone: timeZone,
+            autoWidth,
+            maxColumnWidth,
+            encoding
         }
         if (values['serial-dates']) options.dates = false
         await xlsToXlsx(source as string, destination, options)
@@ -242,17 +269,17 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
         const maxSourceBytes = bytesOf('--max-source-bytes', values['max-source-bytes'])
         const maxTextChars = bytesOf('--max-text-chars', values['max-text-chars'])
         const maxCells = bytesOf('--max-cells', values['max-cells'])
-        const sheet = await sheetOf(input, values.sheet)
+        const sheet = await sheetOf(input, values.sheet, encoding)
         if (to === 'csv' || to === 'tsv') {
             const types = values['no-types'] === true ? false : undefined
-            const options: XlsxToCsvOptions = { sheet, types, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
+            const options: XlsxToCsvOptions = { sheet, types, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, encoding, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
             const eol = choice(values.eol, ['lf', 'crlf'] as const, '--eol')
             if (eol !== undefined) options.eol = eol === 'lf' ? '\n' : '\r\n'
             if (values['serial-dates']) options.dates = false
             await xlsxToCsv(source as string, destination, options)
         } else {
             const format = choice(values.format, ['json', 'ndjson'] as const, '--format') ?? (to === 'ndjson' ? 'ndjson' : 'json')
-            const options: XlsxToJsonOptions = { sheet, types: values['no-types'] === true ? false : undefined, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
+            const options: XlsxToJsonOptions = { sheet, types: values['no-types'] === true ? false : undefined, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, encoding, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
             if (values['serial-dates']) options.dates = false
             await xlsxToJson(source as string, destination, options)
         }
@@ -267,7 +294,9 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
             sheetOverflow,
             sheetName: values.sheet,
             dateTimeZone: timeZone,
-            encoding: choice(values.encoding, ['utf8', 'latin1', 'utf16le'] as const, '--encoding')
+            autoWidth,
+            maxColumnWidth,
+            encoding: encoding as CsvToXlsxOptions['encoding']
         }
         await csvToXlsx(source as string, destination, options)
     } else {
@@ -277,7 +306,9 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
             extraKeys: choice(values['extra-keys'], ['error', 'ignore'] as const, '--extra-keys'),
             sheetOverflow,
             sheetName: values.sheet,
-            dateTimeZone: timeZone
+            dateTimeZone: timeZone,
+            autoWidth,
+            maxColumnWidth
         }
         await jsonToXlsx(source as string, destination, options)
     }
@@ -290,7 +321,7 @@ async function listSheets(positionals: string[], streams: { stdinUsed: boolean }
     const workbook = await openWorkbook(input === '-' ? process.stdin : input)
     try {
         let text = ''
-        for (const sheet of workbook.sheets) text += `${sheet.index}\t${sheet.name}\t${sheet.state}\n`
+        for (const sheet of workbook.sheets) text += `${sheet.index}\t${sheet.name}\t${sheet.state}\t${sheet.type}\n`
         process.stdout.write(text)
     } finally {
         await workbook.close()

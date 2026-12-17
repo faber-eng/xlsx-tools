@@ -160,6 +160,7 @@ export class SheetRowsHandler implements XmlHandler {
     }
 
     open(name: string, attributes: XmlAttributes): void {
+        if (this.finished) return
         switch (name) {
             case 'c': this.openCell(attributes); break
             case 'v':
@@ -195,6 +196,7 @@ export class SheetRowsHandler implements XmlHandler {
     }
 
     close(name: string): void {
+        if (this.finished) return
         switch (name) {
             case 'c': this.closeCell(); break
             case 'v': this.inValue = false; this.updateWantsText(); break

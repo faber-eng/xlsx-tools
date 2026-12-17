@@ -44,7 +44,7 @@ export class SpreadsheetMlWorkbookReader implements XlsxWorkbook {
     ) {
         const sheets: SheetInfo[] = []
         for (let position = 0; position < index.names.length; position++) {
-            sheets.push({ name: index.names[position], index: position, state: index.states[position] })
+            sheets.push({ name: index.names[position], index: position, state: index.states[position], type: 'worksheet' })
         }
         this.sheets = sheets
     }

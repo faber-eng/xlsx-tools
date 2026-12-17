@@ -2,6 +2,7 @@ import { openWorkbook } from '../index'
 
 const file = process.argv[2]
 const mode = process.argv[3] === 'slow' ? 'slow' : 'fast'
+const encoding = process.argv[4] === undefined || process.argv[4] === '' ? undefined : process.argv[4]
 const sampleEvery = 25000
 
 async function main(): Promise<void> {
@@ -11,7 +12,7 @@ async function main(): Promise<void> {
     const afterGc: number[] = []
     let rows = 0
     let cells = 0
-    const workbook = await openWorkbook(file)
+    const workbook = await openWorkbook(file, { encoding })
     try {
         for (let sheet = 0; sheet < workbook.sheets.length; sheet++) {
             for await (const row of workbook.rows(sheet)) {

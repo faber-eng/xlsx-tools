@@ -41,6 +41,8 @@ const FIX_IT = 'Open the file in Excel and save it as .xlsx.'
 export const NOT_WORKBOOK_MESSAGE =
     'The file is not a workbook. The reader opens .xlsx files, .xls files (Excel 97-2003), HTML tables, SpreadsheetML 2003 files and tab-separated text.'
 export const XML_NOT_SPREADSHEETML_MESSAGE = `The file is an XML file, but not a SpreadsheetML 2003 workbook. ${FIX_IT}`
+export const XLSX_WORKBOOK_PART_MESSAGE =
+    'The file is the workbook part (xl/workbook.xml) of an .xlsx file. It has no cells. Open the .xlsx file that contains it.'
 export const CSV_MESSAGE = 'The file is comma-separated or semicolon-separated text, not a workbook. Use csvToXlsx, or the command convert with --from csv.'
 
 export function removeTemporaryDirectory(directory: string): Promise<void> {
@@ -228,6 +230,11 @@ function firstElement(text: string): FirstElement | undefined {
     }
 }
 
+function isXlsxWorkbookPart(lowerText: string): boolean {
+    return !lowerText.includes('urn:schemas-microsoft-com:office:spreadsheet') &&
+        (lowerText.includes('schemas.openxmlformats.org/spreadsheetml/2006/main') || lowerText.includes('purl.oclc.org/ooxml/spreadsheetml/main'))
+}
+
 function headText(head: Buffer, encoding: TextEncoding | undefined, bomLength: number): string {
     const bytes = head.subarray(bomLength)
     if (encoding === 'utf16le' || encoding === 'utf16be') return decodeUtf16(bytes, encoding)
@@ -288,7 +295,7 @@ function isUtf32Mark(head: Buffer): boolean {
         (head[0] === 0 && head[1] === 0 && head[2] === 0xfe && head[3] === 0xff)
 }
 
-function textSource(head: Buffer): DetectedSource {
+function textSource(head: Buffer, requested: TextEncoding | undefined): DetectedSource {
     if (isUtf32Mark(head)) throw utf32Error()
     let encoding: TextEncoding | undefined
     let bomLength = 0
@@ -302,11 +309,8 @@ function textSource(head: Buffer): DetectedSource {
         encoding = 'utf16be'
         bomLength = 2
     }
-    let hasMark = encoding !== undefined
-    if (encoding === undefined) {
-        encoding = utf16WithoutBom(head)
-        hasMark = encoding !== undefined
-    }
+    if (encoding === undefined) encoding = requested ?? utf16WithoutBom(head)
+    const hasMark = encoding !== undefined
     const text = headText(head, encoding, bomLength)
     let start = 0
     while (start < text.length && isTextSpace(text.charCodeAt(start))) start++
@@ -316,7 +320,10 @@ function textSource(head: Buffer): DetectedSource {
     if (window.charCodeAt(0) === 0x3c) {
         const element = firstElement(window)
         if (element !== undefined) {
-            if (element.name === 'workbook') format = 'spreadsheetml'
+            if (element.name === 'workbook') {
+                if (isXlsxWorkbookPart(lower)) throw new XlsxReadError('UNSUPPORTED', XLSX_WORKBOOK_PART_MESSAGE)
+                format = 'spreadsheetml'
+            }
             else if (HTML_ELEMENTS.has(element.name) || element.doctype === 'html') format = 'html'
         } else if (lower.includes('urn:schemas-microsoft-com:office:spreadsheet')) {
             format = 'spreadsheetml'
@@ -349,16 +356,17 @@ function textSource(head: Buffer): DetectedSource {
 
 /**
  * Finds the file format and the text encoding from the first bytes, not from the file name. `head` is the first
- * min(65,536, size) bytes. Throws an `XlsxReadError` for each file that the reader cannot open.
+ * min(65,536, size) bytes. `requested` is the encoding that the caller chose. A byte order mark wins over it, and it wins over the
+ * declaration in the file and over the sniff. Throws an `XlsxReadError` for each file that the reader cannot open.
  */
-export function detectSource(head: Buffer): DetectedSource {
+export function detectSource(head: Buffer, requested?: TextEncoding): DetectedSource {
     if (head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b) return { format: 'xlsx', encoding: undefined, bomLength: 0 }
     if (startsWithCompoundMagic(head)) return { format: 'xls', encoding: undefined, bomLength: 0 }
     if (startsWithOldBiff(head)) {
         throw new XlsxReadError('UNSUPPORTED',
             `The file is an Excel 2.x, 3.x or 4.x workbook. The reader opens .xlsx files and Excel 97-2003 .xls files (BIFF8). ${FIX_IT}`)
     }
-    return textSource(head)
+    return textSource(head, requested)
 }
 
 /** The format part of `detectSource`. */

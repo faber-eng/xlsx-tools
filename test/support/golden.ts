@@ -4,6 +4,9 @@ import * as path from 'path'
 import { SheetModel } from './read-xlsx'
 
 const fixedDefects: Record<string, (golden: SheetModel) => void> = {
+    'multi-level-header': golden => {
+        golden.columnWidths[0] = golden.columnWidths[1]
+    },
     styles: golden => {
         const mediumBorderCell = golden.rows[0].cells[0].style!
         for (const side of ['left', 'right', 'top', 'bottom'] as const) mediumBorderCell.border[side].color = '333333'

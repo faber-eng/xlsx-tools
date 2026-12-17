@@ -1,5 +1,5 @@
 import { HTML_NAMED_REFERENCES } from './html-entities'
-import { decodeLatin1View, WINDOWS_1252_HIGH } from './text-encoding'
+import { decodeLatin1View, EightBitEncoding, WINDOWS_1252_HIGH } from './text-encoding'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const MAX_HTML_TAG_CHARS = 1048576
@@ -110,7 +110,7 @@ export class HtmlTokenizer {
 
     constructor(
         private readonly handler: HtmlTokenHandler,
-        private readonly encoding: 'utf8' | 'windows-1252',
+        private readonly encoding: EightBitEncoding,
         private readonly attributeTags: ReadonlySet<string>,
         baseOffset: number
     ) {

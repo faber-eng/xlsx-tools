@@ -17,6 +17,7 @@ import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BY
 import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
+import { cellValueWidth } from './column-width'
 import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './xml'
 
 export const EXCEL_MAX_ROWS = 1048576
@@ -51,6 +52,7 @@ export interface GridCell {
     omitted?: boolean
     image?: PlacedImage
     imageColumns?: number
+    spanColumns?: number
 }
 
 function sampleCharacters(cells: GridCell[]): number {
@@ -78,6 +80,8 @@ export interface SheetLayoutOptions {
     freezeRows?: number
     autoFilter?: boolean
     maxRowHeight?: number
+    autoWidth?: boolean
+    maxColumnWidth?: number
 }
 
 export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions {
@@ -117,6 +121,12 @@ export function assertSheetLayout(options: SheetLayoutOptions): void {
     if (freezeRows !== undefined && (!Number.isInteger(freezeRows) || freezeRows < 0 || freezeRows >= EXCEL_MAX_ROWS)) {
         throw new Error(`freezeRows must be a whole number from 0 to ${EXCEL_MAX_ROWS - 1}`)
     }
+    const autoWidth = options.autoWidth
+    if (autoWidth !== undefined && typeof autoWidth !== 'boolean') throw new Error('autoWidth must be true or false')
+    const maxColumnWidth = options.maxColumnWidth
+    if (maxColumnWidth !== undefined && (typeof maxColumnWidth !== 'number' || !(maxColumnWidth >= 1 && maxColumnWidth <= MAX_COLUMN_WIDTH))) {
+        throw new Error(`maxColumnWidth must be a number from 1 to ${MAX_COLUMN_WIDTH}`)
+    }
     const maxRowHeight = options.maxRowHeight
     if (maxRowHeight !== undefined && (typeof maxRowHeight !== 'number' || !(maxRowHeight >= MIN_ROW_HEIGHT && maxRowHeight <= MAX_ROW_HEIGHT))) {
         throw new Error(`maxRowHeight must be a number from ${MIN_ROW_HEIGHT} to ${MAX_ROW_HEIGHT}`)
@@ -153,6 +163,14 @@ function columnStyleOverrides(columns: readonly (ColumnOptions | undefined)[] | 
 }
 
 export const MAX_COLUMN_WIDTH = 255
+
+function mergedWidths(calculated: (number | undefined)[], fixed: readonly (number | undefined)[] | undefined): (number | undefined)[] {
+    if (fixed === undefined) return calculated
+    const length = Math.max(calculated.length, fixed.length)
+    const widths: (number | undefined)[] = new Array(length)
+    for (let index = 0; index < length; index++) widths[index] = fixed[index] ?? calculated[index]
+    return widths
+}
 
 export function assertColumnWidths(widths: readonly number[] | undefined, firstIndex = 0): void {
     if (widths === undefined) return
@@ -210,6 +228,8 @@ interface OpenSheet {
     sampleChars: number
     pending: string
     fixedWidths: (number | undefined)[] | undefined
+    fixedOverrides: (number | undefined)[] | undefined
+    maxColumnCharacters: number
     rowWidths: (number | undefined)[] | undefined
     columnOverrides: (ColumnOptions | undefined)[]
     columnStyleIndexes: Map<number, number>[]
@@ -424,12 +444,13 @@ export function rowHeightForWidths(
     return Math.min(height, maxRowHeight)
 }
 
-export function columnWidths(rows: GridCell[][]): number[] {
+export function columnWidths(rows: GridCell[][], maxCharacters = MAX_COLUMN_CHARACTERS): number[] {
     const longest: number[] = []
     for (const row of rows) {
         for (let columnIndex = 0; columnIndex < row.length; columnIndex++) {
             const cell = row[columnIndex]
-            let length = displayLength(cell)
+            if (cell.spanColumns !== undefined) continue
+            let length = cellValueWidth(cell.value, cell.style?.numberFormat, cell.style?.fontSize)
             const image = cell.image
             if (image !== undefined && (cell.imageColumns ?? 1) === 1) length = Math.max(length, Math.ceil(image.width / PIXELS_PER_CHARACTER))
             longest[columnIndex] = Math.max(longest[columnIndex] ?? 0, length)
@@ -437,7 +458,7 @@ export function columnWidths(rows: GridCell[][]): number[] {
     }
     const widths: number[] = new Array(longest.length)
     for (let columnIndex = 0; columnIndex < longest.length; columnIndex++) {
-        const characters = Math.min(Math.max((longest[columnIndex] ?? 0) + 2, MIN_COLUMN_CHARACTERS), MAX_COLUMN_CHARACTERS)
+        const characters = Math.min(Math.max((longest[columnIndex] ?? 0) + 2, Math.min(MIN_COLUMN_CHARACTERS, maxCharacters)), maxCharacters)
         widths[columnIndex] = Math.floor((characters * MAX_DIGIT_WIDTH + 5) / MAX_DIGIT_WIDTH * 256) / 256
     }
     return widths
@@ -479,7 +500,9 @@ export class WorkbookStreamWriter {
             columns: options.columns,
             freezeRows: options.freezeRows,
             autoFilter: options.autoFilter,
-            maxRowHeight: options.maxRowHeight
+            maxRowHeight: options.maxRowHeight,
+            autoWidth: options.autoWidth,
+            maxColumnWidth: options.maxColumnWidth
         }
         this.widthSampleRows = Math.max(1, options.widthSampleRows ?? DEFAULT_WIDTH_SAMPLE_ROWS)
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
@@ -560,6 +583,8 @@ export class WorkbookStreamWriter {
         const entry = this.addEntry(`xl/${sheetTarget(record.sheetId)}`)
         const fixedWidths = fixedColumnWidths(options)
         const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
+        const mergesFixedWidths = options.autoWidth === true && fixedWidths !== undefined
+        const immediateWidths = mergesFixedWidths ? undefined : fixedWidths ?? (options.autoWidth === false ? [] : undefined)
         const sheet: OpenSheet = {
             record,
             entry,
@@ -569,7 +594,9 @@ export class WorkbookStreamWriter {
             sampleCells: 0,
             sampleChars: 0,
             pending: '',
-            fixedWidths,
+            fixedWidths: immediateWidths,
+            fixedOverrides: mergesFixedWidths ? fixedWidths : undefined,
+            maxColumnCharacters: options.maxColumnWidth ?? MAX_COLUMN_CHARACTERS,
             rowWidths: usesColumnLayout ? [] : undefined,
             columnOverrides: columnStyleOverrides(options.columns),
             columnStyleIndexes: [],
@@ -585,7 +612,7 @@ export class WorkbookStreamWriter {
         this.sheet = sheet
         this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
         if (options.freezeRows) this.append(frozenPaneXml(options.freezeRows))
-        if (fixedWidths) this.startSheetData(sheet)
+        if (immediateWidths) this.startSheetData(sheet)
     }
 
     markHeaderRows(): void {
@@ -933,7 +960,7 @@ export class WorkbookStreamWriter {
         const rows = sheet.sampleRows ?? []
         sheet.sampleRows = undefined
 
-        const widths: (number | undefined)[] = sheet.fixedWidths ?? columnWidths(rows)
+        const widths: (number | undefined)[] = sheet.fixedWidths ?? mergedWidths(columnWidths(rows, sheet.maxColumnCharacters), sheet.fixedOverrides)
         if (sheet.rowWidths) sheet.rowWidths = widths
         sheet.widths = widths
         let hasWidth = false

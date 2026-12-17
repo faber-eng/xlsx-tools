@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
+import { strFromU8, unzipSync } from 'fflate'
 import { createXlsxWriter } from '../index'
 import { rowValues, temporaryPath, xlsxFromRows } from './support/convert-helpers'
 
@@ -66,7 +67,7 @@ test('no command and unknown command are usage errors', () => {
 test('sheets lists index, name and state', () => {
     const result = run(['sheets', sample])
     assert.equal(result.status, 0)
-    assert.equal(result.stdout.toString(), '0\tPeople\tvisible\n1\t2023\tvisible\n')
+    assert.equal(result.stdout.toString(), '0\tPeople\tvisible\tworksheet\n1\t2023\tvisible\tworksheet\n')
     assert.equal(run(['sheets']).status, 2)
     assert.equal(run(['sheets', temporaryPath('missing.xlsx')]).status, 1)
 })
@@ -249,5 +250,71 @@ test('convert xls to xlsx writes the values of one sheet', async () => {
 test('sheets lists the sheets of an .xls file', () => {
     const result = run(['sheets', path.join(__dirname, 'fixtures', 'read', 'excel.xls')])
     assert.equal(result.status, 0)
-    assert.equal(result.stdout.toString(), '0\tData\tvisible\n1\tMany\tvisible\n2\tHidden\thidden\n3\tChartSheet\tvisible\n4\tVeryHidden\tveryHidden\n')
+    assert.equal(result.stdout.toString(), '0\tData\tvisible\tworksheet\n1\tMany\tvisible\tworksheet\n2\tHidden\thidden\tworksheet\n3\tChartSheet\tvisible\tchartsheet\n4\tVeryHidden\tveryHidden\tworksheet\n')
+})
+
+function columnWidthsOf(file: string): string[] {
+    const sheet = strFromU8(unzipSync(fs.readFileSync(file))['xl/worksheets/sheet1.xml'])
+    return sheet.match(/<col [^>]*>/g) ?? []
+}
+
+test('convert to .xlsx: --max-column-width and --no-auto-width', () => {
+    const csv = temporaryPath('wide.csv')
+    fs.writeFileSync(csv, `name,note\nAnn,${'x'.repeat(100)}\n`)
+    const plain = temporaryPath('plain.xlsx')
+    assert.equal(run(['convert', csv, plain]).status, 0)
+    assert.match(columnWidthsOf(plain)[1], /width="50\.83203125"/)
+
+    const limited = temporaryPath('limited.xlsx')
+    const result = run(['convert', csv, limited, '--max-column-width', '20'])
+    assert.equal(result.status, 0, result.stderr.toString())
+    assert.match(columnWidthsOf(limited)[1], /width="20\.83203125"/)
+
+    const off = temporaryPath('off.xlsx')
+    assert.equal(run(['convert', csv, off, '--no-auto-width']).status, 0)
+    assert.deepEqual(columnWidthsOf(off), [])
+
+    const json = temporaryPath('wide.json')
+    fs.writeFileSync(json, JSON.stringify([{ name: 'Ann', note: 'x'.repeat(100) }]))
+    const fromJson = temporaryPath('json.xlsx')
+    assert.equal(run(['convert', json, fromJson, '--max-column-width', '12']).status, 0)
+    assert.match(columnWidthsOf(fromJson)[1], /width="12\.83203125"/)
+
+    const fromXlsx = temporaryPath('from-xlsx.xlsx')
+    assert.equal(run(['convert', xlsFile, fromXlsx, '--no-auto-width', '--max-column-width', '30']).status, 0)
+})
+
+test('convert: a bad --max-column-width is a usage error', () => {
+    const csv = temporaryPath('bad.csv')
+    fs.writeFileSync(csv, 'a,b\n1,2\n')
+    for (const value of ['0', '256', 'abc', '']) {
+        const result = run(['convert', csv, temporaryPath('bad.xlsx'), '--max-column-width', value])
+        assert.equal(result.status, 2, value)
+        assert.match(result.stderr.toString(), /--max-column-width must be a number from 1 to 255/)
+    }
+})
+
+test('--encoding reads CSV in Shift_JIS and rejects a bad label', async () => {
+    const csv = temporaryPath('sjis.csv')
+    const out = temporaryPath('sjis.xlsx')
+    fs.writeFileSync(csv, Buffer.concat([Buffer.from('n\n'), Buffer.from('93fa967b8cea', 'hex'), Buffer.from('\n')]))
+    assert.equal(run(['convert', csv, out, '--encoding', 'sjis']).status, 0)
+    assert.deepEqual(await rowValues(out), [['n'], ['日本語']])
+    const bad = run(['convert', csv, out, '--encoding', 'klingon'])
+    assert.equal(bad.status, 2)
+    assert.match(bad.stderr.toString(), /--encoding must be one of: utf-8, utf-16le/)
+})
+
+test('--encoding applies to tab-separated workbook input', async () => {
+    const tsv = path.join(repositoryRoot, 'test', 'fixtures', 'read', 'text', 'encodings', 'shift_jis-tsv.txt')
+    const csv = temporaryPath('sjis-tsv.csv')
+    assert.equal(run(['convert', tsv, csv, '--from', 'xls', '--encoding', 'shift_jis']).status, 0)
+    assert.match(fs.readFileSync(csv, 'utf8'), /日本語/)
+    const xlsx = temporaryPath('sjis-tsv.xlsx')
+    assert.equal(run(['convert', tsv, xlsx, '--from', 'xls', '--encoding', 'shift_jis']).status, 0)
+    assert.equal((await rowValues(xlsx)).flat().includes('日本語'), true)
+    const json = temporaryPath('sjis-tsv.json')
+    assert.equal(run(['convert', tsv, json, '--from', 'xls', '--encoding', 'sjis']).status, 0)
+    assert.match(fs.readFileSync(json, 'utf8'), /日本語/)
+    assert.equal(run(['convert', tsv, csv, '--from', 'xls', '--encoding', 'klingon']).status, 2)
 })

@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
+import { buildEncoded, ENCODED_CASES, encodedFileName } from './support/encoded-samples'
 import * as fs from 'fs'
 import * as path from 'path'
 import { openWorkbook, readObjects } from '../index'
@@ -12,7 +13,7 @@ test('one sheet for each table', async () => {
     const workbook = await openWorkbook(file)
     try {
         assert.equal(workbook.format, 'html')
-        assert.deepEqual(workbook.sheets, [{ name: 'Table1', index: 0, state: 'visible' }, { name: 'Table2', index: 1, state: 'visible' }])
+        assert.deepEqual(workbook.sheets, [{ name: 'Table1', index: 0, state: 'visible', type: 'worksheet' }, { name: 'Table2', index: 1, state: 'visible', type: 'worksheet' }])
     } finally {
         await workbook.close()
     }
@@ -281,4 +282,64 @@ test('unclosed td, tr, table and a truncated tag at the end of the file stay len
     assert.deepEqual(await valuesOf(Buffer.from('<table><tr><td>a<td>b<tr><td>c')), [['a', 'b'], ['c']])
     assert.deepEqual(await valuesOf(Buffer.from('<table><tr><td>a</td></tr></table><div')), [['a']])
     assert.deepEqual(await valuesOf(Buffer.from('<table><tr><td>a</td></tr></table><!-- done --><script>1</script>')), [['a']])
+})
+
+
+for (const caseData of ENCODED_CASES) {
+    const built = buildEncoded(caseData, 'html')
+    const file = path.join(fixtures, 'encodings', encodedFileName(caseData, 'html'))
+
+    test(`${caseData.name}: the file matches the builder, and the character crosses the 64 KiB block`, () => {
+        assert.deepEqual(fs.readFileSync(file), built.bytes)
+        assert.equal(built.bytes[built.boundaryOffset], Buffer.from(caseData.boundary[0].replace(/\s+/g, ''), 'hex')[0])
+    })
+
+    test(`${caseData.name}: <meta charset> from a path, a Buffer and a stream`, async () => {
+        const options = { types: false }
+        assert.deepEqual(await valuesOf(file, 0, options), built.rows)
+        assert.deepEqual(await valuesOf(built.bytes, 0, options), built.rows)
+        assert.deepEqual(await valuesOf(fs.createReadStream(file), 0, options), built.rows)
+    })
+
+    test(`${caseData.name}: the encoding option wins over a wrong <meta charset>`, async () => {
+        const declared = `charset="${caseData.label}"`
+        const wrong = Buffer.from(built.bytes.toString('latin1').replace(declared, 'charset="utf-8"'), 'latin1')
+        assert.notDeepEqual(wrong, built.bytes)
+        const text = wrong
+        assert.deepEqual(await valuesOf(text, 0, { types: false, encoding: caseData.label }), built.rows)
+    })
+}
+
+test('the encoding option accepts WHATWG labels in any case and with spaces', async () => {
+    const file = Buffer.from('<table><tr><td>', 'latin1')
+    const sjis = Buffer.concat([file, Buffer.from([0x93, 0xfa, 0x96, 0x7b]), Buffer.from('</td></tr></table>')])
+    for (const label of ['Shift_JIS', ' SJIS ', 'windows-31J', 'x-sjis', 'MS_KANJI']) {
+        assert.deepEqual(await valuesOf(sjis, 0, { encoding: label }), [['日本']], label)
+    }
+})
+
+test('a bad encoding label throws a TypeError before the source opens', async () => {
+    for (const label of ['iso-2022-jp', 'utf-32', 'x-user-defined', '', 'nonsense', 5 as unknown as string]) {
+        await assert.rejects(() => openWorkbook(Buffer.from('<table></table>'), { encoding: label }), (error: Error) => {
+            assert.ok(error instanceof TypeError)
+            assert.equal(error.message, 'encoding must be a supported text encoding label')
+            return true
+        })
+    }
+})
+
+test('the encoding option has no effect on an .xlsx file', async () => {
+    const { buildXlsx, sheetXml } = require('./support/build-xlsx') as typeof import('./support/build-xlsx')
+    const xlsx = buildXlsx(sheetXml('<row r="1"><c r="A1" t="inlineStr"><is><t>café</t></is></c></row>'))
+    assert.deepEqual(await valuesOf(xlsx, 0, { encoding: 'shift_jis' }), [['café']])
+})
+
+test('WHATWG aliases of the old encodings: iso88591, csunicode, unicodefffe', async () => {
+    const latin = Buffer.concat([Buffer.from('<meta charset="iso88591"><table><tr><td>'), Buffer.from([0xe9]), Buffer.from('</td></tr></table>')])
+    assert.deepEqual(await valuesOf(latin), [['é']])
+    const big = Buffer.from('<table><tr><td>é</td></tr></table>', 'utf16le')
+    big.swap16()
+    assert.deepEqual(await valuesOf(Buffer.concat([Buffer.from([0xfe, 0xff]), big]), 0, { encoding: 'UTF-16' }), [['é']])
+    assert.deepEqual(await valuesOf(big, 0, { encoding: 'unicodefffe' }), [['é']])
+    assert.deepEqual(await valuesOf(Buffer.from('<table><tr><td>é</td></tr></table>', 'utf16le'), 0, { encoding: 'csunicode' }), [['é']])
 })

@@ -4,8 +4,10 @@ import { ConvertError } from './convert-error'
 import { CsvParser } from './csv-parser'
 import { MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
 import { typedTextCell, TextTyping } from './text-cell-typing'
-import { decodeLatin1View, TextEncoding, Utf16BigEndianSwapper } from './text-encoding'
+import { createLegacyDecoder, LegacyDecoder, LegacyEncoding, maxDecodedBytes, Utf8Sink } from './legacy-decoders'
+import { decodeLatin1View, EightBitEncoding, isMultiByteEncoding, legacyEncodingOf, TextEncoding, Utf16BigEndianSwapper } from './text-encoding'
 import { openTextFile, TextFile } from './text-file'
+import { READ_BLOCK_BYTES } from './random-access'
 import { rangeChunks, TextReadBudget } from './text-range'
 import type { DetectedSource, OpenedSource } from './workbook-source'
 import { XlsxReadError } from './xlsx-read-error'
@@ -22,31 +24,52 @@ function readError(error: ConvertError): XlsxReadError {
 class BlockDecoder {
     private readonly decoder: StringDecoder | undefined
     private readonly swapper: Utf16BigEndianSwapper | undefined
+    private readonly legacy: LegacyDecoder | undefined
+    private readonly sink: Utf8Sink | undefined
 
     constructor(private readonly encoding: TextEncoding) {
         if (encoding === 'utf8') this.decoder = new StringDecoder('utf8')
         else if (encoding === 'utf16le' || encoding === 'utf16be') this.decoder = new StringDecoder('utf16le')
         if (encoding === 'utf16be') this.swapper = new Utf16BigEndianSwapper()
+        if (isMultiByteEncoding(encoding)) {
+            this.legacy = createLegacyDecoder(legacyEncodingOf(encoding) as LegacyEncoding)
+            this.sink = new Utf8Sink(maxDecodedBytes(READ_BLOCK_BYTES))
+        }
     }
 
     decode(block: Buffer): string {
         let text: string
-        if (this.decoder === undefined) text = decodeLatin1View(block.toString('latin1'), 'windows-1252')
-        else text = this.decoder.write(this.swapper === undefined ? block : this.swapper.swap(block))
-        return text.indexOf('\u0000') === -1 ? text : text.replace(/\u0000/g, '�')
+        if (this.legacy !== undefined && this.sink !== undefined) {
+            this.sink.reset()
+            this.legacy.decode(block, this.sink)
+            text = this.sink.toString()
+        } else if (this.decoder === undefined) {
+            text = decodeLatin1View(block.toString('latin1'), this.encoding as EightBitEncoding)
+        } else {
+            text = this.decoder.write(this.swapper === undefined ? block : this.swapper.swap(block))
+        }
+        return text.indexOf('\u0000') === -1 ? text : text.replace(/\u0000/g, '\ufffd')
     }
 
     end(): string {
-        if (this.decoder === undefined) return ''
-        const tail = this.swapper !== undefined && this.swapper.pendingByte !== -1 ? '�' : this.decoder.end()
-        return tail.indexOf('\u0000') === -1 ? tail : tail.replace(/\u0000/g, '�')
+        let tail: string
+        if (this.legacy !== undefined && this.sink !== undefined) {
+            this.sink.reset()
+            this.legacy.finish(this.sink)
+            tail = this.sink.toString()
+        } else if (this.decoder === undefined) {
+            return ''
+        } else {
+            tail = this.swapper !== undefined && this.swapper.pendingByte !== -1 ? '\ufffd' : this.decoder.end()
+        }
+        return tail.indexOf('\u0000') === -1 ? tail : tail.replace(/\u0000/g, '\ufffd')
     }
 }
 
 /** Reads tab-separated text, for example Excel "Unicode Text" or an SAP export, with the name .xls. There is one sheet. */
 export class TsvWorkbookReader implements XlsxWorkbook {
     readonly format = 'tsv' as const
-    readonly sheets: readonly SheetInfo[] = [{ name: 'Sheet1', index: 0, state: 'visible' }]
+    readonly sheets: readonly SheetInfo[] = [{ name: 'Sheet1', index: 0, state: 'visible', type: 'worksheet' }]
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
     private closing: Promise<void> | undefined
 

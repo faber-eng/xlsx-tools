@@ -13,6 +13,7 @@ import { StreamRegistry } from './zip-reader'
 const BIFF8_VERSION = 0x0600
 const BOF_GLOBALS = 0x0005
 export const SHEET_KIND_WORKSHEET = 0
+const SHEET_KIND_CHART = 2
 
 export interface XlsGlobals {
     sheets: SheetInfo[]
@@ -124,7 +125,8 @@ class OpenHandler extends GlobalsHandlerBase {
         this.sheets.push({
             name: data.toString(high ? 'utf16le' : 'latin1', start + 8, start + 8 + byteCount),
             index: this.sheets.length,
-            state
+            state,
+            type: kind === SHEET_KIND_WORKSHEET ? 'worksheet' : kind === SHEET_KIND_CHART ? 'chartsheet' : 'other'
         })
     }
 }

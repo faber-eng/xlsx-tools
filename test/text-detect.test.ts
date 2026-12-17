@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
+import { labelEncoding } from '../src/text-encoding'
 import { detectSource, ENCODING_SNIFF_BYTES, TEXT_DETECT_BYTES } from '../src/workbook-source'
 import { buildXlsx, sheetXml } from './support/build-xlsx'
 import { failureOf, formatOf, valuesOf } from './support/text-helpers'
@@ -72,11 +73,35 @@ test('meta http-equiv charset', async () => {
     assert.deepEqual(await valuesOf(file), [['é']])
 })
 
-test('meta charset shift_jis fails with UNSUPPORTED', async () => {
-    const error = await failureOf(Buffer.from('<meta charset="shift_jis"><table><tr><td>a</table>'))
+test('meta charset iso-2022-jp fails with UNSUPPORTED and the new hint', async () => {
+    const error = await failureOf(Buffer.from('<meta charset="iso-2022-jp"><table><tr><td>a</table>'))
     assert.equal(error.code, 'UNSUPPORTED')
-    assert.match(error.message, /text encoding "shift_jis"/)
-    assert.match(error.message, /UTF-8, UTF-16 and windows-1252/)
+    assert.match(error.message, /text encoding "iso-2022-jp"/)
+    assert.match(
+        error.message,
+        /The reader reads UTF-8, UTF-16, all the WHATWG single-byte encodings \(for example windows-1252 and ISO-8859-2\), Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR text\. Open the file in Excel and save it as \.xlsx\./
+    )
+})
+
+test('meta charset shift_jis is detected', () => {
+    assert.equal(detectSource(Buffer.from('<meta charset="shift_jis"><table><tr><td>a</table>')).encoding, 'shift_jis')
+})
+
+test('WHATWG labels of the supported encodings', () => {
+    const labels: Array<[string, string]> = [
+        ['sjis', 'shift_jis'], ['cp932', 'shift_jis'], ['cp936', 'gbk'], ['cp949', 'euc-kr'], ['cp950', 'big5'], ['windows-31j', 'shift_jis'], ['ms932', 'shift_jis'], ['x-euc-jp', 'euc-jp'], ['gb2312', 'gbk'], ['x-gbk', 'gbk'],
+        ['GB18030', 'gb18030'], ['big5-hkscs', 'big5'], ['cn-big5', 'big5'], ['windows-949', 'euc-kr'], ['ks_c_5601-1987', 'euc-kr'],
+        ['cp1250', 'windows-1250'], ['x-cp1251', 'windows-1251'], ['iso88591', 'windows-1252'], ['iso_8859-1:1987', 'windows-1252'],
+        ['latin1', 'windows-1252'], ['unicode11utf8', 'utf8'], ['x-unicode20utf8', 'utf8'], ['csunicode', 'utf16le'], ['unicodefeff', 'utf16le'], ['iso-10646-ucs-2', 'utf16le']
+    ]
+    for (const [label, encoding] of labels) {
+        assert.equal(labelEncoding(label), encoding, label)
+        assert.equal(labelEncoding(`  ${label.toUpperCase()}\t`), encoding, label)
+    }
+    assert.equal(labelEncoding('unicodefffe'), 'utf16be')
+    for (const label of ['iso-2022-jp', 'utf-32', 'x-user-defined', 'replacement', 'hz-gb-2312', '']) {
+        assert.equal(labelEncoding(label), undefined, label)
+    }
 })
 
 test('meta utf-16 without BOM reads as UTF-8', async () => {
@@ -125,6 +150,14 @@ test('Workbook root is spreadsheetml', () => {
 
 test('ss-prefixed Workbook root is spreadsheetml', () => {
     assert.equal(detectSource(Buffer.from('<ss:Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"/>')).format, 'spreadsheetml')
+})
+
+test('the workbook part of an .xlsx file fails with UNSUPPORTED', async () => {
+    for (const namespace of ['http://schemas.openxmlformats.org/spreadsheetml/2006/main', 'http://purl.oclc.org/ooxml/spreadsheetml/main']) {
+        const error = await failureOf(Buffer.from(`<?xml version="1.0"?>\n<workbook xmlns="${namespace}"><sheets><sheet name="A" sheetId="1"/></sheets></workbook>`))
+        assert.equal(error.code, 'UNSUPPORTED')
+        assert.match(error.message, /workbook part \(xl\/workbook\.xml\) of an \.xlsx file/)
+    }
 })
 
 test('other XML root fails with M-XML', async () => {
@@ -183,4 +216,47 @@ test('invalid UTF-8 bytes become U+FFFD', async () => {
         Buffer.from([0xed, 0xa0, 0x80]), Buffer.from('d'), Buffer.from([0x80])]).toString('utf8')
     assert.deepEqual(await valuesOf(file), [[expected]])
     assert.ok(expected.includes('�'))
+})
+
+const xmlWithDeclaration = (label: string): Buffer => Buffer.from(`<?xml version="1.0" encoding="${label}"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="S"><Table><Row><Cell><Data ss:Type="String">a</Data></Cell></Row></Table></Worksheet></Workbook>`)
+const bomUtf8 = Buffer.from([0xef, 0xbb, 0xbf])
+const invalidUtf8Html = Buffer.concat([Buffer.from('<table><tr><td>'), Buffer.from([0xe9]), Buffer.from('</td></tr></table>')])
+const validUtf8Html = Buffer.from('<table><tr><td>é</td></tr></table>')
+
+const precedenceTable: Array<{ name: string, file: Buffer, option: string | undefined, encoding: string, bomLength: number }> = [
+    { name: 'UTF-8 BOM beats meta and option', file: Buffer.concat([bomUtf8, Buffer.from('<meta charset="windows-1252"><table><tr><td>a</table>')]), option: 'shift_jis', encoding: 'utf8', bomLength: 3 },
+    { name: 'UTF-16LE BOM beats the option', file: utf16le(small, true), option: 'utf-8', encoding: 'utf16le', bomLength: 2 },
+    { name: 'UTF-16BE BOM beats the option', file: utf16be(small, true), option: 'big5', encoding: 'utf16be', bomLength: 2 },
+    { name: 'option beats meta', file: Buffer.from('<meta charset="windows-1252"><table><tr><td>a</table>'), option: 'shift_jis', encoding: 'shift_jis', bomLength: 0 },
+    { name: 'meta without option', file: Buffer.from('<meta charset="euc-kr"><table><tr><td>a</table>'), option: undefined, encoding: 'euc-kr', bomLength: 0 },
+    { name: 'option beats an unknown meta label', file: Buffer.from('<meta charset="x-unknown"><table><tr><td>a</table>'), option: 'gbk', encoding: 'gbk', bomLength: 0 },
+    { name: 'option beats the XML declaration', file: xmlWithDeclaration('windows-1252'), option: 'big5', encoding: 'big5', bomLength: 0 },
+    { name: 'XML declaration without option', file: xmlWithDeclaration('gb18030'), option: undefined, encoding: 'gb18030', bomLength: 0 },
+    { name: 'XML without declaration and with option', file: Buffer.from('<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"/>'), option: 'euc-jp', encoding: 'euc-jp', bomLength: 0 },
+    { name: 'option beats the sniff of invalid UTF-8', file: invalidUtf8Html, option: 'utf-8', encoding: 'utf8', bomLength: 0 },
+    { name: 'option beats the sniff of valid UTF-8', file: validUtf8Html, option: 'windows-1251', encoding: 'windows-1251', bomLength: 0 },
+    { name: 'sniff of invalid UTF-8 without option', file: invalidUtf8Html, option: undefined, encoding: 'windows-1252', bomLength: 0 },
+    { name: 'option for tab-separated text', file: Buffer.from('a\tb\n'), option: 'euc-kr', encoding: 'euc-kr', bomLength: 0 },
+    { name: 'tab-separated text sniff', file: Buffer.from('a\tb\n'), option: undefined, encoding: 'utf8', bomLength: 0 },
+    { name: 'UTF-16 without a BOM and with the same option', file: utf16le(small, false), option: 'utf-16le', encoding: 'utf16le', bomLength: 0 }
+]
+
+for (const row of precedenceTable) {
+    test(`precedence: ${row.name}`, () => {
+        const requested = row.option === undefined ? undefined : labelEncoding(row.option)
+        const detected = detectSource(row.file, requested)
+        assert.equal(detected.encoding, row.encoding)
+        assert.equal(detected.bomLength, row.bomLength)
+    })
+}
+
+test('precedence: a BOM, the option and the meta give the text of the BOM', async () => {
+    const file = Buffer.concat([bomUtf8, Buffer.from('<meta charset="shift_jis"><table><tr><td>café</td></tr></table>')])
+    assert.deepEqual(await valuesOf(file, 0, { encoding: 'big5' }), [['café']])
+})
+
+test('precedence: the option beats the meta in a full read', async () => {
+    const file = Buffer.concat([Buffer.from('<meta charset="windows-1252"><table><tr><td>'), Buffer.from([0x93, 0xfa]), Buffer.from('</td></tr></table>')])
+    assert.deepEqual(await valuesOf(file), [['“ú']])
+    assert.deepEqual(await valuesOf(file, 0, { encoding: 'shift_jis' }), [['日']])
 })

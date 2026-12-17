@@ -6,6 +6,7 @@ import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
 import { RowQueue, yieldQueued } from './row-queue'
 import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
+import { labelEncoding, TextEncoding } from './text-encoding'
 import { detectSource, ENCODING_SNIFF_BYTES, OpenedSource, openSource, removeTemporaryDirectory } from './workbook-source'
 import { TsvWorkbookReader } from './tsv-reader'
 import { HtmlWorkbookReader } from './html-reader'
@@ -27,10 +28,14 @@ export type WorkbookFormat = 'xlsx' | 'xls' | 'html' | 'spreadsheetml' | 'tsv'
 
 export type SheetState = 'visible' | 'hidden' | 'veryHidden'
 
+/** Only a `'worksheet'` has rows. `'other'` is a macro sheet, a dialog sheet, or a sheet with no part in the file. */
+export type SheetType = 'worksheet' | 'chartsheet' | 'other'
+
 export interface SheetInfo {
     name: string
     index: number
     state: SheetState
+    type: SheetType
 }
 
 export interface ReadOptions {
@@ -53,7 +58,7 @@ export interface ReadOptions {
 export interface OpenWorkbookOptions {
     /**
      * A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers.
-     * For an HTML, SpreadsheetML or tab-separated file it counts the bytes that the reader reads from the file, in all passes. Use it for files from users. The default is no limit.
+     * For an HTML, SpreadsheetML or tab-separated file it counts the bytes that the reader reads, in all passes. For a UTF-16 or multi-byte source (not tab-separated), the conversion counts the source bytes once. Each later pass counts the UTF-8 bytes that it reads from the temporary file. Use it for files from users. The default is no limit.
      */
     maxUncompressedBytes?: number
     /**
@@ -76,6 +81,14 @@ export interface OpenWorkbookOptions {
      * with the code `LIMIT`. The default is no limit. Set it on a server that reads files from users.
      */
     maxCells?: number
+    /**
+     * The text encoding of an HTML, SpreadsheetML or tab-separated file. It has no effect on .xlsx and .xls files.
+     * The reader accepts the WHATWG labels of UTF-8, UTF-16, all the single-byte encodings, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR
+     * (for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'latin1'`, `'iso-8859-2'`, `'koi8-r'`), in any case. A byte order mark in the file wins over this option.
+     * This option wins over the `<meta charset>` of an HTML file, the XML declaration of a SpreadsheetML file and the sniff of the bytes.
+     * Without it, the reader uses that order. A byte that the encoding cannot decode gives U+FFFD. A label that the reader does not know throws a `TypeError`.
+     */
+    encoding?: string
 }
 
 /** Options of the rows of one sheet. They are not part of `ReadOptions`, so the conversions never read formulas. */
@@ -200,9 +213,26 @@ function relationshipsPartOf(part: string): string {
     return `${part.substring(0, slash + 1)}_rels/${part.substring(slash + 1)}.rels`
 }
 
+function sheetTypeOf(relationshipType: string): SheetType {
+    if (relationshipType.endsWith('/worksheet')) return 'worksheet'
+    if (relationshipType.endsWith('/chartsheet')) return 'chartsheet'
+    return 'other'
+}
+
+export function notWorksheetError(sheet: SheetInfo): XlsxReadError {
+    return new XlsxReadError('UNSUPPORTED', sheet.type === 'chartsheet'
+        ? `The sheet "${sheet.name}" is a chart sheet. It has no rows.`
+        : `The sheet "${sheet.name}" is not a worksheet. It is a macro sheet, a dialog sheet or a sheet with no part in the file.`)
+}
+
 export function resolveSheetIndex(sheets: readonly SheetInfo[], sheet: string | number | undefined): number {
     if (sheets.length === 0) throw new XlsxReadError('UNKNOWN_SHEET', 'The workbook has no sheets')
-    if (sheet === undefined) return 0
+    if (sheet === undefined) {
+        for (let index = 0; index < sheets.length; index++) {
+            if (sheets[index].type === 'worksheet') return index
+        }
+        return 0
+    }
     if (typeof sheet === 'number') {
         if (Number.isInteger(sheet) && sheet >= 0 && sheet < sheets.length) return sheet
         throw new XlsxReadError('UNKNOWN_SHEET', `The sheet index ${sheet} does not exist. The workbook has ${sheets.length} sheets, index 0 to ${sheets.length - 1}.`)
@@ -275,11 +305,10 @@ class WorkbookReader implements XlsxWorkbook {
         const sheetParts: (string | undefined)[] = []
         for (let index = 0; index < workbookHandler.sheets.length; index++) {
             const sheet = workbookHandler.sheets[index]
-            sheets.push({ name: sheet.name, index, state: sheet.state })
             const relationship = relationships.get(sheet.relationshipId)
-            sheetParts.push(relationship && !relationship.external && relationship.type.endsWith('/worksheet')
-                ? resolveTarget(baseDirectory, relationship.target)
-                : undefined)
+            const type = relationship === undefined || relationship.external ? 'other' : sheetTypeOf(relationship.type)
+            sheets.push({ name: sheet.name, index, state: sheet.state, type })
+            sheetParts.push(relationship !== undefined && type === 'worksheet' ? resolveTarget(baseDirectory, relationship.target) : undefined)
         }
         let sharedStringsPart: string | undefined
         let stylesPart: string | undefined
@@ -299,7 +328,7 @@ class WorkbookReader implements XlsxWorkbook {
             this.sharedStrings = (async () => {
                 if (this.sharedStringsPart === undefined) return undefined
                 const entry = this.archive.find(this.sharedStringsPart)
-                if (!entry) throw new XlsxReadError('MISSING_PART', `The shared strings part ${this.sharedStringsPart} is not in the file`)
+                if (!entry) return undefined
                 const table = new SharedStringTable(limit)
                 await scanEntry(this.archive, entry, this.registry, new SharedStringsHandler(table))
                 table.finish()
@@ -334,9 +363,7 @@ class WorkbookReader implements XlsxWorkbook {
         const limit = validateReadOptions(options)
         const index = resolveSheetIndex(this.sheets, sheet)
         const part = this.sheetParts[index]
-        if (part === undefined) {
-            throw new XlsxReadError('UNSUPPORTED', `The sheet "${this.sheets[index].name}" is not a worksheet (it can be a chart sheet)`)
-        }
+        if (part === undefined) throw notWorksheetError(this.sheets[index])
         const entry = this.archive.find(part)
         if (!entry) throw new XlsxReadError('MISSING_PART', `The sheet part ${part} is not in the file`)
 
@@ -536,10 +563,15 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     if (maxTextChars !== undefined && (!Number.isFinite(maxTextChars) || maxTextChars < 0)) throw new TypeError('maxTextChars must be a number of characters, 0 or more')
     const maxCells = options.maxCells
     if (maxCells !== undefined && (!Number.isFinite(maxCells) || maxCells < 0)) throw new TypeError('maxCells must be a number of cells, 0 or more')
+    let requested: TextEncoding | undefined
+    if (options.encoding !== undefined) {
+        requested = typeof options.encoding === 'string' ? labelEncoding(options.encoding) : undefined
+        if (requested === undefined) throw new TypeError('encoding must be a supported text encoding label')
+    }
     const text: TextBudget | undefined = maxTextChars === undefined ? undefined : { limit: maxTextChars, used: 0 }
     const opened = await openSource(source, maxSourceBytes)
     try {
-        const workbook = await openFormat(opened, budget, text)
+        const workbook = await openFormat(opened, budget, text, requested)
         return maxCells === undefined ? workbook : new CellLimitedWorkbook(workbook, maxCells)
     } catch (error) {
         await opened.dispose()
@@ -547,8 +579,8 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     }
 }
 
-async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined): Promise<XlsxWorkbook> {
-    const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES))
+async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined, requested: TextEncoding | undefined): Promise<XlsxWorkbook> {
+    const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES), requested)
     switch (detected.format) {
         case 'xls': return await XlsWorkbookReader.open(opened, budget, text)
         case 'spreadsheetml': return await SpreadsheetMlWorkbookReader.open(opened, detected, budget, text)

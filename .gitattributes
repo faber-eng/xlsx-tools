@@ -1,1 +1,2 @@
 test/fixtures/read/text/excel-tab.txt text eol=crlf
+test/fixtures/read/text/encodings/* -text

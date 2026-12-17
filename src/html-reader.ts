@@ -94,7 +94,7 @@ export class HtmlWorkbookReader implements XlsxWorkbook {
         count: number
     ) {
         const sheets: SheetInfo[] = []
-        for (let index = 0; index < count; index++) sheets.push({ name: `Table${index + 1}`, index, state: 'visible' })
+        for (let index = 0; index < count; index++) sheets.push({ name: `Table${index + 1}`, index, state: 'visible', type: 'worksheet' })
         this.sheets = sheets
     }
 

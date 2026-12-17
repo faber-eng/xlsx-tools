@@ -173,6 +173,16 @@ function withWorkbook(stream: Buffer): Buffer {
     return buildCfb([{ name: 'Workbook', data: stream }], { minimumStreamSize: 0 })
 }
 
+test('a MiniFAT sector count above the MiniFAT chain reads the mini stream', async () => {
+    const small = withWorkbook(buildWorkbookStream({ sheets: [{ name: 'Data', records: [cell.number(0, 0, 7)] }] }))
+    assert.ok(small.readUInt32LE(64) > 0)
+    for (const declared of [17, 0xffffffff]) {
+        const rows: unknown[] = []
+        for await (const row of readRows(patchUint32(small, 64, declared))) rows.push(row.values)
+        assert.deepEqual(rows, [[7]])
+    }
+})
+
 damagedCase('a record longer than 8224 bytes fails with BAD_XLS', xls([cell.number(0, 0, 1), biffRecord(0x00ab, Buffer.alloc(BIFF_MAX_RECORD_BYTES + 1))]), 'BAD_XLS', /longer than 8224 bytes/)
 
 damagedCase('a truncated record fails with BAD_XLS', withWorkbook(baseStream.subarray(0, baseStream.length - 2)), 'BAD_XLS', /ends inside a record/)

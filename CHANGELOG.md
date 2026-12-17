@@ -9,6 +9,48 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.24.0 (2026-12-17)
+
+### Added
+
+- The reader reads HTML, SpreadsheetML and tab-separated text in Shift_JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR and all 28 WHATWG single-byte encodings. Examples are windows-1250, windows-1251, ISO-8859-2, ISO-8859-15 and KOI8-R. It finds the encoding from the `<meta charset>` of an HTML file or from the XML declaration of a SpreadsheetML file. A tab-separated file has no declaration, so use the `encoding` option for it. A byte that the encoding cannot decode gives U+FFFD.
+- The option `encoding` for `openWorkbook`, `readRows`, `readObjects`, `xlsxToCsv` and `xlsxToJson`. It takes a WHATWG label, for example `'shift_jis'`, `'sjis'`, `'gb2312'` or `'latin1'`, in any case. The order is: byte order mark, then the `encoding` option, then the `<meta charset>` or the XML declaration, then the sniff of the bytes. The option has no effect on `.xlsx` and `.xls` files. A label that the reader does not know is a `TypeError`.
+- The decoders follow the WHATWG Encoding Standard. The library does not use `TextDecoder` for these encodings, because Node.js and Bun give different output. The tables are in `THIRD_PARTY_NOTICES.md` under a BSD 3-Clause License and CC BY 4.0. They add about 86 kB to the package. The 25 single-byte tables that are new add about 3 kB.
+- The single-byte encodings are IBM866, ISO-8859-2 to -8 and -8-I, ISO-8859-10, -13, -14, -15 and -16, KOI8-R and KOI8-U. The others are macintosh, windows-874, windows-1250 to windows-1258 and x-mac-cyrillic. They need no temporary file. The reader decodes them from the bytes that it reads. `maxUncompressedBytes` counts the source bytes. A byte that the standard leaves unmapped (for example 0xAA in windows-1253) gives U+FFFD.
+- The encoding label table has all WHATWG labels of these encodings (168 labels for the single-byte encodings) and the names `cp932`, `cp936`, `cp949`, `cp950`, `utf8` and `utf16le`.
+- The option `autoWidth` for `createXlsxWriter`, `addSheet`, `convert`, `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx`. With `false`, the writer calculates no column width and holds back no rows, so the first rows reach the output at once. Fixed widths are still written. With `true` and fixed widths, the writer writes the fixed widths and calculates the columns that have no fixed width. Without a value, the behavior does not change.
+- The option `maxColumnWidth`, from 1 to 255 characters. It sets the largest calculated width. The default is 50. It does not change fixed widths. If it is less than 10, the minimum width becomes the same value. A value that is not a number from 1 to 255 is an error.
+- The command line options `--no-auto-width` and `--max-column-width <n>` for conversions to `.xlsx`.
+- The sheets that `sheetOverflow: 'newSheet'` adds keep `autoWidth` and `maxColumnWidth`.
+- The option `encoding` of `csvToXlsx` takes the same labels as the reader, for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'euc-kr'`, `'windows-1251'` or `'iso-8859-2'`, in any case. It also takes the names `cp932`, `cp936`, `cp949` and `cp950`. The tool decodes the multi-byte encodings in a stream, and a character can be split between two blocks of the file. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`. The message lists the names.
+- The command line option `--encoding <label>` takes the same labels. It applies to CSV input and to HTML, SpreadsheetML and tab-separated input. A label that the tool does not know is a usage error with the exit code 2.
+- Each item of `sheets` has a `type`: `'worksheet'`, `'chartsheet'` or `'other'`. Only a worksheet has rows. `'other'` is a macro sheet, a dialog sheet or a sheet with no part in the file. Use `type` to skip the sheets that `rows()` cannot read. The package exports the type `SheetType`.
+- The command `xlsx-tools sheets` prints the type in a fourth column.
+
+### Fixed
+
+- The `.xlsx` reader no longer gives empty rows for the anchors of form controls and other elements after the sheet data. Before, each `<xdr:row>` element after `</sheetData>` gave one empty row, when it was in the same block of data that the reader read. A file with buttons or check boxes then had too many rows.
+- The `.xls` reader now opens a file when its header declares more MiniFAT sectors than the MiniFAT chain has. The reader follows the chain, as POI and calamine do. Before, the reader stopped with `BAD_XLS`. ExcelLibrary writes files of this type. The header count stays a limit: the reader reads no more sectors than the header declares or the file has.
+- The `.xlsx` reader now reads a sheet when the workbook has a relationship to a shared strings part, but the part is not in the file. The shared strings part is optional, as the styles part is. Before, `rows()` stopped with `MISSING_PART` for each sheet. Now a cell that uses a shared string causes `BAD_VALUE`, because its text is not in the file.
+- An XML file that is only the workbook part (`xl/workbook.xml`) of an `.xlsx` file now causes `UNSUPPORTED`, with a message that tells you to open the `.xlsx` file. Before, the reader read it as SpreadsheetML and stopped with `BAD_XML`, because the root element `workbook` is not `Workbook`.
+- Without a `sheet` option, the reader now reads the first worksheet. Before, it read the first sheet. When the first sheet was a chart sheet, `readRows`, `readObjects` and the conversions stopped with `UNSUPPORTED`. A workbook that starts with a worksheet gives the same rows as before.
+- The `UNSUPPORTED` message for `rows()` of a chart sheet now says that the sheet is a chart sheet. For other sheets, the message says that the sheet is not a worksheet. Before, each message said that the sheet can be a chart sheet.
+- The reader now knows all WHATWG labels of UTF-8, UTF-16 and the single-byte encodings. Before, an HTML or SpreadsheetML file in ISO-8859-2 or ISO-8859-15 and labels such as `iso88591`, `iso_8859-1:1987`, `csunicode`, `unicodefffe` and `unicode11utf8` were `UNSUPPORTED`.
+- The `UNSUPPORTED` message for a text encoding now lists all the encodings that the reader reads.
+- A character that is wide in East Asian text now counts as 2 characters. These are the characters with the East Asian Width W or F (Unicode 16.0): Chinese, Japanese and Korean characters, full-width forms and most emoji. A surrogate pair counts as one character. Before, the writer counted UTF-16 units, so a column of Japanese text was too narrow.
+- A text with line breaks now counts its longest line. Before, it counted the full length.
+- A number now counts the text that its number format shows. This covers the integer digits, the group separators, the decimals, `%`, the sign, the quoted text and the date letters. Before, the writer used the longer of the value and the format code. A value such as `1234567.5` with `#,##0.00` got a column that was too narrow, and Excel showed `#####`. A number without a format counts 11 characters at most, like Excel.
+- A cell with a font size now counts `ceil(length * fontSize / 11)` characters. Bold text does not change the width.
+- The column width is still a whole number of characters, and the minimum and maximum widths do not change.
+- `csvToXlsx` now reads a UTF-16 file with a byte order mark correctly when you do not set `encoding`. Before, the default `'utf8'` gave broken text. A UTF-8, UTF-16LE or UTF-16BE byte order mark now wins over the `encoding` option, and the function removes it.
+- `csvToXlsx` with `encoding: 'latin1'` now reads windows-1252, as the reader does. Before, it read ISO-8859-1: the byte 0x80 gave U+0080, and now it gives the euro sign. The bytes 0x80 to 0x9F now give the characters that Excel shows. The bytes of the other characters do not change.
+
+### Changed
+
+- `maxUncompressedBytes` for UTF-16 and multi-byte HTML and SpreadsheetML files counts like this: the conversion counts the source bytes one time. The pre-pass and each `rows()` call then count the UTF-8 bytes that they read from the temporary file. That file is up to 3 times the source size, and about 1.5 times for Japanese, Chinese and Korean text. UTF-16 files counted the same way before. A limit of 2 times the source size is not enough for a file of this kind. For one open and one full read, the worst case is 7 times the source size. A tab-separated file has no temporary file and counts the source bytes only.
+- The writer now calculates column widths with new rules. The width of a column can be different from 0.23. Each rule fixes a width that was wrong. To keep a width, set `columnWidths` or `columns[].width`.
+- A title cell with a `colspan` of 2 or more does not change the width of its column. Before, a title such as `<th colspan="4">Sales Report</th>` made the first column wide. A cell with an image keeps its rule.
+
 ## 0.23.1 (2026-12-16)
 
 ### Fixed

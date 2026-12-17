@@ -8,6 +8,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { Readable } from 'stream'
 import { openWorkbook, readRows, XlsxReadError } from '../index'
+import { decodeLegacy } from '../src/legacy-decoders'
 import { cellData, failureOf, rowsOf, spreadsheetMl, table, valuesOf, worksheet } from './support/text-helpers'
 import { collectGarbage } from './support/runtime'
 
@@ -155,7 +156,7 @@ test('text readers import no file or network modules', () => {
         }
     }
     const allowed = ['random-access', 'workbook-source', 'text-encoding', 'text-file']
-    for (const name of fs.readdirSync(sourceDirectory)) {
+    for (const name of fs.readdirSync(sourceDirectory).filter(entry => entry.endsWith('.ts'))) {
         const base = name.replace(/\.ts$/, '')
         const source = fs.readFileSync(path.join(sourceDirectory, name), 'utf8')
         const usesNetwork = /from ['"](?:node:)?(?:http|https|net|tls|dgram|child_process|dns|http2|worker_threads)['"]/.test(source)
@@ -467,6 +468,105 @@ test('a stream source removes its temporary files (also the UTF-16 transcode)', 
     assert.deepEqual(textTemporaryEntries(), before)
 })
 
+const encodedFiles = path.join(repositoryRoot, 'test', 'fixtures', 'read', 'text', 'encodings')
+const multiByteLabels = ['shift_jis', 'euc-jp', 'gbk', 'gb18030', 'big5', 'euc-kr']
+
+function transcodedEntries(before: string[]): string[] {
+    const known = new Set(before)
+    return textTemporaryEntries().filter(name => name.startsWith('xlsx-tools-text-') && !known.has(name))
+}
+
+test('multi-byte transcode: the temporary file has at most 3 bytes for each input byte, plus 3', async () => {
+    for (const label of multiByteLabels) {
+        const invalid = Buffer.alloc(300000, 0xff)
+        const mixed = Buffer.alloc(300000)
+        for (let index = 0; index < mixed.length; index++) mixed[index] = index % 3 === 0 ? 0x81 : index % 3 === 1 ? 0xfe : 0x41
+        for (const body of [invalid, mixed]) {
+            const file = Buffer.concat([Buffer.from('<table><tr><td>'), body, Buffer.from('</td></tr></table>')])
+            const before = textTemporaryEntries()
+            const workbook = await openWorkbook(file, { encoding: label })
+            try {
+                const created = transcodedEntries(before)
+                assert.equal(created.length, 1, label)
+                const size = fs.statSync(path.join(os.tmpdir(), created[0], 'source-utf8')).size
+                assert.ok(size <= file.length * 3 + 3, `${label}: ${size} bytes for ${file.length} bytes`)
+                assert.ok(size > file.length, label)
+            } finally {
+                await workbook.close()
+            }
+            assert.deepEqual(textTemporaryEntries(), before, label)
+        }
+    }
+})
+
+test('multi-byte transcode: close, break and an error remove the temporary file', async () => {
+    const before = textTemporaryEntries()
+    for (const label of multiByteLabels) {
+        const file = fs.readFileSync(path.join(encodedFiles, `${label}-html.xls`))
+        const workbook = await openWorkbook(file, { encoding: label })
+        assert.equal(transcodedEntries(before).length, 1, label)
+        await workbook.close()
+        assert.deepEqual(textTemporaryEntries(), before, label)
+
+        let count = 0
+        for await (const _row of readRows(file, { encoding: label })) { if (++count === 2) break }
+        assert.deepEqual(textTemporaryEntries(), before, label)
+
+        const limited = await failureOf(file, { encoding: label, maxUncompressedBytes: 70000 })
+        assert.equal(limited.code, 'LIMIT', label)
+        assert.deepEqual(textTemporaryEntries(), before, label)
+
+        const stream = Readable.from([file.subarray(0, 1000), file.subarray(1000)])
+        for await (const _row of readRows(stream, { encoding: label })) { if (++count === 5) break }
+        assert.deepEqual(textTemporaryEntries(), before, label)
+    }
+})
+
+test('multi-byte transcode: the budget counts the input bytes of the pass', async () => {
+    const { transcodeToUtf8File, transcoderFor } = await import('../src/text-encoding')
+    const { BufferRandomAccess } = await import('../src/random-access')
+    const input = Buffer.alloc(200000, 0xff)
+    const transcoder = transcoderFor('shift_jis')
+    assert.ok(transcoder !== undefined)
+    const budget = { limit: input.length + 100, remaining: input.length + 100 }
+    const directory = await transcodeToUtf8File(new BufferRandomAccess(input), 0, input.length, transcoder, budget)
+    try {
+        assert.equal(budget.remaining, 100)
+        assert.equal(fs.statSync(path.join(directory, 'source-utf8')).size, input.length * 3)
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true })
+    }
+    const before = textTemporaryEntries()
+    const tight = { limit: input.length - 1, remaining: input.length - 1 }
+    await assert.rejects(
+        transcodeToUtf8File(new BufferRandomAccess(input), 0, input.length, transcoderFor('euc-kr')!, tight),
+        (error: XlsxReadError) => error.code === 'LIMIT'
+    )
+    assert.deepEqual(textTemporaryEntries(), before)
+})
+
+test('multi-byte text: a limit below the input size fails with LIMIT in each format', async () => {
+    for (const format of ['html', 'xml', 'tsv'] as const) {
+        const extension = format === 'html' ? 'xls' : format === 'xml' ? 'xml' : 'txt'
+        const file = fs.readFileSync(path.join(encodedFiles, `shift_jis-${format}.${extension}`))
+        const error = await failureOf(file, { encoding: 'shift_jis', maxUncompressedBytes: file.length - 1 })
+        assert.equal(error.code, 'LIMIT', format)
+    }
+})
+
+test('maxUncompressedBytes counts the source bytes once for the conversion and the UTF-8 bytes of the temporary file in each later pass', async () => {
+    const file = fs.readFileSync(path.join(encodedFiles, 'shift_jis-html.xls'))
+    const utf8Size = Buffer.byteLength(decodeLegacy('shift_jis', file))
+    assert.ok(utf8Size > file.length)
+    const error = await failureOf(file, { encoding: 'shift_jis', maxUncompressedBytes: file.length + utf8Size - 1 })
+    assert.equal(error.code, 'LIMIT')
+    const workbook = await openWorkbook(file, { encoding: 'shift_jis', maxUncompressedBytes: file.length + utf8Size })
+    await assert.rejects(async () => { for await (const _row of workbook.rows()) { } }, { code: 'LIMIT' })
+    await workbook.close()
+    const rows = await valuesOf(file, undefined, { encoding: 'shift_jis', maxUncompressedBytes: file.length + 2 * utf8Size })
+    assert.ok(rows.length > 0)
+})
+
 test('break closes the file', async () => {
     const directory = temporaryDirectory()
     const files: string[] = []
@@ -522,9 +622,9 @@ function memoryFile(name: string): string {
     return path.join(memoryDirectory, name)
 }
 
-function runChild(file: string, mode: 'fast' | 'slow' = 'fast', heap = heapLimitMB): { rows: number, cells: number, afterGcMB: number[], peakHeapMB: number } {
+function runChild(file: string, mode: 'fast' | 'slow' = 'fast', heap = heapLimitMB, encoding = ''): { rows: number, cells: number, afterGcMB: number[], peakHeapMB: number } {
     const child = spawnSync(process.execPath, [
-        `--max-old-space-size=${heap}`, '--expose-gc', path.join(compiledDirectory, 'bench', 'read-text-memory.js'), file, mode
+        `--max-old-space-size=${heap}`, '--expose-gc', path.join(compiledDirectory, 'bench', 'read-text-memory.js'), file, mode, encoding
     ], { encoding: 'utf8', timeout: 240000 })
     assert.equal(child.status, 0, (child.stderr || '').slice(0, 600))
     return JSON.parse(child.stdout.trim().split('\n').pop() as string)
@@ -577,6 +677,44 @@ before(() => {
     fs.writeSync(xml, `${block}</Table></Worksheet></Workbook>`)
     fs.closeSync(xml)
 
+    const sjisHtml = fs.openSync(memoryFile('rows-shift-jis.html'), 'w')
+    fs.writeSync(sjisHtml, '<html><head><meta charset="shift_jis"></head><body><table>')
+    block = ''
+    for (let row = 0; row < memoryRows; row++) {
+        block += `<tr><td>\x93\xfa\x96\x7b\x8c\xea ${row} with a longer text</td><td>${row}</td><td>2021-03-15</td></tr>\n`
+        if (block.length > 60000) {
+            fs.writeSync(sjisHtml, block, null, 'latin1')
+            block = ''
+        }
+    }
+    fs.writeSync(sjisHtml, `${block}</table></body></html>`, null, 'latin1')
+    fs.closeSync(sjisHtml)
+
+    const latin2Html = fs.openSync(memoryFile('rows-iso-8859-2.html'), 'w')
+    fs.writeSync(latin2Html, '<html><head><meta charset="iso-8859-2"></head><body><table>')
+    block = ''
+    for (let row = 0; row < memoryRows; row++) {
+        block += `<tr><td>\xa3\xf3d\xbc ${row} with a longer text</td><td>${row}</td><td>2021-03-15</td></tr>\n`
+        if (block.length > 60000) {
+            fs.writeSync(latin2Html, block, null, 'latin1')
+            block = ''
+        }
+    }
+    fs.writeSync(latin2Html, `${block}</table></body></html>`, null, 'latin1')
+    fs.closeSync(latin2Html)
+
+    const gbTsv = fs.openSync(memoryFile('rows-gb18030.tsv'), 'w')
+    block = ''
+    for (let row = 0; row < memoryRows; row++) {
+        block += `\xd6\xd0\xce\xc4 ${row} \x81\x30\x81\x30 longer text\t${row}\t2021-03-15\n`
+        if (block.length > 60000) {
+            fs.writeSync(gbTsv, block, null, 'latin1')
+            block = ''
+        }
+    }
+    fs.writeSync(gbTsv, block, null, 'latin1')
+    fs.closeSync(gbTsv)
+
     let colspan = '<table>'
     for (let row = 0; row < 20000; row++) colspan += '<tr><td colspan=16384>x</td><td>z</td></tr>'
     fs.writeFileSync(memoryFile('colspan.html'), colspan + '</table>')
@@ -623,6 +761,34 @@ for (const mode of ['fast', 'slow'] as const) {
         assert.ok(samples[samples.length - 1] - samples[0] < 4, `memory grew from ${samples[0]} MB to ${samples[samples.length - 1]} MB`)
     })
 }
+
+test(`HTML in Shift_JIS: ${memoryRows} rows with a ${heapLimitMB} MB heap read through the transcode`, () => {
+    const before = textTemporaryEntries()
+    const result = runChild(memoryFile('rows-shift-jis.html'), 'fast', heapLimitMB)
+    assert.equal(result.rows, memoryRows)
+    const samples = result.afterGcMB
+    assert.ok(samples.length >= 8)
+    assert.ok(samples[samples.length - 1] - samples[0] < 4, `memory grew from ${samples[0]} MB to ${samples[samples.length - 1]} MB`)
+    assert.deepEqual(textTemporaryEntries(), before)
+})
+
+test(`HTML in ISO-8859-2: ${memoryRows} rows with a ${heapLimitMB} MB heap and no temporary file`, () => {
+    const before = textTemporaryEntries()
+    const result = runChild(memoryFile('rows-iso-8859-2.html'), 'fast', heapLimitMB)
+    assert.equal(result.rows, memoryRows)
+    const samples = result.afterGcMB
+    assert.ok(samples.length >= 8)
+    assert.ok(samples[samples.length - 1] - samples[0] < 4, `memory grew from ${samples[0]} MB to ${samples[samples.length - 1]} MB`)
+    assert.deepEqual(textTemporaryEntries(), before)
+})
+
+test(`TSV in GB18030: ${memoryRows} rows with a ${heapLimitMB} MB heap and the encoding option`, () => {
+    const result = runChild(memoryFile('rows-gb18030.tsv'), 'fast', heapLimitMB, 'gb18030')
+    assert.equal(result.rows, memoryRows)
+    const samples = result.afterGcMB
+    assert.ok(samples.length >= 8)
+    assert.ok(samples[samples.length - 1] - samples[0] < 4, `memory grew from ${samples[0]} MB to ${samples[samples.length - 1]} MB`)
+})
 
 test('HTML: far-right cells keep the queue under the cell budget', () => {
     assert.equal(runChild(memoryFile('far-right.html'), 'fast', 128).rows, 20000)

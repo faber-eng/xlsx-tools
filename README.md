@@ -80,7 +80,7 @@ The reader decodes HTML, SpreadsheetML and tab-separated text in these encodings
 - **Labels.** Each WHATWG label of these encodings works, in any case, with spaces at the start and the end. The names `utf8`, `utf16le`, `cp932`, `cp936`, `cp949` and `cp950` work too, although they are not WHATWG labels.
 - **Order.** A byte order mark wins. Then the `encoding` option. Then the `<meta charset>` of HTML or the `encoding` of the XML declaration. Then the sniff of the bytes. A tab-separated file has no declaration, so set `encoding` for it.
 - **Bad bytes.** A byte that the encoding cannot decode becomes U+FFFD. It is never an error.
-- **Not supported.** `iso-2022-jp`, `x-user-defined`, the `replacement` encoding, UTF-32 and all other encodings cause `UNSUPPORTED` (reader) or `BAD_OPTION` (CSV). There are no output encodings: CSV and JSON output is UTF-8.
+- **Not supported.** `iso-2022-jp`, `x-user-defined`, the `replacement` encoding, UTF-32 and all other encodings are not supported. A file that declares one of them causes `UNSUPPORTED`. The `encoding` option with one of them, or with an unknown label, causes `TypeError`. There are no output encodings: CSV and JSON output is UTF-8.
 
 | Input | Encodings |
 |---|---|

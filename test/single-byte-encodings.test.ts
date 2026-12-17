@@ -24,8 +24,8 @@ test('the library lists 28 single-byte encodings and 25 of them are new', () => 
     assert.equal(TEXT_ENCODING_NAMES.length, 12 + 25)
 })
 
-function standardDecoder(name: string): TextDecoder | undefined {
-    let decoder: TextDecoder
+function standardDecoder(name: string): InstanceType<typeof TextDecoder> | undefined {
+    let decoder: InstanceType<typeof TextDecoder>
     try {
         decoder = new TextDecoder(name)
     } catch {

@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { StringDecoder } from 'string_decoder'
-import { createLegacyDecoder, LegacyDecoder, LegacyEncoding, maxDecodedBytes, singleByteTable, Utf8Sink } from './legacy-decoders'
+import { createLegacyDecoder, LegacyDecoder, LegacyEncoding, maxDecodedBytes, SingleByteEncoding, singleByteTable, Utf8Sink } from './legacy-decoders'
 import { RandomAccess, READ_BLOCK_BYTES } from './random-access'
 import { spendTextBudget, TextReadBudget } from './text-range'
 import { XlsxReadError } from './xlsx-read-error'
@@ -11,9 +11,7 @@ export type TextEncoding =
     | 'utf8'
     | 'utf16le'
     | 'utf16be'
-    | 'windows-1252'
-    | 'windows-1250'
-    | 'windows-1251'
+    | SingleByteEncoding
     | 'shift_jis'
     | 'euc-jp'
     | 'gbk'
@@ -26,9 +24,7 @@ export type TextEncodingName =
     | 'utf-8'
     | 'utf-16le'
     | 'utf-16be'
-    | 'windows-1252'
-    | 'windows-1250'
-    | 'windows-1251'
+    | SingleByteEncoding
     | 'shift_jis'
     | 'euc-jp'
     | 'gbk'
@@ -37,7 +33,12 @@ export type TextEncodingName =
     | 'euc-kr'
 
 export const TEXT_ENCODING_NAMES: readonly TextEncodingName[] = [
-    'utf-8', 'utf-16le', 'utf-16be', 'windows-1252', 'windows-1250', 'windows-1251', 'shift_jis', 'euc-jp', 'gbk', 'gb18030', 'big5', 'euc-kr'
+    'utf-8', 'utf-16le', 'utf-16be', 'windows-1252', 'windows-1250', 'windows-1251', 'shift_jis', 'euc-jp', 'gbk', 'gb18030', 'big5', 'euc-kr',
+    'ibm866', 'iso-8859-2', 'iso-8859-3', 'iso-8859-4', 'iso-8859-5', 'iso-8859-6',
+    'iso-8859-7', 'iso-8859-8', 'iso-8859-8-i', 'iso-8859-10', 'iso-8859-13', 'iso-8859-14',
+    'iso-8859-15', 'iso-8859-16', 'koi8-r', 'koi8-u', 'macintosh', 'windows-874',
+    'windows-1253', 'windows-1254', 'windows-1255', 'windows-1256', 'windows-1257', 'windows-1258',
+    'x-mac-cyrillic'
 ]
 
 export const TEXT_TEMP_PREFIX = 'xlsx-tools-text-'
@@ -69,7 +70,32 @@ const LABELS_OF: ReadonlyArray<readonly [TextEncoding, readonly string[]]> = [
     ['big5', ['big5', 'big5-hkscs', 'cn-big5', 'cp950', 'csbig5', 'x-x-big5']],
     ['euc-kr', [
         'cp949', 'cseuckr', 'csksc56011987', 'euc-kr', 'iso-ir-149', 'korean', 'ks_c_5601-1987', 'ks_c_5601-1989', 'ksc5601', 'ksc_5601', 'windows-949'
-    ]]
+    ]],
+    ['ibm866', ['866', 'cp866', 'csibm866', 'ibm866']],
+    ['iso-8859-2', ['csisolatin2', 'iso-8859-2', 'iso-ir-101', 'iso8859-2', 'iso88592', 'iso_8859-2', 'iso_8859-2:1987', 'l2', 'latin2']],
+    ['iso-8859-3', ['csisolatin3', 'iso-8859-3', 'iso-ir-109', 'iso8859-3', 'iso88593', 'iso_8859-3', 'iso_8859-3:1988', 'l3', 'latin3']],
+    ['iso-8859-4', ['csisolatin4', 'iso-8859-4', 'iso-ir-110', 'iso8859-4', 'iso88594', 'iso_8859-4', 'iso_8859-4:1988', 'l4', 'latin4']],
+    ['iso-8859-5', ['csisolatincyrillic', 'cyrillic', 'iso-8859-5', 'iso-ir-144', 'iso8859-5', 'iso88595', 'iso_8859-5', 'iso_8859-5:1988']],
+    ['iso-8859-6', ['arabic', 'asmo-708', 'csiso88596e', 'csiso88596i', 'csisolatinarabic', 'ecma-114', 'iso-8859-6', 'iso-8859-6-e', 'iso-8859-6-i', 'iso-ir-127', 'iso8859-6', 'iso88596', 'iso_8859-6', 'iso_8859-6:1987']],
+    ['iso-8859-7', ['csisolatingreek', 'ecma-118', 'elot_928', 'greek', 'greek8', 'iso-8859-7', 'iso-ir-126', 'iso8859-7', 'iso88597', 'iso_8859-7', 'iso_8859-7:1987', 'sun_eu_greek']],
+    ['iso-8859-8', ['csiso88598e', 'csisolatinhebrew', 'hebrew', 'iso-8859-8', 'iso-8859-8-e', 'iso-ir-138', 'iso8859-8', 'iso88598', 'iso_8859-8', 'iso_8859-8:1988', 'visual']],
+    ['iso-8859-8-i', ['csiso88598i', 'iso-8859-8-i', 'logical']],
+    ['iso-8859-10', ['csisolatin6', 'iso-8859-10', 'iso-ir-157', 'iso8859-10', 'iso885910', 'l6', 'latin6']],
+    ['iso-8859-13', ['iso-8859-13', 'iso8859-13', 'iso885913']],
+    ['iso-8859-14', ['iso-8859-14', 'iso8859-14', 'iso885914']],
+    ['iso-8859-15', ['csisolatin9', 'iso-8859-15', 'iso8859-15', 'iso885915', 'iso_8859-15', 'l9']],
+    ['iso-8859-16', ['iso-8859-16']],
+    ['koi8-r', ['cskoi8r', 'koi', 'koi8', 'koi8-r', 'koi8_r']],
+    ['koi8-u', ['koi8-ru', 'koi8-u']],
+    ['macintosh', ['csmacintosh', 'mac', 'macintosh', 'x-mac-roman']],
+    ['windows-874', ['dos-874', 'iso-8859-11', 'iso8859-11', 'iso885911', 'tis-620', 'windows-874']],
+    ['windows-1253', ['cp1253', 'windows-1253', 'x-cp1253']],
+    ['windows-1254', ['cp1254', 'csisolatin5', 'iso-8859-9', 'iso-ir-148', 'iso8859-9', 'iso88599', 'iso_8859-9', 'iso_8859-9:1989', 'l5', 'latin5', 'windows-1254', 'x-cp1254']],
+    ['windows-1255', ['cp1255', 'windows-1255', 'x-cp1255']],
+    ['windows-1256', ['cp1256', 'windows-1256', 'x-cp1256']],
+    ['windows-1257', ['cp1257', 'windows-1257', 'x-cp1257']],
+    ['windows-1258', ['cp1258', 'windows-1258', 'x-cp1258']],
+    ['x-mac-cyrillic', ['x-mac-cyrillic', 'x-mac-ukrainian']],
 ]
 
 export const TEXT_ENCODING_LABELS: ReadonlyMap<string, TextEncoding> = (() => {
@@ -82,7 +108,7 @@ export const TEXT_ENCODING_LABELS: ReadonlyMap<string, TextEncoding> = (() => {
     return map
 })()
 
-export const UNSUPPORTED_ENCODING_HINT = 'The reader reads UTF-8, UTF-16, windows-1250, windows-1251, windows-1252, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR text. Open the file in Excel and save it as .xlsx.'
+export const UNSUPPORTED_ENCODING_HINT = 'The reader reads UTF-8, UTF-16, all the WHATWG single-byte encodings (for example windows-1252 and ISO-8859-2), Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR text. Open the file in Excel and save it as .xlsx.'
 
 export function utf32Error(): XlsxReadError {
     return new XlsxReadError('UNSUPPORTED', `The file uses UTF-32 text. ${UNSUPPORTED_ENCODING_HINT}`)
@@ -101,9 +127,10 @@ export function encodingError(label: string): XlsxReadError {
 /** The decoder of an encoding that has no fast path. GBK uses the gb18030 decoder, as the WHATWG standard says. */
 export function legacyEncodingOf(encoding: TextEncoding): LegacyEncoding | undefined {
     switch (encoding) {
-        case 'windows-1250':
-        case 'windows-1251':
-        case 'windows-1252':
+        case 'utf8':
+        case 'utf16le':
+        case 'utf16be':
+            return undefined
         case 'shift_jis':
         case 'euc-jp':
         case 'gb18030':
@@ -113,7 +140,7 @@ export function legacyEncodingOf(encoding: TextEncoding): LegacyEncoding | undef
         case 'gbk':
             return 'gb18030'
         default:
-            return undefined
+            return encoding
     }
 }
 
@@ -176,11 +203,11 @@ function hasHighByte(view: string): boolean {
     return highByte.test(view)
 }
 
-export type EightBitEncoding = 'utf8' | 'windows-1250' | 'windows-1251' | 'windows-1252'
+export type EightBitEncoding = 'utf8' | SingleByteEncoding
 
 const highHalves = new Map<string, string[]>()
 
-function highHalf(encoding: 'windows-1250' | 'windows-1251'): string[] {
+function highHalf(encoding: SingleByteEncoding): string[] {
     let half = highHalves.get(encoding)
     if (half === undefined) {
         const table = singleByteTable(encoding)
@@ -191,8 +218,8 @@ function highHalf(encoding: 'windows-1250' | 'windows-1251'): string[] {
     return half
 }
 
-export function isSingleByteEncoding(encoding: TextEncoding): encoding is 'windows-1250' | 'windows-1251' | 'windows-1252' {
-    return encoding === 'windows-1250' || encoding === 'windows-1251' || encoding === 'windows-1252'
+export function isSingleByteEncoding(encoding: TextEncoding): encoding is SingleByteEncoding {
+    return !isMultiByteEncoding(encoding) && encoding !== 'utf8' && encoding !== 'utf16le' && encoding !== 'utf16be'
 }
 
 export function isMultiByteEncoding(encoding: TextEncoding): boolean {

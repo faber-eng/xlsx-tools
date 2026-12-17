@@ -20,8 +20,8 @@ export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers
     /** One character, or `'auto'`. `'auto'` counts `,`, `;`, tab and `|` outside quotes in the first line (64 KiB at most) and takes the most frequent. The default is `'auto'`. */
     delimiter?: string
     /**
-     * The text encoding of the input. The function accepts the WHATWG labels of UTF-8, UTF-16, windows-1250, windows-1251, windows-1252, Shift_JIS, EUC-JP, GBK,
-     * GB18030, Big5 and EUC-KR in any case (for example `'shift_jis'`, `'sjis'`, `'gb2312'`), the old names `'utf8'`, `'latin1'` and `'utf16le'`,
+     * The text encoding of the input. The function accepts the WHATWG labels of UTF-8, UTF-16, all the single-byte encodings, Shift_JIS, EUC-JP, GBK,
+     * GB18030, Big5 and EUC-KR in any case (for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'iso-8859-2'`, `'koi8-r'`), the old names `'utf8'`, `'latin1'` and `'utf16le'`,
      * and `'cp932'`, `'cp936'`, `'cp949'` and `'cp950'`. `'latin1'` is windows-1252: the byte 0x80 is the euro sign.
      * A byte order mark of UTF-8, UTF-16LE or UTF-16BE at the start wins over this option, and the function removes it.
      * A byte that the encoding cannot decode gives U+FFFD. The default is `'utf8'`.

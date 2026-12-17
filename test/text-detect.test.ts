@@ -79,7 +79,7 @@ test('meta charset iso-2022-jp fails with UNSUPPORTED and the new hint', async (
     assert.match(error.message, /text encoding "iso-2022-jp"/)
     assert.match(
         error.message,
-        /The reader reads UTF-8, UTF-16, windows-1250, windows-1251, windows-1252, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR text\. Open the file in Excel and save it as \.xlsx\./
+        /The reader reads UTF-8, UTF-16, all the WHATWG single-byte encodings \(for example windows-1252 and ISO-8859-2\), Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR text\. Open the file in Excel and save it as \.xlsx\./
     )
 })
 
@@ -99,7 +99,7 @@ test('WHATWG labels of the supported encodings', () => {
         assert.equal(labelEncoding(`  ${label.toUpperCase()}\t`), encoding, label)
     }
     assert.equal(labelEncoding('unicodefffe'), 'utf16be')
-    for (const label of ['iso-2022-jp', 'utf-32', 'x-user-defined', 'replacement', 'hz-gb-2312', 'iso-8859-2', '']) {
+    for (const label of ['iso-2022-jp', 'utf-32', 'x-user-defined', 'replacement', 'hz-gb-2312', '']) {
         assert.equal(labelEncoding(label), undefined, label)
     }
 })

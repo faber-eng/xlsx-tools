@@ -11,7 +11,7 @@ Write, read and convert Excel files in Node.js and Bun, with flat memory for any
 | Capability | What it does | Main functions |
 |---|---|---|
 | Write | Makes `.xlsx` files from HTML tables, rows or objects. It writes one row batch at a time with flat memory. | `createXlsxWriter`, `convert` |
-| Read | Reads `.xlsx`, `.xls`, and the HTML, XML and text files with an `.xls` name, also in Shift_JIS, GBK, Big5, EUC-KR and other encodings. It gives one row at a time. | `readRows`, `readObjects`, `openWorkbook` |
+| Read | Reads `.xlsx`, `.xls`, and the HTML, XML and text files with an `.xls` name, also in Shift_JIS, GBK, Big5, EUC-KR, ISO-8859-2, ISO-8859-15, KOI8-R and other encodings. It gives one row at a time. | `readRows`, `readObjects`, `openWorkbook` |
 | Convert | Streams a workbook file to CSV, JSON or NDJSON. Streams CSV or JSON to `.xlsx`. Copies one sheet of any workbook file to `.xlsx`. | `xlsxToCsv`, `xlsxToJson`, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx` |
 | Command line | Converts files and lists the sheets of a file in a terminal. You write no code. | `xlsx-tools convert`, `xlsx-tools sheets` |
 
@@ -36,7 +36,7 @@ Not supported: `.xlsb`, `.ods` (planned, roadmap step 8), Excel 5.0/95 and older
 
 ### Text encodings
 
-The reader decodes HTML, SpreadsheetML and tab-separated text in these encodings. `csvToXlsx` decodes CSV in the same encodings. The decoders follow the WHATWG Encoding Standard.
+The reader decodes HTML, SpreadsheetML and tab-separated text in these encodings. `csvToXlsx` decodes CSV in the same encodings. The decoders follow the WHATWG Encoding Standard. All 28 single-byte encodings of the standard work. They are the rows from windows-1252 to x-mac-cyrillic.
 
 | Encoding | Used for | Example labels |
 |---|---|---|
@@ -45,6 +45,31 @@ The reader decodes HTML, SpreadsheetML and tab-separated text in these encodings
 | windows-1252 | Western Europe | `windows-1252`, `latin1`, `iso-8859-1`, `us-ascii`, `cp1252` |
 | windows-1250 | Central Europe | `windows-1250`, `cp1250` |
 | windows-1251 | Cyrillic | `windows-1251`, `cp1251` |
+| ISO-8859-2 | Central Europe | `iso-8859-2`, `latin2`, `l2` |
+| ISO-8859-3 | South Europe | `iso-8859-3`, `latin3`, `l3` |
+| ISO-8859-4 | North Europe | `iso-8859-4`, `latin4`, `l4` |
+| ISO-8859-5 | Cyrillic | `iso-8859-5`, `cyrillic` |
+| ISO-8859-6 | Arabic | `iso-8859-6`, `arabic`, `asmo-708` |
+| ISO-8859-7 | Greek | `iso-8859-7`, `greek`, `elot_928` |
+| ISO-8859-8 | Hebrew, visual order | `iso-8859-8`, `hebrew`, `visual` |
+| ISO-8859-8-I | Hebrew, logical order | `iso-8859-8-i`, `logical` |
+| ISO-8859-10 | Nordic | `iso-8859-10`, `latin6`, `l6` |
+| ISO-8859-13 | Baltic | `iso-8859-13`, `iso885913` |
+| ISO-8859-14 | Celtic | `iso-8859-14`, `iso885914` |
+| ISO-8859-15 | Western Europe with the euro sign | `iso-8859-15`, `l9`, `csisolatin9`, `iso885915` |
+| ISO-8859-16 | South-East Europe | `iso-8859-16` |
+| windows-1253 | Greek | `windows-1253`, `cp1253` |
+| windows-1254 | Turkish (also ISO-8859-9) | `windows-1254`, `iso-8859-9`, `latin5`, `cp1254` |
+| windows-1255 | Hebrew | `windows-1255`, `cp1255` |
+| windows-1256 | Arabic | `windows-1256`, `cp1256` |
+| windows-1257 | Baltic | `windows-1257`, `cp1257` |
+| windows-1258 | Vietnamese | `windows-1258`, `cp1258` |
+| windows-874 | Thai (also TIS-620 and ISO-8859-11) | `windows-874`, `tis-620`, `iso-8859-11`, `dos-874` |
+| IBM866 | Cyrillic, DOS | `ibm866`, `cp866`, `866` |
+| KOI8-R | Russian | `koi8-r`, `koi8`, `koi8_r` |
+| KOI8-U | Ukrainian | `koi8-u`, `koi8-ru` |
+| macintosh | Mac Roman | `macintosh`, `mac`, `x-mac-roman` |
+| x-mac-cyrillic | Mac Cyrillic | `x-mac-cyrillic`, `x-mac-ukrainian` |
 | Shift_JIS | Japanese | `shift_jis`, `sjis`, `windows-31j`, `ms932`, `cp932` |
 | EUC-JP | Japanese | `euc-jp` |
 | GBK | Simplified Chinese | `gbk`, `gb2312`, `x-gbk`, `cp936` |
@@ -55,7 +80,7 @@ The reader decodes HTML, SpreadsheetML and tab-separated text in these encodings
 - **Labels.** Each WHATWG label of these encodings works, in any case, with spaces at the start and the end. The names `utf8`, `utf16le`, `cp932`, `cp936`, `cp949` and `cp950` work too, although they are not WHATWG labels.
 - **Order.** A byte order mark wins. Then the `encoding` option. Then the `<meta charset>` of HTML or the `encoding` of the XML declaration. Then the sniff of the bytes. A tab-separated file has no declaration, so set `encoding` for it.
 - **Bad bytes.** A byte that the encoding cannot decode becomes U+FFFD. It is never an error.
-- **Not supported.** `iso-2022-jp`, UTF-32 and all other encodings cause `UNSUPPORTED` (reader) or `BAD_OPTION` (CSV). There are no output encodings: CSV and JSON output is UTF-8.
+- **Not supported.** `iso-2022-jp`, `x-user-defined`, the `replacement` encoding, UTF-32 and all other encodings cause `UNSUPPORTED` (reader) or `BAD_OPTION` (CSV). There are no output encodings: CSV and JSON output is UTF-8.
 
 | Input | Encodings |
 |---|---|
@@ -682,7 +707,7 @@ Options: see [Read options](#read-options). Values: see [Values](#values). For a
 
 #### Read a file in another encoding
 
-A Shift_JIS, GBK, Big5 or EUC-KR file often has no declaration. Set `encoding`. A byte order mark still wins.
+A Shift_JIS, GBK, Big5, EUC-KR or ISO-8859-2 file often has no declaration. Set `encoding`. A byte order mark still wins.
 
 ```ts
 for await (const row of readRows('orders-jp.txt', { encoding: 'shift_jis' })) {
@@ -716,7 +741,7 @@ Many bank and ERP programs, and SAP, save a report with the name `.xls`. The fil
 
 **How the reader finds the format.** `PK` is `.xlsx`. The compound file signature is `.xls`. Then the reader looks at the first 4,096 bytes. A first element `Workbook` is SpreadsheetML. A first element such as `html`, `table`, `body`, `div` or `meta` is HTML. Text with `<table` or `<html` in the first 4,096 bytes is HTML. Text with a tab in its first line is tab-separated text. Text with a comma or a semicolon in its first line causes `UNSUPPORTED` with the hint to use `csvToXlsx`. Another XML file causes `UNSUPPORTED`.
 
-**Encodings.** The reader reads the encodings of the [Text encodings](#text-encodings) table. The order is: byte order mark, then the `encoding` option, then the `<meta charset>` of HTML or the `encoding` of the XML declaration, then the sniff of the bytes. The labels `iso-8859-1`, `latin1` and `us-ascii` mean windows-1252, as in browsers. UTF-32, `iso-2022-jp` and other encodings cause `UNSUPPORTED` with the name of the encoding. Without a declaration, XML is UTF-8, and HTML is UTF-8 when the first 65,536 bytes are valid UTF-8, else windows-1252. A byte that the encoding cannot decode becomes U+FFFD. A NUL in HTML or tab-separated text becomes U+FFFD. A NUL in SpreadsheetML causes `BAD_XML`. A UTF-16 or multi-byte file goes through a temporary UTF-8 file. See [Limits](#limits).
+**Encodings.** The reader reads the encodings of the [Text encodings](#text-encodings) table. The order is: byte order mark, then the `encoding` option, then the `<meta charset>` of HTML or the `encoding` of the XML declaration, then the sniff of the bytes. The labels `iso-8859-1`, `latin1` and `us-ascii` mean windows-1252, as in browsers. UTF-32, `iso-2022-jp` and other encodings cause `UNSUPPORTED` with the name of the encoding. Without a declaration, XML is UTF-8, and HTML is UTF-8 when the first 65,536 bytes are valid UTF-8, else windows-1252. A byte that the encoding cannot decode becomes U+FFFD. A NUL in HTML or tab-separated text becomes U+FFFD. A NUL in SpreadsheetML causes `BAD_XML`. A UTF-16 or multi-byte file goes through a temporary UTF-8 file. A single-byte file does not. See [Limits](#limits).
 
 **HTML rules.**
 
@@ -902,7 +927,7 @@ The keys keep the order of the header. A key such as `"2024"` does not move to t
 - The parser follows RFC 4180: quoted fields, `""`, CR, LF and CRLF line ends, and line ends inside quotes. A character after a closing quote becomes text (`"ab"cd` is `abcd`).
 - **Types.** With `types: true`, the writer rules for `detectNumbers` apply: a plain number such as `12`, `-0.5` or `9.99` becomes a number. These stay text, because Excel would change them: `007` (leading zeros), a number with more than 11 digits, `+5`, a number with spaces, `1e5` and `1,234`. A text of the form `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS[.mmm]]` becomes a date, in `dateTimeZone`, when it is a real date from 1900-03-01. Only `TRUE` and `FALSE` become booleans.
 - A text that starts with `=` is always text, never a formula.
-- **Encoding.** `encoding` takes the labels of the [Text encodings](#text-encodings) table, for example `'shift_jis'` or `'windows-1251'`. A UTF-8, UTF-16LE or UTF-16BE byte order mark wins over `encoding`, and the function removes it. `'latin1'` means windows-1252, as in the reader: the byte 0x80 is the euro sign. A multi-byte character can split between two blocks of the file, and the decoder handles it. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`.
+- **Encoding.** `encoding` takes the labels of the [Text encodings](#text-encodings) table, for example `'shift_jis'`, `'windows-1251'` or `'iso-8859-2'`. A UTF-8, UTF-16LE or UTF-16BE byte order mark wins over `encoding`, and the function removes it. `'latin1'` means windows-1252, as in the reader: the byte 0x80 is the euro sign. A multi-byte character can split between two blocks of the file, and the decoder handles it. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`.
 
 ```ts
 await csvToXlsx('orders-kr.csv', 'orders.xlsx', { encoding: 'euc-kr' })
@@ -1199,7 +1224,7 @@ Options: all writer options (`sheetName`, `columnWidths`, `freezeRows`, `maxRows
 | Option | Default | Meaning |
 |---|---|---|
 | `delimiter` | `'auto'` | One character, or `'auto'`. `'auto'` counts `,`, `;`, tab and `\|` outside quotes in the first line (64 KiB at most) and takes the most frequent. With no match, it uses a comma. |
-| `encoding` | `'utf8'` | The labels of the [Text encodings](#text-encodings) table, in any case, for example `'shift_jis'`, `'gb2312'`, `'euc-kr'`, `'windows-1251'`, `'latin1'` (windows-1252) and `'utf16le'`. A UTF-8, UTF-16LE or UTF-16BE byte order mark wins over this option, and the parser removes it. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`. |
+| `encoding` | `'utf8'` | The labels of the [Text encodings](#text-encodings) table, in any case, for example `'shift_jis'`, `'gb2312'`, `'euc-kr'`, `'windows-1251'`, `'iso-8859-2'`, `'koi8-r'`, `'latin1'` (windows-1252) and `'utf16le'`. A UTF-8, UTF-16LE or UTF-16BE byte order mark wins over this option, and the parser removes it. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`. |
 | `header` | `true` | The first record is the header row. It is bold and frozen (`freezeRows: 1`, unless you set `freezeRows`). |
 | `types` | `true` | Numbers, dates and `TRUE` and `FALSE` get types. With `false`, all cells are text. |
 | `sheetOverflow` | `'error'` | `'error'` throws `SheetRowLimitError` when a sheet is full. `'newSheet'` continues on `Sheet1 (2)`, `Sheet1 (3)` and so on, and repeats the header row. |

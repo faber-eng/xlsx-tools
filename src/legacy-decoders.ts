@@ -1,6 +1,36 @@
 import * as zlib from 'zlib'
 
-export type LegacyEncoding = 'shift_jis' | 'euc-jp' | 'gb18030' | 'big5' | 'euc-kr' | 'windows-1250' | 'windows-1251' | 'windows-1252'
+export type SingleByteEncoding =
+    | 'windows-1250'
+    | 'windows-1251'
+    | 'windows-1252'
+    | 'ibm866'
+    | 'iso-8859-2'
+    | 'iso-8859-3'
+    | 'iso-8859-4'
+    | 'iso-8859-5'
+    | 'iso-8859-6'
+    | 'iso-8859-7'
+    | 'iso-8859-8'
+    | 'iso-8859-8-i'
+    | 'iso-8859-10'
+    | 'iso-8859-13'
+    | 'iso-8859-14'
+    | 'iso-8859-15'
+    | 'iso-8859-16'
+    | 'koi8-r'
+    | 'koi8-u'
+    | 'macintosh'
+    | 'windows-874'
+    | 'windows-1253'
+    | 'windows-1254'
+    | 'windows-1255'
+    | 'windows-1256'
+    | 'windows-1257'
+    | 'windows-1258'
+    | 'x-mac-cyrillic'
+
+export type LegacyEncoding = 'shift_jis' | 'euc-jp' | 'gb18030' | 'big5' | 'euc-kr' | SingleByteEncoding
 
 const REPLACEMENT = 0xfffd
 const MAX_BYTES_PER_INPUT_BYTE = 3
@@ -164,14 +194,47 @@ function eucKr(): Uint32Array {
     return eucKrTable
 }
 
-export function singleByteTable(encoding: 'windows-1250' | 'windows-1251' | 'windows-1252'): Uint32Array {
-    let table = singleByteTables.get(encoding)
+const SINGLE_BYTE_LOADERS: { readonly [name: string]: () => string } = {
+    'windows-1250': () => (require('./encoding-tables/windows-1250') as typeof import('./encoding-tables/windows-1250')).WINDOWS_1250_DEFLATED_BASE64,
+    'windows-1251': () => (require('./encoding-tables/windows-1251') as typeof import('./encoding-tables/windows-1251')).WINDOWS_1251_DEFLATED_BASE64,
+    'windows-1252': () => (require('./encoding-tables/windows-1252') as typeof import('./encoding-tables/windows-1252')).WINDOWS_1252_DEFLATED_BASE64,
+    'ibm866': () => (require('./encoding-tables/ibm866') as typeof import('./encoding-tables/ibm866')).IBM866_DEFLATED_BASE64,
+    'iso-8859-2': () => (require('./encoding-tables/iso-8859-2') as typeof import('./encoding-tables/iso-8859-2')).ISO_8859_2_DEFLATED_BASE64,
+    'iso-8859-3': () => (require('./encoding-tables/iso-8859-3') as typeof import('./encoding-tables/iso-8859-3')).ISO_8859_3_DEFLATED_BASE64,
+    'iso-8859-4': () => (require('./encoding-tables/iso-8859-4') as typeof import('./encoding-tables/iso-8859-4')).ISO_8859_4_DEFLATED_BASE64,
+    'iso-8859-5': () => (require('./encoding-tables/iso-8859-5') as typeof import('./encoding-tables/iso-8859-5')).ISO_8859_5_DEFLATED_BASE64,
+    'iso-8859-6': () => (require('./encoding-tables/iso-8859-6') as typeof import('./encoding-tables/iso-8859-6')).ISO_8859_6_DEFLATED_BASE64,
+    'iso-8859-7': () => (require('./encoding-tables/iso-8859-7') as typeof import('./encoding-tables/iso-8859-7')).ISO_8859_7_DEFLATED_BASE64,
+    'iso-8859-8': () => (require('./encoding-tables/iso-8859-8') as typeof import('./encoding-tables/iso-8859-8')).ISO_8859_8_DEFLATED_BASE64,
+    'iso-8859-10': () => (require('./encoding-tables/iso-8859-10') as typeof import('./encoding-tables/iso-8859-10')).ISO_8859_10_DEFLATED_BASE64,
+    'iso-8859-13': () => (require('./encoding-tables/iso-8859-13') as typeof import('./encoding-tables/iso-8859-13')).ISO_8859_13_DEFLATED_BASE64,
+    'iso-8859-14': () => (require('./encoding-tables/iso-8859-14') as typeof import('./encoding-tables/iso-8859-14')).ISO_8859_14_DEFLATED_BASE64,
+    'iso-8859-15': () => (require('./encoding-tables/iso-8859-15') as typeof import('./encoding-tables/iso-8859-15')).ISO_8859_15_DEFLATED_BASE64,
+    'iso-8859-16': () => (require('./encoding-tables/iso-8859-16') as typeof import('./encoding-tables/iso-8859-16')).ISO_8859_16_DEFLATED_BASE64,
+    'koi8-r': () => (require('./encoding-tables/koi8-r') as typeof import('./encoding-tables/koi8-r')).KOI8_R_DEFLATED_BASE64,
+    'koi8-u': () => (require('./encoding-tables/koi8-u') as typeof import('./encoding-tables/koi8-u')).KOI8_U_DEFLATED_BASE64,
+    'macintosh': () => (require('./encoding-tables/macintosh') as typeof import('./encoding-tables/macintosh')).MACINTOSH_DEFLATED_BASE64,
+    'windows-874': () => (require('./encoding-tables/windows-874') as typeof import('./encoding-tables/windows-874')).WINDOWS_874_DEFLATED_BASE64,
+    'windows-1253': () => (require('./encoding-tables/windows-1253') as typeof import('./encoding-tables/windows-1253')).WINDOWS_1253_DEFLATED_BASE64,
+    'windows-1254': () => (require('./encoding-tables/windows-1254') as typeof import('./encoding-tables/windows-1254')).WINDOWS_1254_DEFLATED_BASE64,
+    'windows-1255': () => (require('./encoding-tables/windows-1255') as typeof import('./encoding-tables/windows-1255')).WINDOWS_1255_DEFLATED_BASE64,
+    'windows-1256': () => (require('./encoding-tables/windows-1256') as typeof import('./encoding-tables/windows-1256')).WINDOWS_1256_DEFLATED_BASE64,
+    'windows-1257': () => (require('./encoding-tables/windows-1257') as typeof import('./encoding-tables/windows-1257')).WINDOWS_1257_DEFLATED_BASE64,
+    'windows-1258': () => (require('./encoding-tables/windows-1258') as typeof import('./encoding-tables/windows-1258')).WINDOWS_1258_DEFLATED_BASE64,
+    'x-mac-cyrillic': () => (require('./encoding-tables/x-mac-cyrillic') as typeof import('./encoding-tables/x-mac-cyrillic')).X_MAC_CYRILLIC_DEFLATED_BASE64
+}
+
+/** The 128 code points of the bytes 0x80 to 0xFF. A byte that the standard leaves unmapped gives U+FFFD. */
+export function singleByteTable(encoding: SingleByteEncoding): Uint32Array {
+    const name = encoding === 'iso-8859-8-i' ? 'iso-8859-8' : encoding
+    let table = singleByteTables.get(name)
     if (table !== undefined) return table
-    if (encoding === 'windows-1250') table = readIndex((require('./encoding-tables/windows-1250') as typeof import('./encoding-tables/windows-1250')).WINDOWS_1250_DEFLATED_BASE64)
-    else if (encoding === 'windows-1251') table = readIndex((require('./encoding-tables/windows-1251') as typeof import('./encoding-tables/windows-1251')).WINDOWS_1251_DEFLATED_BASE64)
-    else table = readIndex((require('./encoding-tables/windows-1252') as typeof import('./encoding-tables/windows-1252')).WINDOWS_1252_DEFLATED_BASE64)
+    table = readIndex(SINGLE_BYTE_LOADERS[name]())
     if (table.length !== 128) throw new Error('The encoding table is damaged.')
-    singleByteTables.set(encoding, table)
+    for (let index = 0; index < 128; index++) {
+        if (table[index] === 0) table[index] = REPLACEMENT
+    }
+    singleByteTables.set(name, table)
     return table
 }
 
@@ -182,7 +245,7 @@ function lookup(table: Uint32Array, pointer: number): number {
 class SingleByteDecoder implements LegacyDecoder {
     private readonly table: Uint32Array
 
-    constructor(encoding: 'windows-1250' | 'windows-1251' | 'windows-1252') {
+    constructor(encoding: SingleByteEncoding) {
         this.table = singleByteTable(encoding)
     }
 

@@ -79,8 +79,8 @@ export interface OpenWorkbookOptions {
     maxCells?: number
     /**
      * The text encoding of an HTML, SpreadsheetML or tab-separated file. It has no effect on .xlsx and .xls files.
-     * The reader accepts the WHATWG labels of UTF-8, UTF-16, windows-1250, windows-1251, windows-1252, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR
-     * (for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'latin1'`), in any case. A byte order mark in the file wins over this option.
+     * The reader accepts the WHATWG labels of UTF-8, UTF-16, all the single-byte encodings, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR
+     * (for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'latin1'`, `'iso-8859-2'`, `'koi8-r'`), in any case. A byte order mark in the file wins over this option.
      * This option wins over the `<meta charset>` of an HTML file, the XML declaration of a SpreadsheetML file and the sniff of the bytes.
      * Without it, the reader uses that order. A byte that the encoding cannot decode gives U+FFFD. A label that the reader does not know throws a `TypeError`.
      */

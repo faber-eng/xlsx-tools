@@ -12,7 +12,7 @@ A byte order mark now wins over the `encoding` option of `csvToXlsx`. A UTF-8, U
 
 `maxUncompressedBytes` counts UTF-16 and multi-byte (Shift_JIS, GBK and so on) HTML and SpreadsheetML files in a new way. The conversion counts the source bytes one time. The pre-pass and each `rows()` call then count the UTF-8 bytes that they read from the temporary file. That file is up to 3 times the source size. A limit of 2 times the source size is not enough for these files. For one open and one full read, the worst case is 7 times. A tab-separated file has no temporary file and counts the source bytes only. UTF-16 files counted this way before.
 
-The reader now knows more encodings. A file in Shift_JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR, windows-1250 or windows-1251 no longer causes `UNSUPPORTED`. If your code catches `UNSUPPORTED` to find such files, change it. The new option `encoding` of the readers, the conversions and the command line sets the encoding. The message of `UNSUPPORTED` for an encoding now lists all the encodings that the reader reads.
+The reader now knows more encodings. A file in Shift_JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR or a single-byte encoding (for example windows-1250, ISO-8859-2, ISO-8859-15 or KOI8-R) no longer causes `UNSUPPORTED`. If your code catches `UNSUPPORTED` to find such files, change it. The new option `encoding` of the readers, the conversions and the command line sets the encoding. The message of `UNSUPPORTED` for an encoding now lists all the encodings that the reader reads.
 
 ## Upgrade from 0.22
 

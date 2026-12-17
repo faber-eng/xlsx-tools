@@ -2,7 +2,7 @@
 
 ## WHATWG Encoding Standard
 
-The tables in `src/encoding-tables/` and `encoding-tables/` come from the index files of the WHATWG Encoding Standard: `index-jis0208.txt`, `index-jis0212.txt`, `index-gb18030.txt`, `index-gb18030-ranges.txt`, `index-big5.txt`, `index-euc-kr.txt`, `index-windows-1250.txt`, `index-windows-1251.txt` and `index-windows-1252.txt`.
+The tables in `src/encoding-tables/` and `encoding-tables/` come from the index files of the WHATWG Encoding Standard: `index-jis0208.txt`, `index-jis0212.txt`, `index-gb18030.txt`, `index-gb18030-ranges.txt`, `index-big5.txt`, `index-euc-kr.txt`, `index-windows-1250.txt` to `index-windows-1258.txt`, `index-windows-874.txt`, `index-ibm866.txt`, `index-iso-8859-2.txt` to `index-iso-8859-16.txt` (without 9 and 11), `index-koi8-r.txt`, `index-koi8-u.txt`, `index-macintosh.txt` and `index-x-mac-cyrillic.txt`.
 
 Source: https://encoding.spec.whatwg.org/
 

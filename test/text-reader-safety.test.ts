@@ -690,6 +690,19 @@ before(() => {
     fs.writeSync(sjisHtml, `${block}</table></body></html>`, null, 'latin1')
     fs.closeSync(sjisHtml)
 
+    const latin2Html = fs.openSync(memoryFile('rows-iso-8859-2.html'), 'w')
+    fs.writeSync(latin2Html, '<html><head><meta charset="iso-8859-2"></head><body><table>')
+    block = ''
+    for (let row = 0; row < memoryRows; row++) {
+        block += `<tr><td>\xa3\xf3d\xbc ${row} with a longer text</td><td>${row}</td><td>2021-03-15</td></tr>\n`
+        if (block.length > 60000) {
+            fs.writeSync(latin2Html, block, null, 'latin1')
+            block = ''
+        }
+    }
+    fs.writeSync(latin2Html, `${block}</table></body></html>`, null, 'latin1')
+    fs.closeSync(latin2Html)
+
     const gbTsv = fs.openSync(memoryFile('rows-gb18030.tsv'), 'w')
     block = ''
     for (let row = 0; row < memoryRows; row++) {
@@ -752,6 +765,16 @@ for (const mode of ['fast', 'slow'] as const) {
 test(`HTML in Shift_JIS: ${memoryRows} rows with a ${heapLimitMB} MB heap read through the transcode`, () => {
     const before = textTemporaryEntries()
     const result = runChild(memoryFile('rows-shift-jis.html'), 'fast', heapLimitMB)
+    assert.equal(result.rows, memoryRows)
+    const samples = result.afterGcMB
+    assert.ok(samples.length >= 8)
+    assert.ok(samples[samples.length - 1] - samples[0] < 4, `memory grew from ${samples[0]} MB to ${samples[samples.length - 1]} MB`)
+    assert.deepEqual(textTemporaryEntries(), before)
+})
+
+test(`HTML in ISO-8859-2: ${memoryRows} rows with a ${heapLimitMB} MB heap and no temporary file`, () => {
+    const before = textTemporaryEntries()
+    const result = runChild(memoryFile('rows-iso-8859-2.html'), 'fast', heapLimitMB)
     assert.equal(result.rows, memoryRows)
     const samples = result.afterGcMB
     assert.ok(samples.length >= 8)

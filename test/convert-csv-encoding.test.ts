@@ -108,7 +108,7 @@ test('csvToXlsx: a bad encoding label lists the canonical names', async () => {
     for (const label of ['ascii2', 'iso-2022-jp', 'utf-32', 'replacement', '', 5]) {
         await assert.rejects(
             convert(Buffer.from('a'), label as string),
-            (error: ConvertError) => error.code === 'BAD_OPTION' && /must be one of: utf-8, utf-16le, utf-16be, windows-1252, .*euc-kr$/.test(error.message),
+            (error: ConvertError) => error.code === 'BAD_OPTION' && /must be one of: utf-8, utf-16le, utf-16be, windows-1252, .*euc-kr, ibm866, .*x-mac-cyrillic$/.test(error.message),
             String(label)
         )
     }

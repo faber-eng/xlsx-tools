@@ -1633,7 +1633,7 @@ The charts add no time and no memory that the run can measure. A test with 1,000
 
 - When writing, `exceljs` uses about the same time and CPU time as this library. The difference is in the memory: for 1,000,000 rows, this library uses 3 to 8 times less.
 - When reading, this library uses 4 to 6 times less CPU time than the `exceljs` streaming reader.
-- `exceljs` can do more than this library, for example data validation.
+- `exceljs` can do more than this library, for example cell comments and conditional formatting.
 - This is one run on one setup. The data is simple. Your results can be different.
 
 ### How memory stays flat

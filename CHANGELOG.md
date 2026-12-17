@@ -28,6 +28,7 @@ Each version has these sections when they apply:
 ### Fixed
 
 - The `.xlsx` reader no longer gives empty rows for the anchors of form controls and other elements after the sheet data. Before, each `<xdr:row>` element after `</sheetData>` gave one empty row, when it was in the same block of data that the reader read. A file with buttons or check boxes then had too many rows.
+- The `.xls` reader now opens a file when its header declares more MiniFAT sectors than the MiniFAT chain has. The reader follows the chain, as POI and calamine do. Before, the reader stopped with `BAD_XLS`. ExcelLibrary writes files of this type. The header count stays a limit: the reader reads no more sectors than the header declares or the file has.
 - The reader now knows all WHATWG labels of UTF-8, UTF-16 and the single-byte encodings. Before, an HTML or SpreadsheetML file in ISO-8859-2 or ISO-8859-15 and labels such as `iso88591`, `iso_8859-1:1987`, `csunicode`, `unicodefffe` and `unicode11utf8` were `UNSUPPORTED`.
 - The `UNSUPPORTED` message for a text encoding now lists all the encodings that the reader reads.
 - A character that is wide in East Asian text now counts as 2 characters. These are the characters with the East Asian Width W or F (Unicode 16.0): Chinese, Japanese and Korean characters, full-width forms and most emoji. A surrogate pair counts as one character. Before, the writer counted UTF-16 units, so a column of Japanese text was too narrow.

@@ -177,8 +177,8 @@ export class CompoundFile {
         const directoryStart = header.readUInt32LE(48)
         if (directoryStart >= sectorCount) throw sectorError(directoryStart)
         const miniFatStart = header.readUInt32LE(60)
-        const miniFatCount = header.readUInt32LE(64)
-        if (miniFatCount > sectorCount) throw headerError('the MiniFAT sector count is larger than the file')
+        // Some writers declare more MiniFAT sectors than the chain has. POI and calamine follow the chain, so the count is only an upper bound.
+        const miniFatCount = Math.min(header.readUInt32LE(64), sectorCount)
         if (miniFatCount > 0 && miniFatStart >= sectorCount) throw sectorError(miniFatStart)
         const difatStart = header.readUInt32LE(68)
         const difatCount = header.readUInt32LE(72)
@@ -387,7 +387,7 @@ export class CompoundFile {
      * Walks a chain one time and gives its first `count` sectors. `count` is at most the sector count of the file,
      * so the list and the visited bitset have the same bound, and the walk reads each FAT entry at most one time.
      */
-    private async chainSectors(start: number, count: number, chain: string, stream?: CfbStream): Promise<Uint32Array> {
+    private async chainSectors(start: number, count: number, chain: string, stream?: CfbStream, upToCount = false): Promise<Uint32Array> {
         const sectors = new Uint32Array(count)
         if (count === 0) return sectors
         const visited = new Uint8Array((this.sectorCount + 7) >> 3)
@@ -398,7 +398,10 @@ export class CompoundFile {
             sectors[index] = sector
             const following = await this.next(sector)
             if (index + 1 < count) {
-                if (following === ENDOFCHAIN) throw stream === undefined ? shortChainError(chain) : shortError(stream)
+                if (following === ENDOFCHAIN) {
+                    if (upToCount) return sectors.subarray(0, index + 1)
+                    throw stream === undefined ? shortChainError(chain) : shortError(stream)
+                }
                 sector = following
             }
         }
@@ -407,10 +410,10 @@ export class CompoundFile {
 
     private async readMini(stream: CfbStream): Promise<Buffer> {
         const perFatSector = this.sectorSize >> 2
-        const miniFatEntries = this.miniFatCount * perFatSector
+        const miniFatSectors = await this.chainSectors(this.miniFatStart, this.miniFatCount, 'MiniFAT', undefined, true)
+        const miniFatEntries = miniFatSectors.length * perFatSector
         const miniSectorsInStream = Math.floor(this.rootSize / MINI_SECTOR_BYTES)
         const needed = Math.ceil(stream.size / MINI_SECTOR_BYTES)
-        const miniFatSectors = await this.chainSectors(this.miniFatStart, this.miniFatCount, 'MiniFAT')
         const chain = new Uint32Array(needed)
         let table: Buffer | undefined
         let tableIndex = -1

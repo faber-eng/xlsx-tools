@@ -376,7 +376,7 @@ Types:
 |---|---|---|
 | `number` | `1234.5`, `-3`, `1,299.50` | `<td>1,299.50</td>` |
 | `date` | `2026-12-05`, or ISO 8601 with a time | `<td>2026-12-05</td>` |
-| `datetime` | `2026-12-05 14:30`, `2026-12-05T14:30:00Z` | `<td>2026-12-05T14:30:00Z</td>` |
+| `datetime` | `2026-12-05 14:30`, `2026-12-05T14:30:00Z`, `2026-12-05T14:30:00+02:00` | `<td>2026-12-05T14:30:00Z</td>` |
 | `boolean` | `true`, `false`, `yes`, `no`, `1`, `0` | `<td>yes</td>` |
 | `text` | All text. Use it for IDs such as `007`. | `<td data-type="text">007</td>` |
 
@@ -388,6 +388,7 @@ Rules:
 - **A header row** is a row from `writeHeader`, or a row with only `<th>` cells. Header cells keep their own text. A header row after body rows starts new column types, for example in the second table of one `convert` call.
 - **`1,234` is the number 1234.** A `,` is a group separator of three digits.
 - **Dates before 1 March 1900 stay text.** Excel shows these dates incorrectly.
+- **A `Z` or an offset gives the UTC time.** Excel has no time zones. A text that ends in `Z` or has an offset such as `+05:30` becomes the UTC date and time. The cell for `2026-12-05T14:30:00+02:00` holds 12:30. The time zone of the computer has no effect on this value. Text with no `Z` and no offset is the wall-clock time as you write it.
 - **Formats** are Excel number formats, for example `0.00%`, `#,##0`, `"Rp" #,##0`, `yyyy-mm-dd hh:mm`. In an attribute, write `"` as `&quot;`. A date without a format gets `yyyy-mm-dd`. A date and time without a format gets `yyyy-mm-dd hh:mm:ss`.
 
 Options: `detectNumbers` and `dateTimeZone`. See [createXlsxWriter](#createxlsxwriteroutput-options).
@@ -807,7 +808,7 @@ These formats have no cell types, so the reader gives types with these rules, in
 4. The format `@` in `mso-number-format` gives the text. The inline `style` wins over the class, and the class wins over the `td` and `th` rule. The property `vnd.ms-excel.numberformat` works too.
 5. `TRUE` and `FALSE` (exactly) give a `boolean`.
 6. Plain numbers (`12`, `-0.5`, `1,234.56`) with 11 digits at most give a `number`. These stay text: `007`, `00.5`, `0012345678901234`, a number with 12 or more digits, `1.234,56`, `(1,234.56)`, `Rp 1.000`, `12%` and `1.2346E+12`.
-7. `yyyy-mm-dd` and `yyyy-mm-dd hh:mm[:ss[.fff]]` give a `Date` (see `dateTimeZone`). `dd/mm/yyyy` stays text, because it is not clear.
+7. `yyyy-mm-dd` and `yyyy-mm-dd hh:mm[:ss[.fff]]` give a `Date` (see `dateTimeZone`). A time that ends in `Z` or has an offset (`+05:30`) gives the UTC date and time, in the same way. `dd/mm/yyyy` stays text, because it is not clear.
 8. Else the text.
 
 #### Read formulas
@@ -965,7 +966,7 @@ The keys keep the order of the header. A key such as `"2024"` does not move to t
 #### From CSV to .xlsx
 
 - The parser follows RFC 4180: quoted fields, `""`, CR, LF and CRLF line ends, and line ends inside quotes. A character after a closing quote becomes text (`"ab"cd` is `abcd`).
-- **Types.** With `types: true`, the writer rules for `detectNumbers` apply: a plain number such as `12`, `-0.5` or `9.99` becomes a number. These stay text, because Excel would change them: `007` (leading zeros), a number with more than 11 digits, `+5`, a number with spaces, `1e5` and `1,234`. A text of the form `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS[.mmm]]` becomes a date, in `dateTimeZone`, when it is a real date from 1900-03-01. Only `TRUE` and `FALSE` become booleans.
+- **Types.** With `types: true`, the writer rules for `detectNumbers` apply: a plain number such as `12`, `-0.5` or `9.99` becomes a number. These stay text, because Excel would change them: `007` (leading zeros), a number with more than 11 digits, `+5`, a number with spaces, `1e5` and `1,234`. A text of the form `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS[.mmm]]` becomes a date, in `dateTimeZone`, when it is a real date from 1900-03-01. A time that ends in `Z` or has an offset (`+05:30`) becomes the UTC date and time. Excel has no time zones, so the file holds the UTC clock time. Only `TRUE` and `FALSE` become booleans.
 - A text that starts with `=` is always text, never a formula.
 - **Encoding.** `encoding` takes the labels of the [Text encodings](#text-encodings) table, for example `'shift_jis'`, `'windows-1251'` or `'iso-8859-2'`. A UTF-8, UTF-16LE or UTF-16BE byte order mark wins over `encoding`, and the function removes it. `'latin1'` means windows-1252, as in the reader: the byte 0x80 is the euro sign. A multi-byte character can split between two blocks of the file, and the decoder handles it. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`.
 
@@ -1055,7 +1056,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
 | `detectNumbers` | `false` | Converts plain number text such as `1234.5` in body cells to numbers. Text with a leading zero (`007`) or more than 11 digits, for example a phone number, stays text. See [Numbers and dates](#numbers-and-dates). |
-| `dateTimeZone` | `"local"` | The time zone for a `Date` object, and for date text with an offset such as `Z`. Use `"utc"` to keep UTC times. |
+| `dateTimeZone` | `"local"` | The time zone for a `Date` object. Use `"utc"` to keep UTC times. Date text with `Z` or an offset always gives the UTC time, and this option has no effect on it. |
 | `tempDir` | the temporary folder of the system | The folder for the temporary picture files. The writer makes no temporary file for a workbook without pictures. |
 | `resolveImage` | none | A function that gives the source for an HTML `<img>` that is not a `data:` URI. It gets the `src`. It returns a source, or nothing to skip the image. See [HTML images](#html-images). |
 | `onImageError` | `'skip'` | `'skip'` skips a bad image. `'error'` stops the export with an `ImageError`. |
@@ -1279,7 +1280,7 @@ Options: all writer options (but not `detectNumbers`) and these:
 |---|---|---|
 | `format` | `'auto'` | `'array'` (`[{...},{...}]`), `'ndjson'`, or `'auto'`: a first byte `[` means an array. |
 | `objectColumns` | the keys of the first object | `writeObjects` columns: `key`, `header`, `type`, `format`, `style`, `list`. |
-| `types` | `false` | JSON has its own types, so a string stays text. With `true`, a number in a string becomes a number (`007` stays text), and a column whose first value looks like a date gets the date type. |
+| `types` | `false` | JSON has its own types, so a string stays text. With `true`, a number in a string becomes a number (`007` stays text), and a column whose first value looks like a date gets the date type. A time that ends in `Z` or has an offset gives the UTC date and time. |
 | `maxRecordBytes` | 16,777,216 | The most bytes of one object. |
 | `extraKeys` | `'error'` | `'error'` or `'ignore'`. What to do with a key that the first object does not have. It has an effect only when you do not set `objectColumns`. |
 | `sheetOverflow` | `'error'` | The same as for CSV. |

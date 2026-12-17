@@ -31,7 +31,7 @@ export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers
     header?: boolean
     /**
      * Writes numbers, dates, date and time values, and `TRUE` and `FALSE` as typed cells. The default is true.
-     * A text stays text when Excel can change it: leading zeros (`007`), more than 11 digits, a `+` sign, spaces, `1e5`, and a date with an offset.
+     * A text stays text when Excel can change it: leading zeros (`007`), more than 11 digits, a `+` sign, spaces and `1e5`. A date and time that ends in `Z` or has an offset (`+05:30`) becomes the UTC date and time, because Excel has no time zones.
      * Typing uses the same rules as `detectNumbers` of the writer. `detectNumbers` is not an option here, because `types` sets it.
      * With `false` all cells are text.
      */
@@ -50,7 +50,7 @@ const CR = 13
 const LF = 10
 
 const dateOnly = /^\d{4}-\d{2}-\d{2}$/
-const dateTime = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/
+const dateTime = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?$/
 
 function firstLineEnd(text: string): number {
     let inQuotes = false

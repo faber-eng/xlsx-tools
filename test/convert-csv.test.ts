@@ -98,7 +98,7 @@ test('csvToXlsx: typed cells and the header row', async () => {
 })
 
 test('csvToXlsx: text that Excel would change stays text', async () => {
-    const values = ['007', '12345678901234567', '123456789012', '+5', ' 12', '12 ', '1e5', '1,234', '2024-13-45', '1900-01-01', '2024-01-05T10:00:00Z', 'true', '0x1F', '1.', '.5', '--5']
+    const values = ['007', '12345678901234567', '123456789012', '+5', ' 12', '12 ', '1e5', '1,234', '2024-13-45', '1900-01-01', 'true', '0x1F', '1.', '.5', '--5']
     const csv = 'v\n' + values.map(value => `"${value}"`).join('\n') + '\n'
     const rows = await rowValues((await convert(csv)).bytes)
     for (let index = 0; index < values.length; index++) assert.equal(rows[index + 1][0], values[index], values[index])

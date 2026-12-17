@@ -1,4 +1,4 @@
-import { DateTimeZone } from './cell-values'
+import { DateTimeZone, isoOffsetMinutes } from './cell-values'
 
 const MILLISECONDS_PER_DAY = 86400000
 const SERIAL_OF_EPOCH_1900 = 25569
@@ -67,14 +67,12 @@ export function parseIsoDate(text: string, timeZone: DateTimeZone): Date | undef
     const match = isoDatePattern.exec(text.trim())
     if (!match) return undefined
     const [, year, month, day, hours, minutes, seconds, milliseconds, offset] = match
-    if (offset) {
-        const date = new Date(text.trim())
-        return Number.isNaN(date.getTime()) ? undefined : date
-    }
-    const utc = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day),
+    const offsetMinutes = offset ? isoOffsetMinutes(offset) : 0
+    if (offsetMinutes === undefined) return undefined
+    const wallClock = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day),
         Number(hours ?? 0), Number(minutes ?? 0), Number(seconds ?? 0), Number((milliseconds ?? '0').padEnd(3, '0'))))
-    if (Number.isNaN(utc.getTime()) || utc.getUTCMonth() !== Number(month) - 1) return undefined
-    return fromUtcParts(utc, timeZone)
+    if (Number.isNaN(wallClock.getTime()) || wallClock.getUTCMonth() !== Number(month) - 1) return undefined
+    return fromUtcParts(new Date(wallClock.getTime() - offsetMinutes * 60000), timeZone)
 }
 
 const excelIsoPattern = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?$/

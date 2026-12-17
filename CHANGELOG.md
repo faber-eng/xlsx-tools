@@ -19,6 +19,11 @@ Each version has these sections when they apply:
 ### Changed
 
 - The return type of `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` is now `ReadStream<T>`, which extends `AsyncGenerator<T, void, undefined>`. Code that uses these functions does not change.
+- `csvToXlsx` and `jsonToXlsx` with `types: true` now type a date and time with `Z` or an offset. Before, they kept it as text. The reader with `types: true` now gives a `Date` for such text in an HTML table or in tab-separated text. The `Date` has the UTC date and time of the text. Before, the cell was text. A cell of type `d` in an `.xlsx` file with `Z` or an offset also gives the UTC clock time now. `dateTimeZone` decides the `Date`, as for all other date cells. Before, it gave the exact instant.
+
+### Fixed
+
+- Date text with a `Z` or an offset (for example `2026-12-05T14:30:00Z` or `2026-12-05T14:30:00+02:00`) now gives the UTC date and time in the cell. This is also true when the computer has another time zone. Excel has no time zones, so the cell holds the UTC clock time. Before, the writer converted the instant to the local time of the computer when `dateTimeZone` was `'local'`. The cell then changed with the time zone of the computer. This applies to the type `date` or `datetime` of a column, a cell or a header, and to `types: true` of `csvToXlsx` and `jsonToXlsx`. A text with an invalid offset (for example `+24:00`) now stays text.
 
 ## 0.24.0 (2026-12-17)
 

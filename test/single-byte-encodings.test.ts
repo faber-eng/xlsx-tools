@@ -36,7 +36,9 @@ function standardDecoder(name: string): InstanceType<typeof TextDecoder> | undef
     return decoder.decode(ascii) === String.fromCharCode(...ascii) ? decoder : undefined
 }
 
-test('all 256 bytes of each encoding give the text of the Node.js TextDecoder', () => {
+const NODE_MAJOR = Number(process.versions.node.split('.')[0])
+
+test('all 256 bytes of each encoding give the text of the Node.js TextDecoder', { skip: NODE_MAJOR < 24 && 'the ICU of Node.js 22 does not follow the WHATWG tables' }, () => {
     const all = new Uint8Array(256)
     for (let byte = 0; byte < 256; byte++) all[byte] = byte
     for (const name of SINGLE_BYTE) {

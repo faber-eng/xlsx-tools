@@ -41,6 +41,8 @@ const FIX_IT = 'Open the file in Excel and save it as .xlsx.'
 export const NOT_WORKBOOK_MESSAGE =
     'The file is not a workbook. The reader opens .xlsx files, .xls files (Excel 97-2003), HTML tables, SpreadsheetML 2003 files and tab-separated text.'
 export const XML_NOT_SPREADSHEETML_MESSAGE = `The file is an XML file, but not a SpreadsheetML 2003 workbook. ${FIX_IT}`
+export const XLSX_WORKBOOK_PART_MESSAGE =
+    'The file is the workbook part (xl/workbook.xml) of an .xlsx file. It has no cells. Open the .xlsx file that contains it.'
 export const CSV_MESSAGE = 'The file is comma-separated or semicolon-separated text, not a workbook. Use csvToXlsx, or the command convert with --from csv.'
 
 export function removeTemporaryDirectory(directory: string): Promise<void> {
@@ -228,6 +230,11 @@ function firstElement(text: string): FirstElement | undefined {
     }
 }
 
+function isXlsxWorkbookPart(lowerText: string): boolean {
+    return !lowerText.includes('urn:schemas-microsoft-com:office:spreadsheet') &&
+        (lowerText.includes('schemas.openxmlformats.org/spreadsheetml/2006/main') || lowerText.includes('purl.oclc.org/ooxml/spreadsheetml/main'))
+}
+
 function headText(head: Buffer, encoding: TextEncoding | undefined, bomLength: number): string {
     const bytes = head.subarray(bomLength)
     if (encoding === 'utf16le' || encoding === 'utf16be') return decodeUtf16(bytes, encoding)
@@ -313,7 +320,10 @@ function textSource(head: Buffer, requested: TextEncoding | undefined): Detected
     if (window.charCodeAt(0) === 0x3c) {
         const element = firstElement(window)
         if (element !== undefined) {
-            if (element.name === 'workbook') format = 'spreadsheetml'
+            if (element.name === 'workbook') {
+                if (isXlsxWorkbookPart(lower)) throw new XlsxReadError('UNSUPPORTED', XLSX_WORKBOOK_PART_MESSAGE)
+                format = 'spreadsheetml'
+            }
             else if (HTML_ELEMENTS.has(element.name) || element.doctype === 'html') format = 'html'
         } else if (lower.includes('urn:schemas-microsoft-com:office:spreadsheet')) {
             format = 'spreadsheetml'

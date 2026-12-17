@@ -152,6 +152,14 @@ test('ss-prefixed Workbook root is spreadsheetml', () => {
     assert.equal(detectSource(Buffer.from('<ss:Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"/>')).format, 'spreadsheetml')
 })
 
+test('the workbook part of an .xlsx file fails with UNSUPPORTED', async () => {
+    for (const namespace of ['http://schemas.openxmlformats.org/spreadsheetml/2006/main', 'http://purl.oclc.org/ooxml/spreadsheetml/main']) {
+        const error = await failureOf(Buffer.from(`<?xml version="1.0"?>\n<workbook xmlns="${namespace}"><sheets><sheet name="A" sheetId="1"/></sheets></workbook>`))
+        assert.equal(error.code, 'UNSUPPORTED')
+        assert.match(error.message, /workbook part \(xl\/workbook\.xml\) of an \.xlsx file/)
+    }
+})
+
 test('other XML root fails with M-XML', async () => {
     const error = await failureOf(Buffer.from('<?xml version="1.0"?><data><item/></data>'))
     assert.equal(error.code, 'UNSUPPORTED')

@@ -14,6 +14,7 @@ import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
 import { XlsWorkbookReader } from './xls-reader'
 import { XlsxReadError } from './xlsx-read-error'
 import { MAX_SHEETS } from './workbook-limits'
+import { ReadStream, readStream } from './read-stream'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { columnName } from './xml'
 import { BufferByteSource, ByteSource, FileByteSource, StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
@@ -122,7 +123,8 @@ export type ReadObject<V extends ReadCellValue = CellValue> = Record<string, V |
 
 export type XlsxSource = string | Buffer | Uint8Array | Readable
 
-export interface XlsxWorkbook {
+/** The reader side of a workbook. The public `XlsxWorkbook` wraps it, so each stream has `toArray`. */
+export interface RawWorkbook {
     /** The file format that the reader found from the first bytes of the file. */
     readonly format: WorkbookFormat
     readonly sheets: readonly SheetInfo[]
@@ -134,6 +136,21 @@ export interface XlsxWorkbook {
     objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: false }): AsyncGenerator<ReadObject, void, undefined>
     objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
     objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): AsyncGenerator<ReadObject, void, undefined>
+    close(): Promise<void>
+}
+
+export interface XlsxWorkbook {
+    /** The file format that the reader found from the first bytes of the file. */
+    readonly format: WorkbookFormat
+    readonly sheets: readonly SheetInfo[]
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: true }): ReadStream<ReadRow<ReadCellValue>>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: false }): ReadStream<ReadRow>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: boolean }): ReadStream<ReadRow<ReadCellValue>>
+    rows(sheet?: string | number, options?: ReadOptions): ReadStream<ReadRow>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: true }): ReadStream<ReadObject<ReadCellValue>>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: false }): ReadStream<ReadObject>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): ReadStream<ReadObject<ReadCellValue>>
+    objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): ReadStream<ReadObject>
     close(): Promise<void>
 }
 
@@ -258,7 +275,7 @@ export function validateReadOptions(options: ReadOptions): number {
     return limit
 }
 
-class WorkbookReader implements XlsxWorkbook {
+class WorkbookReader implements RawWorkbook {
     readonly format = 'xlsx' as const
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
     private sharedStrings: Promise<SharedStringTable | undefined> | undefined
@@ -572,14 +589,14 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     const opened = await openSource(source, maxSourceBytes)
     try {
         const workbook = await openFormat(opened, budget, text, requested)
-        return maxCells === undefined ? workbook : new CellLimitedWorkbook(workbook, maxCells)
+        return new StreamingWorkbook(maxCells === undefined ? workbook : new CellLimitedWorkbook(workbook, maxCells))
     } catch (error) {
         await opened.dispose()
         throw error
     }
 }
 
-async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined, requested: TextEncoding | undefined): Promise<XlsxWorkbook> {
+async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined, requested: TextEncoding | undefined): Promise<RawWorkbook> {
     const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES), requested)
     switch (detected.format) {
         case 'xls': return await XlsWorkbookReader.open(opened, budget, text)
@@ -591,10 +608,42 @@ async function openFormat(opened: OpenedSource, budget: number | undefined, text
     return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory, text)
 }
 
-class CellLimitedWorkbook implements XlsxWorkbook {
+class StreamingWorkbook implements XlsxWorkbook {
+    constructor(private readonly inner: RawWorkbook) {}
+
+    get format(): WorkbookFormat {
+        return this.inner.format
+    }
+
+    get sheets(): readonly SheetInfo[] {
+        return this.inner.sheets
+    }
+
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: true }): ReadStream<ReadRow<ReadCellValue>>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: false }): ReadStream<ReadRow>
+    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: boolean }): ReadStream<ReadRow<ReadCellValue>>
+    rows(sheet?: string | number, options?: ReadOptions): ReadStream<ReadRow>
+    rows(sheet?: string | number, options?: ReadOptions & FormulaReadOptions): ReadStream<ReadRow<ReadCellValue>> {
+        return readStream(this.inner.rows(sheet, options))
+    }
+
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: true }): ReadStream<ReadObject<ReadCellValue>>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: false }): ReadStream<ReadObject>
+    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): ReadStream<ReadObject<ReadCellValue>>
+    objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): ReadStream<ReadObject>
+    objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number } & FormulaReadOptions): ReadStream<ReadObject<ReadCellValue>> {
+        return readStream(this.inner.objects(sheet, options))
+    }
+
+    close(): Promise<void> {
+        return this.inner.close()
+    }
+}
+
+class CellLimitedWorkbook implements RawWorkbook {
     private used = 0
 
-    constructor(private readonly inner: XlsxWorkbook, private readonly limit: number) {}
+    constructor(private readonly inner: RawWorkbook, private readonly limit: number) {}
 
     get format(): WorkbookFormat {
         return this.inner.format
@@ -641,12 +690,19 @@ class CellLimitedWorkbook implements XlsxWorkbook {
     }
 }
 
-/** Streams the rows of one sheet. The file closes when the loop ends, breaks or fails. With `formulas: true` a formula cell is a `FormulaValue`. */
-export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: true }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
-export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: false }): AsyncGenerator<ReadRow, void, undefined>
-export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: boolean }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
-export function readRows(source: XlsxSource, options?: ReadRowsOptions): AsyncGenerator<ReadRow, void, undefined>
-export async function* readRows(source: XlsxSource, options: ReadRowsOptions & FormulaReadOptions = {}): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
+/**
+ * Streams the rows of one sheet. The file closes when the loop ends, breaks or fails. With `formulas: true` a formula cell is a `FormulaValue`.
+ * Use `.toArray()` on the result to collect the rows in memory.
+ */
+export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: true }): ReadStream<ReadRow<ReadCellValue>>
+export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: false }): ReadStream<ReadRow>
+export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: boolean }): ReadStream<ReadRow<ReadCellValue>>
+export function readRows(source: XlsxSource, options?: ReadRowsOptions): ReadStream<ReadRow>
+export function readRows(source: XlsxSource, options: ReadRowsOptions & FormulaReadOptions = {}): ReadStream<ReadRow<ReadCellValue>> {
+    return readStream(streamRows(source, options))
+}
+
+async function* streamRows(source: XlsxSource, options: ReadRowsOptions & FormulaReadOptions): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
     const workbook = await openWorkbook(source, options)
     try {
         yield* workbook.rows(options.sheet, options)
@@ -655,12 +711,19 @@ export async function* readRows(source: XlsxSource, options: ReadRowsOptions & F
     }
 }
 
-/** Streams the rows of one sheet as objects. The keys come from the header row. With `formulas: true` a formula cell is a `FormulaValue`. */
-export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: true }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
-export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: false }): AsyncGenerator<ReadObject, void, undefined>
-export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: boolean }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
-export function readObjects(source: XlsxSource, options?: ReadObjectsOptions): AsyncGenerator<ReadObject, void, undefined>
-export async function* readObjects(source: XlsxSource, options: ReadObjectsOptions & FormulaReadOptions = {}): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined> {
+/**
+ * Streams the rows of one sheet as objects. The keys come from the header row. With `formulas: true` a formula cell is a `FormulaValue`.
+ * Use `.toArray()` on the result to collect the objects in memory.
+ */
+export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: true }): ReadStream<ReadObject<ReadCellValue>>
+export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: false }): ReadStream<ReadObject>
+export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: boolean }): ReadStream<ReadObject<ReadCellValue>>
+export function readObjects(source: XlsxSource, options?: ReadObjectsOptions): ReadStream<ReadObject>
+export function readObjects(source: XlsxSource, options: ReadObjectsOptions & FormulaReadOptions = {}): ReadStream<ReadObject<ReadCellValue>> {
+    return readStream(streamObjects(source, options))
+}
+
+async function* streamObjects(source: XlsxSource, options: ReadObjectsOptions & FormulaReadOptions): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined> {
     const workbook = await openWorkbook(source, options)
     try {
         yield* workbook.objects(options.sheet, options)

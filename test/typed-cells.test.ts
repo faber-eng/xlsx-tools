@@ -74,10 +74,10 @@ test('a header row after body rows starts new column types, so tables in one con
 })
 
 test('times with hours, minutes or seconds out of range stay text', () => {
-    assert.equal(parseDateText('2026-01-01T10:99:00', 'utc'), undefined)
-    assert.equal(parseDateText('2026-01-01T10:00:61', 'utc'), undefined)
-    assert.equal(parseDateText('2026-01-01T24:00:00', 'utc'), undefined)
-    assert.ok(Math.abs((parseDateText('2026-01-01T23:59:59', 'utc') ?? 0) - (46023 + 86399 / 86400)) < 1e-9)
+    assert.equal(parseDateText('2026-01-01T10:99:00'), undefined)
+    assert.equal(parseDateText('2026-01-01T10:00:61'), undefined)
+    assert.equal(parseDateText('2026-01-01T24:00:00'), undefined)
+    assert.ok(Math.abs((parseDateText('2026-01-01T23:59:59') ?? 0) - (46023 + 86399 / 86400)) < 1e-9)
 })
 
 test('detectNumbers keeps digit strings longer than 11 digits as text', () => {
@@ -98,11 +98,11 @@ test('the General format uses the default style entry', async () => {
 })
 
 test('dates become Excel serial numbers and dates before March 1900 stay text', () => {
-    assert.equal(parseDateText('2026-12-05', 'utc'), 46361)
-    assert.equal(parseDateText('2026-12-05T12:00:00', 'utc'), 46361.5)
-    assert.equal(parseDateText('2026-12-05T12:00:00Z', 'utc'), 46361.5)
-    assert.equal(parseDateText('1900-01-01', 'utc'), undefined)
-    assert.equal(parseDateText('05/12/2026', 'utc'), undefined)
+    assert.equal(parseDateText('2026-12-05'), 46361)
+    assert.equal(parseDateText('2026-12-05T12:00:00'), 46361.5)
+    assert.equal(parseDateText('2026-12-05T12:00:00Z'), 46361.5)
+    assert.equal(parseDateText('1900-01-01'), undefined)
+    assert.equal(parseDateText('05/12/2026'), undefined)
     assert.equal(dateToSerial(new Date(Date.UTC(2026, 11, 5)), 'utc'), 46361)
     assert.equal(dateToSerial(new Date(2026, 11, 5), 'local'), 46361)
     assert.equal(dateToSerial(new Date('invalid'), 'utc'), undefined)

@@ -27,7 +27,8 @@ export const MAX_DETECTED_DIGITS = 11
 
 const plainNumberPattern = /^-?(0|[1-9]\d*)(\.\d+)?$/
 const groupedNumberPattern = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/
-const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?(Z|[+-]\d{2}:?\d{2})?$/i
+const LAST_EXCEL_DATE = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
+const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
 
 const cellTypes: ReadonlySet<string> = new Set<CellType>(['text', 'number', 'date', 'datetime', 'boolean'])
 
@@ -55,13 +56,23 @@ export function parseNumberText(text: string): number | undefined {
     return parsePlainNumber(trimmed)
 }
 
-function serialFromParts(year: number, month: number, day: number, hours: number, minutes: number, seconds: number, milliseconds: number): number | undefined {
+export function isoOffsetMinutes(offset: string): number | undefined {
+    if (offset === 'Z' || offset === 'z') return 0
+    const digits = offset.substring(1).replace(':', '')
+    const hours = Number(digits.substring(0, 2))
+    const minutes = Number(digits.substring(2))
+    if (hours > 23 || minutes > 59) return undefined
+    return (offset.charCodeAt(0) === 45 ? -1 : 1) * (hours * 60 + minutes)
+}
+
+function serialFromParts(year: number, month: number, day: number, hours: number, minutes: number, seconds: number, milliseconds: number, offsetMinutes = 0): number | undefined {
     if (hours > 23 || minutes > 59 || seconds > 59) return undefined
     const time = Date.UTC(year, month, day, hours, minutes, seconds, milliseconds)
     const date = new Date(time)
     const partsAreValid = date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day
-    if (Number.isNaN(time) || !partsAreValid || time < FIRST_SAFE_EXCEL_DATE) return undefined
-    return time / MILLISECONDS_PER_DAY + EXCEL_EPOCH_OFFSET_DAYS
+    const utcTime = time - offsetMinutes * 60000
+    if (Number.isNaN(time) || !partsAreValid || utcTime < FIRST_SAFE_EXCEL_DATE || utcTime > LAST_EXCEL_DATE) return undefined
+    return utcTime / MILLISECONDS_PER_DAY + EXCEL_EPOCH_OFFSET_DAYS
 }
 
 export function dateToSerial(date: Date, timeZone: DateTimeZone): number | undefined {
@@ -74,14 +85,19 @@ export function dateToSerial(date: Date, timeZone: DateTimeZone): number | undef
         date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds())
 }
 
-export function parseDateText(text: string, timeZone: DateTimeZone): number | undefined {
+export function parseDateText(text: string): number | undefined {
     const trimmed = text.trim()
     const match = isoDatePattern.exec(trimmed)
     if (!match) return undefined
     const [, year, month, day, hours, minutes, seconds, milliseconds, offset] = match
-    if (offset) return dateToSerial(new Date(trimmed), timeZone)
+    let offsetMinutes = 0
+    if (offset) {
+        const parsed = isoOffsetMinutes(offset)
+        if (parsed === undefined) return undefined
+        offsetMinutes = parsed
+    }
     return serialFromParts(Number(year), Number(month) - 1, Number(day),
-        Number(hours ?? 0), Number(minutes ?? 0), Number(seconds ?? 0), Number((milliseconds ?? '0').padEnd(3, '0')))
+        Number(hours ?? 0), Number(minutes ?? 0), Number(seconds ?? 0), Number((milliseconds ?? '0').padEnd(3, '0')), offsetMinutes)
 }
 
 function parseBooleanText(text: string): boolean | undefined {
@@ -138,7 +154,7 @@ export function toGridCell(
         }
         case 'date':
         case 'datetime': {
-            const serial = parseDateText(value, timeZone)
+            const serial = parseDateText(value)
             if (serial === undefined) return { value, style }
             return dateCell(serial, style, effectiveType, columnFormat)
         }

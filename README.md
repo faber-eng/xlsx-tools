@@ -104,10 +104,11 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Dropdown lists | Yes, items or a formula | No | 255 characters of items, or `listFormula`. | [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists) |
 | Pictures | PNG, JPEG, GIF | Ignored | In a cell or on the sheet. 16 MiB for each picture. 100,000 in each workbook. | [Pictures](#pictures) |
 | Charts | Column, bar, line, pie | Ignored | 255 series. 64 charts on a sheet. No cached values. | [Charts](#charts) |
-| Many sheets | Yes, any tab order | Yes, by name or index | You write one sheet at a time. | [More than one sheet](#more-than-one-sheet) |
+| Many sheets | Yes, any tab order, also hidden sheets (`state`) | Yes, by name or index, with `state` | You write one sheet at a time. | [More than one sheet](#more-than-one-sheet) |
 | Sheet layout | Freeze rows, filter buttons, column widths, wrap, row height | No | The writer calculates widths from the first 1,000 rows. | [Sheet layout](#sheet-layout) |
 | Column width | Calculated from the content: wide characters count 2, the longest line, the text of the number format, the font size. A `colspan` cell does not count. `autoWidth: false` turns it off. `maxColumnWidth` sets the maximum. | No | 10 to 50 characters by default. Fixed widths always win. | [Column widths](#column-widths) |
 | Objects | `writeObjects` | `readObjects` | The keys come from the header row. | [Write objects](#write-objects) |
+| Small sheet in an array | No | `readRows(...).toArray()`, `readObjects(...).toArray()` | The whole sheet stays in memory. 100,000 rows by default (`maxRows`). | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | Outputs | A file, any `Writable` (HTTP response, S3), a `Buffer` | | | [Write a large table](#write-a-large-table) |
 | Limits for files from users | | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells` | All limits are off by default. Set them on a server. | [Read files from users](#read-files-from-users) |
 
@@ -172,22 +173,14 @@ for await (const order of readObjects('orders.xlsx', { sheet: 'Orders' })) {
 }
 ```
 
-A small sheet can go into memory, and a large sheet can stream. For example, put a small list of products into a `Map`, then stream the orders:
+`for await` gives one row at a time, so memory stays flat. For a small sheet, use `.toArray()`. It gives all rows in one array. Example:
 
 ```ts
-import { readObjects } from '@faber-eng/xlsx-tools'
-
-const priceBySku = new Map()
-for await (const product of readObjects('orders.xlsx', { sheet: 'Products' })) {
-    priceBySku.set(product.SKU, product.Price)
-}
-
-for await (const order of readObjects('orders.xlsx', { sheet: 'Orders' })) {
-    const price = priceBySku.get(order.SKU)
-}
+const products = await readObjects('orders.xlsx', { sheet: 'Products' }).toArray()
+const rows = await readRows('orders.xlsx', { sheet: 'Products' }).toArray({ maxRows: 5000 })
 ```
 
-Each call opens the file again. This is good for a path or a `Buffer`. For a stream, such as an upload, use [`openWorkbook`](#read-files): it reads the stream one time and gives each sheet.
+`.toArray()` keeps the whole sheet in memory. It stops at 100,000 rows with an `XlsxReadError` with the code `LIMIT`. Set `maxRows` to change the limit. To use a small sheet as a lookup table for a large sheet, see [A small lookup sheet and a large data sheet](#a-small-lookup-sheet-and-a-large-data-sheet).
 
 ### Convert
 
@@ -299,6 +292,9 @@ Rules:
 - If you call `addSheet` before the first row, it names the first sheet.
 - A `rowspan` that is open at `addSheet` stops at the last row of its sheet.
 - An error in `addSheet`, for example a name that is already used, stops the export and removes the partial file.
+- **Hidden sheets.** Set `state` in `addSheet` to `'hidden'` or `'veryHidden'`. The default is `'visible'`. A hidden sheet shows in the Excel menu "Unhide". A very hidden sheet shows only in the VBA editor. For the first sheet, set `sheetState` in `createXlsxWriter`. The values are the same as the `state` of `sheets` in the reader, so `openWorkbook` reads them back.
+- At least one sheet must stay visible. If all sheets are hidden, `end()` throws an `Error` and removes the partial file. When the first tab is not visible, the writer sets `activeTab` and `firstSheet` of the workbook view to the first visible tab. Excel then opens on a visible sheet.
+- A hidden sheet is a good place for the data of a chart or for a lookup list. A chart can use the data of a hidden sheet.
 
 To export more than 1,048,576 rows into one file, start a new sheet before the limit. Use `remainingRows`. See [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets).
 
@@ -383,7 +379,7 @@ Types:
 |---|---|---|
 | `number` | `1234.5`, `-3`, `1,299.50` | `<td>1,299.50</td>` |
 | `date` | `2026-12-05`, or ISO 8601 with a time | `<td>2026-12-05</td>` |
-| `datetime` | `2026-12-05 14:30`, `2026-12-05T14:30:00Z` | `<td>2026-12-05T14:30:00Z</td>` |
+| `datetime` | `2026-12-05 14:30`, `2026-12-05T14:30:00Z`, `2026-12-05T14:30:00+02:00` | `<td>2026-12-05T14:30:00Z</td>` |
 | `boolean` | `true`, `false`, `yes`, `no`, `1`, `0` | `<td>yes</td>` |
 | `text` | All text. Use it for IDs such as `007`. | `<td data-type="text">007</td>` |
 
@@ -395,6 +391,7 @@ Rules:
 - **A header row** is a row from `writeHeader`, or a row with only `<th>` cells. Header cells keep their own text. A header row after body rows starts new column types, for example in the second table of one `convert` call.
 - **`1,234` is the number 1234.** A `,` is a group separator of three digits.
 - **Dates before 1 March 1900 stay text.** Excel shows these dates incorrectly.
+- **A `Z` or an offset gives the UTC time.** Excel has no time zones. A text that ends in `Z` or has an offset such as `+05:30` becomes the UTC date and time. The cell for `2026-12-05T14:30:00+02:00` holds 12:30. The time zone of the computer has no effect on this value. Text with no `Z` and no offset is the wall-clock time as you write it.
 - **Formats** are Excel number formats, for example `0.00%`, `#,##0`, `"Rp" #,##0`, `yyyy-mm-dd hh:mm`. In an attribute, write `"` as `&quot;`. A date without a format gets `yyyy-mm-dd`. A date and time without a format gets `yyyy-mm-dd hh:mm:ss`.
 
 Options: `detectNumbers` and `dateTimeZone`. See [createXlsxWriter](#createxlsxwriteroutput-options).
@@ -690,16 +687,61 @@ try {
 The signatures:
 
 ```ts
-readRows(source: XlsxSource, options?: ReadRowsOptions): AsyncGenerator<ReadRow>
-readObjects(source: XlsxSource, options?: ReadObjectsOptions): AsyncGenerator<ReadObject>
+readRows(source: XlsxSource, options?: ReadRowsOptions): ReadStream<ReadRow>
+readObjects(source: XlsxSource, options?: ReadObjectsOptions): ReadStream<ReadObject>
 openWorkbook(source: XlsxSource, options?: OpenWorkbookOptions): Promise<XlsxWorkbook>
+
+interface ReadStream<T> extends AsyncGenerator<T, void, undefined> {
+    toArray(options?: { maxRows?: number }): Promise<T[]>
+}
 ```
+
+A `ReadStream` is an async generator. `for await`, `next()` and `[Symbol.asyncIterator]()` work as before. `workbook.rows()` and `workbook.objects()` also give a `ReadStream`.
 
 `source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
 
 The reader finds the format from the first bytes of the file, not from its name. A file with the wrong extension works. `workbook.format` is `'xlsx'`, `'xls'`, `'html'`, `'spreadsheetml'` or `'tsv'`. `'xls'` means Excel 97-2003 (BIFF8). See [Read an .xls file](#read-an-xls-file) and [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text).
 
-A `break`, a `return` or an error closes the file and all streams. Use `for await`. Do not put all rows into one array, because then memory grows with the file.
+A `break`, a `return` or an error closes the file and all streams. Use `for await` for a large sheet. Do not put all rows of a large sheet into one array, because then memory grows with the file.
+
+#### Collect a small sheet with toArray
+
+`.toArray()` reads the sheet to the end and gives all rows in an array. `readRows(...).toArray()` gives `ReadRow[]`. `readObjects(...).toArray()` gives `ReadObject[]`. The same method is on `workbook.rows()` and `workbook.objects()`.
+
+```ts
+const products = await readObjects('orders.xlsx', { sheet: 'Products' }).toArray()
+const rows = await readRows('orders.xlsx', { sheet: 'Products' }).toArray({ maxRows: 5000 })
+```
+
+- **Memory.** The whole sheet stays in memory. The array holds one object for each row, and each row holds its cells. Memory grows with the size of the sheet. Use `.toArray()` only for a sheet that you know is small.
+- **Limit.** `maxRows` is 100,000 by default. It must be a whole number from 1 to 1,048,576. Another value is a `TypeError`.
+- **Past the limit.** The reader stops at once and closes the source. It does not read the rest of the file. It throws an `XlsxReadError` with the code `LIMIT`. The message tells you to set a higher `maxRows` or to use `for await`.
+- **Close.** `.toArray()` closes the file when it ends and when the read fails, as `for await` does. A bad `maxRows` causes the `TypeError` before the reader opens the source. Then the reader does not close a stream that you give it, so close the stream yourself.
+
+#### A small lookup sheet and a large data sheet
+
+A workbook can have a small sheet of prices and a large sheet of orders. Put the small sheet into a `Map` with `.toArray()`. Then stream the large sheet from the same open workbook. `openWorkbook` reads a stream source one time, so this also works for an upload.
+
+```ts
+import { openWorkbook } from '@faber-eng/xlsx-tools'
+
+const workbook = await openWorkbook(upload)
+try {
+    const priceBySku = new Map()
+    const products = await workbook.objects('Products').toArray()
+    for (let index = 0; index < products.length; index++) {
+        priceBySku.set(products[index].SKU, products[index].Price)
+    }
+
+    for await (const order of workbook.objects('Orders')) {
+        const price = priceBySku.get(order.SKU)
+    }
+} finally {
+    await workbook.close()
+}
+```
+
+The `Products` sheet is in memory. The `Orders` sheet streams, one row at a time.
 
 `type` is `'worksheet'`, `'chartsheet'` or `'other'`. Only a worksheet has rows. `'other'` is a macro sheet, a dialog sheet or a sheet with no part in the file. `rows()` of a sheet that is not a worksheet causes `UNSUPPORTED`. To read all sheets, skip the sheets that are not worksheets. Without a `sheet` option, the reader reads the first worksheet.
 
@@ -769,7 +811,7 @@ These formats have no cell types, so the reader gives types with these rules, in
 4. The format `@` in `mso-number-format` gives the text. The inline `style` wins over the class, and the class wins over the `td` and `th` rule. The property `vnd.ms-excel.numberformat` works too.
 5. `TRUE` and `FALSE` (exactly) give a `boolean`.
 6. Plain numbers (`12`, `-0.5`, `1,234.56`) with 11 digits at most give a `number`. These stay text: `007`, `00.5`, `0012345678901234`, a number with 12 or more digits, `1.234,56`, `(1,234.56)`, `Rp 1.000`, `12%` and `1.2346E+12`.
-7. `yyyy-mm-dd` and `yyyy-mm-dd hh:mm[:ss[.fff]]` give a `Date` (see `dateTimeZone`). `dd/mm/yyyy` stays text, because it is not clear.
+7. `yyyy-mm-dd` and `yyyy-mm-dd hh:mm[:ss[.fff]]` give a `Date` (see `dateTimeZone`). A time that ends in `Z` or has an offset (`+05:30`) gives the UTC date and time, in the same way. `dd/mm/yyyy` stays text, because it is not clear.
 8. Else the text.
 
 #### Read formulas
@@ -906,7 +948,7 @@ jsonToXlsx(source: XlsxSource, destination: string | Writable, options?: JsonToX
 xlsToXlsx(source: XlsxSource, destination: string | Writable, options?: XlsToXlsxOptions): Promise<XlsxWriteResult>
 ```
 
-`xlsxToCsv` and `xlsxToJson` also read `.xls` files, HTML tables, SpreadsheetML 2003 files and tab-separated text. The reader finds the format from the first bytes. They take the read option `types`.
+`xlsxToCsv` and `xlsxToJson` also read `.xls` files, HTML tables, SpreadsheetML 2003 files and tab-separated text. The reader finds the format from the first bytes. They take the read option `types`. `sheet` in the result is the name of the sheet that the function read. Without the `sheet` option, this is the first worksheet, also when a chart sheet comes first.
 
 `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. With a `Writable`, the functions wait for `drain` and then end the stream. On an error, they remove the partial file or destroy the stream with the error. The output opens at the first row. A missing or bad input does not replace an existing output file.
 
@@ -927,7 +969,7 @@ The keys keep the order of the header. A key such as `"2024"` does not move to t
 #### From CSV to .xlsx
 
 - The parser follows RFC 4180: quoted fields, `""`, CR, LF and CRLF line ends, and line ends inside quotes. A character after a closing quote becomes text (`"ab"cd` is `abcd`).
-- **Types.** With `types: true`, the writer rules for `detectNumbers` apply: a plain number such as `12`, `-0.5` or `9.99` becomes a number. These stay text, because Excel would change them: `007` (leading zeros), a number with more than 11 digits, `+5`, a number with spaces, `1e5` and `1,234`. A text of the form `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS[.mmm]]` becomes a date, in `dateTimeZone`, when it is a real date from 1900-03-01. Only `TRUE` and `FALSE` become booleans.
+- **Types.** With `types: true`, the writer rules for `detectNumbers` apply: a plain number such as `12`, `-0.5` or `9.99` becomes a number. These stay text, because Excel would change them: `007` (leading zeros), a number with more than 11 digits, `+5`, a number with spaces, `1e5` and `1,234`. A text of the form `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS[.mmm]]` becomes a date, in `dateTimeZone`, when it is a real date from 1900-03-01. A time that ends in `Z` or has an offset (`+05:30`) becomes the UTC date and time. Excel has no time zones, so the file holds the UTC clock time. Only `TRUE` and `FALSE` become booleans.
 - A text that starts with `=` is always text, never a formula.
 - **Encoding.** `encoding` takes the labels of the [Text encodings](#text-encodings) table, for example `'shift_jis'`, `'windows-1251'` or `'iso-8859-2'`. A UTF-8, UTF-16LE or UTF-16BE byte order mark wins over `encoding`, and the function removes it. `'latin1'` means windows-1252, as in the reader: the byte 0x80 is the euro sign. A multi-byte character can split between two blocks of the file, and the decoder handles it. A label that the function does not know is a `ConvertError` with the code `BAD_OPTION`.
 
@@ -989,6 +1031,7 @@ The options and the exit codes are in [Command line options](#command-line-optio
 | `formula`, `link`, `image` | Function | Make the values of a formula, a link and a picture for `writeObjects`. | [Write objects](#write-objects) |
 | `FormulaValue` | Class | A formula cell that the reader gives with `formulas: true`. | [Read formulas](#read-formulas) |
 | `readRows`, `readObjects`, `openWorkbook` | Function | Read a workbook file row by row. | [Read files](#read-files) |
+| `ReadStream`, `ToArrayOptions` | Type | The result of `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()`. It is async-iterable and has `toArray({ maxRows })`. | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | `xlsxToCsv`, `xlsxToJson`, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx` | Function | Convert files with streams. | [Convert files](#convert-files) |
 | `XlsxReadError`, `ConvertError`, `ImageError`, `ChartError`, `SheetRowLimitError`, `WorkbookLimitError` | Class | The errors of the library. | [Errors](#errors) |
 | `EXCEL_MAX_ROWS` | Constant | 1,048,576, the number of rows in one sheet. | [Limits](#limits) |
@@ -1008,6 +1051,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | Option | Default | What it does |
 |---|---|---|
 | `sheetName` | `"Sheet1"` | The name of the first sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
+| `sheetState` | `'visible'` | The state of the first sheet: `'visible'`, `'hidden'` or `'veryHidden'`. The same values as `state` in `addSheet` and in `sheets` of the reader. |
 | `columnWidths` | none | The width of each column of the first sheet, in characters, from column A. For example `[8, 40]`. Each width is more than 0 and not more than 255. With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width. |
 | `columns`, `freezeRows`, `autoFilter`, `maxRowHeight` | none | See [Sheet layout options](#sheet-layout-options). |
 | `autoWidth`, `maxColumnWidth` | unset, `50` | See [Sheet layout options](#sheet-layout-options) and [Column widths](#column-widths). |
@@ -1016,7 +1060,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
 | `detectNumbers` | `false` | Converts plain number text such as `1234.5` in body cells to numbers. Text with a leading zero (`007`) or more than 11 digits, for example a phone number, stays text. See [Numbers and dates](#numbers-and-dates). |
-| `dateTimeZone` | `"local"` | The time zone for a `Date` object, and for date text with an offset such as `Z`. Use `"utc"` to keep UTC times. |
+| `dateTimeZone` | `"local"` | The time zone for a `Date` object. Use `"utc"` to keep UTC times. Date text with `Z` or an offset always gives the UTC time, and this option has no effect on it. |
 | `tempDir` | the temporary folder of the system | The folder for the temporary picture files. The writer makes no temporary file for a workbook without pictures. |
 | `resolveImage` | none | A function that gives the source for an HTML `<img>` that is not a `data:` URI. It gets the `src`. It returns a source, or nothing to skip the image. See [HTML images](#html-images). |
 | `onImageError` | `'skip'` | `'skip'` skips a bad image. `'error'` stops the export with an `ImageError`. |
@@ -1025,7 +1069,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `maxImageFiles` | see [Limits](#limits) | The different images in the workbook. |
 | `maxImageTotalBytes` | see [Limits](#limits) | The bytes of the different images. |
 
-`detectNumbers` and `dateTimeZone` also work in `convert`, `convertToFile`, `convertToBuffer`, `convertStream` and `createStreamProcessor`.
+`detectNumbers`, `dateTimeZone`, `autoWidth` and `maxColumnWidth` also work in `convert`, `convertToFile`, `convertToBuffer`, `convertStream` and `createStreamProcessor`. These functions have no fixed widths, so `autoWidth: true` is the same as no value.
 
 | Method or property | What it does |
 |---|---|
@@ -1050,6 +1094,7 @@ Completes the open sheet and starts a new sheet. See [More than one sheet](#more
 | Option | Default | What it does |
 |---|---|---|
 | `position` | after the last tab | The tab position, from 0. `0` puts the tab first. |
+| `state` | `'visible'` | `'visible'`, `'hidden'` or `'veryHidden'`. At least one sheet must stay visible. Another value is an `Error`. |
 | `columnWidths`, `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `autoWidth`, `maxColumnWidth` | none | The layout of this sheet. See [Sheet layout](#sheet-layout). |
 | `expectedRows` | none | The number of data rows that you expect in this sheet. If the rows do not fit, the export stops. |
 
@@ -1074,7 +1119,7 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 | `value` | The value: `string`, `number`, `boolean`, `Date`, `null`, or a `FormulaValue`. A `FormulaValue` writes a live formula with its saved result. Use it without `formula`. |
 | `type` | The type of the value. In a header row, the type applies to the column. See [Numbers and dates](#numbers-and-dates). |
 | `colspan`, `rowspan` | The number of columns and rows to merge. See [Merged cells](#merged-cells). |
-| `style` | The style of the cell, for example `{ numberFormat: '#,##0.00' }`. See [Styles](#styles). |
+| `style` | The style of the cell, for example `{ numberFormat: '#,##0.00' }`. See [Styles](#styles). `verticalAlign` must be `top`, `center` or `bottom`. Another value is an `Error`. |
 | `formula` | An Excel formula, with or without the leading `=`. `value` is the saved result. |
 | `link` | A link target: `http`, `https`, `mailto`, `ftp`, `file`, or `#Sheet2!A1` for a cell. |
 | `list` | In a header cell: the items of a dropdown list for the data rows of the column. |
@@ -1123,9 +1168,9 @@ await processor.finalize()
 - Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
 - If your data source fails, call `await processor.abort(error)`. It closes the file and removes it.
 
-Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`.
+Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`.
 
-The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers` and `dateTimeZone`.
+The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth` and `maxColumnWidth`.
 
 #### Other ways to import
 
@@ -1240,7 +1285,7 @@ Options: all writer options (but not `detectNumbers`) and these:
 |---|---|---|
 | `format` | `'auto'` | `'array'` (`[{...},{...}]`), `'ndjson'`, or `'auto'`: a first byte `[` means an array. |
 | `objectColumns` | the keys of the first object | `writeObjects` columns: `key`, `header`, `type`, `format`, `style`, `list`. |
-| `types` | `false` | JSON has its own types, so a string stays text. With `true`, a number in a string becomes a number (`007` stays text), and a column whose first value looks like a date gets the date type. |
+| `types` | `false` | JSON has its own types, so a string stays text. With `true`, a number in a string becomes a number (`007` stays text), and a column whose first value looks like a date gets the date type. A time that ends in `Z` or has an offset gives the UTC date and time. |
 | `maxRecordBytes` | 16,777,216 | The most bytes of one object. |
 | `extraKeys` | `'error'` | `'error'` or `'ignore'`. What to do with a key that the first object does not have. It has an effect only when you do not set `objectColumns`. |
 | `sheetOverflow` | `'error'` | The same as for CSV. |
@@ -1315,7 +1360,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Writer** | | | |
 | | `SheetRowLimitError` | More rows than the sheet holds. | Start a new sheet with `addSheet` before the limit. For the conversions, set `sheetOverflow: 'newSheet'`. |
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
-| | `Error` | A value past an Excel limit, or a bad `autoWidth` or `maxColumnWidth`. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
+| | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
 The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage error).
 
@@ -1361,6 +1406,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Temporary UTF-8 file of transcoded text | 3 times the source size, plus 3 bytes. About 1.5 times for Japanese, Chinese and Korean text. | fixed | |
 | Text given out | no limit | `maxTextChars` | `LIMIT` |
 | Cell slots given out | no limit | `maxCells` | `LIMIT` |
+| Rows that `toArray()` collects | 100,000 | `maxRows` of `toArray` (1 to 1,048,576) | `LIMIT`, and the reader closes the source |
 | Shared strings | 256 MiB | `maxSharedStringBytes` | `LIMIT` |
 | Cell styles, number formats | 1,000,000, 65,536 | fixed | `LIMIT` |
 | Sheets, relationships | 4,096, 8,192 | fixed | `LIMIT` |

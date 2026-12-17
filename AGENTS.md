@@ -44,6 +44,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/css-style.ts` | Reads the `style` and `class` attributes. |
 | `src/html-template.ts` | The `html` template function and `escapeHtml`. |
 | `src/byte-sink.ts` | Outputs: file, `Writable`, buffer. |
+| `src/read-stream.ts` | `ReadStream` and `readStream`: adds `toArray({ maxRows })` to an async generator. Used by `readRows`, `readObjects` and the `XlsxWorkbook` returned by `openWorkbook`. |
 | `src/xlsx-reader.ts` | The reader API: `readRows`, `readObjects`, `openWorkbook`. Finds the format from the first bytes. Finds the `.xlsx` parts through the relationships. |
 | `src/workbook-source.ts` | `openSource` (makes the temporary file for a `Readable`), `detectSource` and `detectFormat`. Finds the format and the text encoding from the first 64 KiB. |
 | `src/random-access.ts` | `RandomAccess` with one file handle (`FileRandomAccess`) or a buffer (`BufferRandomAccess`). |

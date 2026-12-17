@@ -8,7 +8,7 @@ import { eightBit, openTextFile, TextFile } from './text-file'
 import { rangeChunks, TextReadBudget } from './text-range'
 import type { DetectedSource, OpenedSource } from './workbook-source'
 import { XlsxReadError } from './xlsx-read-error'
-import { ReadObject, ReadOptions, ReadRow, SheetInfo, XlsxWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions } from './xlsx-reader'
+import { ReadObject, ReadOptions, ReadRow, SheetInfo, RawWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions } from './xlsx-reader'
 import type { StreamRegistry } from './zip-reader'
 
 export const FRAMES_MESSAGE =
@@ -78,7 +78,7 @@ function grown(source: Float64Array): Float64Array {
 }
 
 /** Reads the `<table>` elements of an HTML file. Each table is one sheet. A pre-pass finds the byte range of each table. */
-export class HtmlWorkbookReader implements XlsxWorkbook {
+export class HtmlWorkbookReader implements RawWorkbook {
     readonly format = 'html' as const
     readonly sheets: readonly SheetInfo[]
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }

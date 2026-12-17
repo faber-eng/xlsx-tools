@@ -9,7 +9,7 @@ import { XlsxSource } from './xlsx-reader'
 import { BATCH_CELLS, BATCH_CHARS, BATCH_VALUES } from './workbook-writer'
 import { ObjectColumn, XlsxWriteResult, XlsxWriterOptions, objectHeaderRow } from './xlsx-writer'
 
-export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers'> {
+export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState'> {
     /** `'array'` is one JSON array of objects. `'ndjson'` is one object on each line. `'auto'` reads the first byte that is not a space: `[` means an array. The default is `'auto'`. */
     format?: 'auto' | 'array' | 'ndjson'
     /**
@@ -24,7 +24,7 @@ export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumber
     extraKeys?: 'error' | 'ignore'
     /**
      * Types text: a number in a string becomes a number (the `detectNumbers` rules, so `007` stays text), and a column whose first value looks like
-     * `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` gets the date type. JSON has its own types, so the default is false and a string stays text.
+     * `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` gets the date type. A time that ends in `Z` or has an offset becomes the UTC date and time. JSON has its own types, so the default is false and a string stays text.
      */
     types?: boolean
     /** The size limit for one object, in bytes of UTF-8. The default is 16,777,216 (16 MiB). */
@@ -35,7 +35,7 @@ export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumber
 
 const ROWS_PER_BATCH = 256
 const dateOnly = /^\d{4}-\d{2}-\d{2}$/
-const dateTime = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/
+const dateTime = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?$/
 
 function checkFormat(format: unknown): JsonFormat | 'auto' {
     if (format === undefined) return 'auto'

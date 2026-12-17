@@ -12,8 +12,9 @@ import { AddChartOptions, ChartError, resolveChart } from './chart-types'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
 import {
-    BATCH_CELLS, ColumnOptions, EXCEL_MAX_ROWS, SheetLayoutOptions, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetLayout, assertSheetName
+    BATCH_CELLS, ColumnOptions, EXCEL_MAX_ROWS, SheetLayoutOptions, SheetRowLimitError, SheetSummary, WorkbookStreamWriter, assertSheetLayout, assertSheetName, assertSheetState
 } from './workbook-writer'
+import type { SheetState } from './xlsx-reader'
 
 export type { ColumnOptions }
 
@@ -44,6 +45,12 @@ export interface SheetLayout {
 export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, ImageOptions {
     /** The name of the sheet. The default is "Sheet1". */
     sheetName?: string
+    /**
+     * The state of the first sheet: `'visible'`, `'hidden'` or `'veryHidden'`. The default is `'visible'`.
+     * A hidden sheet shows in the Excel menu "Unhide". A very hidden sheet shows only in the VBA editor.
+     * At least one sheet must stay visible. If you use `addSheet` before the first row, `addSheet` names the first sheet, and its `state` has priority.
+     */
+    sheetState?: SheetState
     /** The number of rows that the writer uses to calculate the column widths. The default is 1000. */
     widthSampleRows?: number
     /** The number of data rows that you expect. If this number is more than the sheet limit, the writer fails before it writes data. */
@@ -82,6 +89,8 @@ export interface AddImageOptions {
 }
 
 export interface AddSheetOptions extends SheetLayout {
+    /** The state of the sheet: `'visible'`, `'hidden'` or `'veryHidden'`. The default is `'visible'`. At least one sheet must stay visible, or `end()` throws an `Error`. */
+    state?: SheetState
     /** The tab position, from 0. The default is after the last tab. */
     position?: number
     /** The number of data rows that you expect in this sheet. If this number is more than the sheet limit, the export stops. */
@@ -398,13 +407,14 @@ class StreamingXlsxWriter implements XlsxWriter {
         await this.guard(async () => {
             if (this.closed) throw new Error('The writer is closed')
             assertExpectedRows(options.expectedRows, this.maxRows)
+            assertSheetState(options.state)
             const finishedName = this.writer.openSheetName
             if (finishedName !== undefined && (this.openKeys.columns.size > 0 || this.openKeys.incomplete)) this.closedKeys.set(finishedName, this.openKeys)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
             await this.writer.completeSheet()
             const layout = sheetLayout(options, namesFirstSheet ? this.options : undefined)
-            this.writer.startSheet(name, { ...layout, position: options.position })
+            this.writer.startSheet(name, { ...layout, position: options.position, state: options.state ?? (namesFirstSheet ? this.options.sheetState : undefined) })
             this.layout = new TableLayout(this.writer, this.options)
             this.headerWritten = false
             this.dataWritten = false
@@ -491,6 +501,7 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     const maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
     assertExpectedRows(options.expectedRows, maxRows)
     if (options.sheetName !== undefined) assertSheetName(options.sheetName)
+    assertSheetState(options.sheetState)
     assertSheetLayout(options)
     resolveImageOptions(options)
     const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)

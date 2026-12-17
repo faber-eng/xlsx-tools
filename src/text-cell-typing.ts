@@ -17,7 +17,7 @@ export interface TextTyping {
     dateTimeZone: DateTimeZone
 }
 
-const isoDatePattern = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)?$/
+const isoDatePattern = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
 
 function numberFromHint(value: string, text: string | null): number | undefined {
     const source = value.length > 0 ? value : text === null ? '' : text.replace(/(\d),(?=\d)/g, '$1')

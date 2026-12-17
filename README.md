@@ -1549,7 +1549,7 @@ Bun runs this library without changes.
 Read these results with care:
 
 - When writing, `exceljs` uses about the same time and CPU as this library. The difference is in the memory: for 1,000,000 rows, 3 to 7 times less with this library.
-- When reading, this library uses 2 to 7 times less CPU time than the `exceljs` streaming reader.
+- When reading, this library uses 1.8 to 7 times less CPU time than the `exceljs` streaming reader.
 - `exceljs` can do more than this library, for example formulas, images and data validation.
 - The data is simple. Your results can be different.
 

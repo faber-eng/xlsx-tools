@@ -26,3 +26,4 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [Roadmap order: reader before more formats](memory/2026-12-14-roadmap-order.md) — Export gaps, then a streaming reader, conversion and an `.xls` reader. No `.xls` writer and no MCP server.
 - [Merged cells have a packed list and a limit](memory/2026-12-14-packed-merges.md) — 12 bytes per merged cell, 1,048,576 per sheet, error past the limit.
 - [One inflate limit and dropdown lists from a formula](memory/2026-12-14-inflate-budget-list-formula.md) — `maxUncompressedBytes` counts real bytes for all entries, default no limit. `listFormula` keeps the formula as it is.
+- [Sheet type and real-file tests](memory/2026-12-17-sheet-type-and-real-file-tests.md) — `sheets` items have a `type`; the reader reads the first worksheet by default; results of the test with 850 real files.

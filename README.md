@@ -948,7 +948,7 @@ jsonToXlsx(source: XlsxSource, destination: string | Writable, options?: JsonToX
 xlsToXlsx(source: XlsxSource, destination: string | Writable, options?: XlsToXlsxOptions): Promise<XlsxWriteResult>
 ```
 
-`xlsxToCsv` and `xlsxToJson` also read `.xls` files, HTML tables, SpreadsheetML 2003 files and tab-separated text. The reader finds the format from the first bytes. They take the read option `types`.
+`xlsxToCsv` and `xlsxToJson` also read `.xls` files, HTML tables, SpreadsheetML 2003 files and tab-separated text. The reader finds the format from the first bytes. They take the read option `types`. `sheet` in the result is the name of the sheet that the function read. Without the `sheet` option, this is the first worksheet, also when a chart sheet comes first.
 
 `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. With a `Writable`, the functions wait for `drain` and then end the stream. On an error, they remove the partial file or destroy the stream with the error. The output opens at the first row. A missing or bad input does not replace an existing output file.
 
@@ -1069,7 +1069,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `maxImageFiles` | see [Limits](#limits) | The different images in the workbook. |
 | `maxImageTotalBytes` | see [Limits](#limits) | The bytes of the different images. |
 
-`detectNumbers` and `dateTimeZone` also work in `convert`, `convertToFile`, `convertToBuffer`, `convertStream` and `createStreamProcessor`.
+`detectNumbers`, `dateTimeZone`, `autoWidth` and `maxColumnWidth` also work in `convert`, `convertToFile`, `convertToBuffer`, `convertStream` and `createStreamProcessor`. These functions have no fixed widths, so `autoWidth: true` is the same as no value.
 
 | Method or property | What it does |
 |---|---|
@@ -1119,7 +1119,7 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 | `value` | The value: `string`, `number`, `boolean`, `Date`, `null`, or a `FormulaValue`. A `FormulaValue` writes a live formula with its saved result. Use it without `formula`. |
 | `type` | The type of the value. In a header row, the type applies to the column. See [Numbers and dates](#numbers-and-dates). |
 | `colspan`, `rowspan` | The number of columns and rows to merge. See [Merged cells](#merged-cells). |
-| `style` | The style of the cell, for example `{ numberFormat: '#,##0.00' }`. See [Styles](#styles). |
+| `style` | The style of the cell, for example `{ numberFormat: '#,##0.00' }`. See [Styles](#styles). `verticalAlign` must be `top`, `center` or `bottom`. Another value is an `Error`. |
 | `formula` | An Excel formula, with or without the leading `=`. `value` is the saved result. |
 | `link` | A link target: `http`, `https`, `mailto`, `ftp`, `file`, or `#Sheet2!A1` for a cell. |
 | `list` | In a header cell: the items of a dropdown list for the data rows of the column. |
@@ -1168,9 +1168,9 @@ await processor.finalize()
 - Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
 - If your data source fails, call `await processor.abort(error)`. It closes the file and removes it.
 
-Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`.
+Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`.
 
-The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers` and `dateTimeZone`.
+The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth` and `maxColumnWidth`.
 
 #### Other ways to import
 
@@ -1360,7 +1360,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Writer** | | | |
 | | `SheetRowLimitError` | More rows than the sheet holds. | Start a new sheet with `addSheet` before the limit. For the conversions, set `sheetOverflow: 'newSheet'`. |
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
-| | `Error` | A value past an Excel limit, or a bad `autoWidth` or `maxColumnWidth`. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
+| | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
 The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage error).
 

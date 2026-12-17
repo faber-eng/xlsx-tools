@@ -2,6 +2,7 @@ import { escapeXml } from './xml'
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'none'
 export type VerticalAlign = 'top' | 'center' | 'bottom'
+export const VERTICAL_ALIGNS: readonly string[] = ['top', 'center', 'bottom']
 
 export interface CellStyle {
     /** The fill color, for example `#FFFF00`. With no value, `none` or `transparent`, the cell has no fill and Excel shows its gridlines. */
@@ -124,6 +125,9 @@ export class StyleRegistry {
         const cached = this.indexByStyleKey.get(key)
         if (cached !== undefined) return cached
 
+        if (style?.verticalAlign !== undefined && !VERTICAL_ALIGNS.includes(style.verticalAlign)) {
+            throw new Error('Cell style: verticalAlign must be "top", "center" or "bottom"')
+        }
         const fontId = this.fonts.indexOf(fontXml(style))
         const fillId = this.fills.indexOf(fillXml(style))
         const borderId = this.borders.indexOf(borderXml(style))

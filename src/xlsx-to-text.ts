@@ -3,7 +3,7 @@ import { CellValue } from './cell-values'
 import { ConvertError } from './convert-error'
 import { TextOutput, assertDestination } from './text-output'
 import { CsvFieldWriter, jsonValueText } from './value-text'
-import { KeyedRow, OpenWorkbookOptions, ReadOptions, XlsxSource, XlsxWorkbook, keyedRows, openWorkbook } from './xlsx-reader'
+import { KeyedRow, OpenWorkbookOptions, ReadOptions, XlsxSource, XlsxWorkbook, keyedRows, openWorkbook, resolveSheetIndex } from './xlsx-reader'
 
 export interface XlsxToCsvOptions extends ReadOptions, OpenWorkbookOptions {
     /** The sheet name or the zero-based sheet index. The default is the first sheet. */
@@ -59,7 +59,7 @@ function csvFormat(options: XlsxToCsvOptions): { delimiter: string, eol: string 
 }
 
 function sheetName(workbook: XlsxWorkbook, sheet: string | number | undefined): string {
-    return typeof sheet === 'string' ? sheet : workbook.sheets[sheet ?? 0].name
+    return workbook.sheets[resolveSheetIndex(workbook.sheets, sheet)].name
 }
 
 async function runConversion(

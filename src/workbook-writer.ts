@@ -17,7 +17,7 @@ import type { SheetState } from './xlsx-reader'
 import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
-import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VerticalAlign } from './style-registry'
+import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VERTICAL_ALIGNS, VerticalAlign } from './style-registry'
 import { cellValueWidth } from './column-width'
 import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './xml'
 
@@ -108,8 +108,6 @@ export function assertSheetState(state: unknown): void {
         throw new Error(`The sheet state must be "visible", "hidden" or "veryHidden". The state is ${typeof state === 'string' ? `"${state}"` : String(state)}.`)
     }
 }
-
-const VERTICAL_ALIGNS: readonly string[] = ['top', 'center', 'bottom']
 
 function assertColumns(columns: readonly (ColumnOptions | undefined)[] | undefined): void {
     if (columns === undefined) return

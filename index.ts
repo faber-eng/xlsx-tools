@@ -58,7 +58,18 @@ export interface TableData {
     maxCols: number
 }
 
-export interface StreamOptions extends CellTypingOptions {
+/** Options of `convert`, `convertToFile` and `convertToBuffer`. */
+export interface HtmlConvertOptions extends CellTypingOptions {
+    /**
+     * Without a value, the writer calculates the width of each column. `false`: the writer calculates no width and holds back no rows.
+     * The functions for small tables have no fixed widths, so `true` is the same as no value.
+     */
+    autoWidth?: boolean
+    /** The largest calculated width, in characters, from 1 to 255. The default is 50. */
+    maxColumnWidth?: number
+}
+
+export interface StreamOptions extends HtmlConvertOptions {
     /** The number of rows between two `onChunk` calls. The default is 1000. */
     chunkSize?: number
     onChunk?: (chunkNumber: number, processedRows: number) => void
@@ -89,11 +100,11 @@ function tableWidth(rows: RowInput[]): number {
 async function writeTable(
     rows: RowInput[],
     outputPath: string | undefined,
-    typingOptions: CellTypingOptions,
+    typingOptions: HtmlConvertOptions,
     onRow?: (rowCount: number) => void
 ): Promise<string | Buffer> {
     const bufferSink = outputPath ? undefined : new BufferSink()
-    const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string))
+    const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string), widthOptions(typingOptions))
     const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount: tableWidth(rows) })
     try {
         for (const row of rows) {
@@ -108,6 +119,10 @@ async function writeTable(
         throw error
     }
     return bufferSink ? bufferSink.toBuffer() : outputPath as string
+}
+
+function widthOptions(options: HtmlConvertOptions): { autoWidth?: boolean, maxColumnWidth?: number } {
+    return { autoWidth: options.autoWidth, maxColumnWidth: options.maxColumnWidth }
 }
 
 const DEFAULT_CHUNK_SIZE = 1000
@@ -128,7 +143,7 @@ export default class XlsxTools {
      * Converts the tables in an HTML string to an .xlsx file.
      * Without `outputPath`, the function returns a buffer that contains the file.
      */
-    static async convert(html: HtmlInput, outputPath?: string, options: CellTypingOptions = {}): Promise<string | Buffer> {
+    static async convert(html: HtmlInput, outputPath?: string, options: HtmlConvertOptions = {}): Promise<string | Buffer> {
         try {
             return await writeTable(readTableRows(html), outputPath, options)
         } catch (error) {
@@ -139,14 +154,14 @@ export default class XlsxTools {
     /**
      * Converts the tables in an HTML string to an .xlsx file on disk.
      */
-    static async convertToFile(html: HtmlInput, outputPath: string, options: CellTypingOptions = {}): Promise<string> {
+    static async convertToFile(html: HtmlInput, outputPath: string, options: HtmlConvertOptions = {}): Promise<string> {
         return this.convert(html, outputPath, options) as Promise<string>
     }
 
     /**
      * Converts the tables in an HTML string to an .xlsx file in memory.
      */
-    static async convertToBuffer(html: HtmlInput, options: CellTypingOptions = {}): Promise<Buffer> {
+    static async convertToBuffer(html: HtmlInput, options: HtmlConvertOptions = {}): Promise<Buffer> {
         return this.convert(html, undefined, options) as Promise<Buffer>
     }
 
@@ -208,7 +223,7 @@ export default class XlsxTools {
                 if (session) throw new Error('Header already processed')
                 try {
                     const bufferSink = outputPath ? undefined : new BufferSink()
-                    const writer = new WorkbookStreamWriter(bufferSink ?? new SyncFileSink(outputPath as string))
+                    const writer = new WorkbookStreamWriter(bufferSink ?? new SyncFileSink(outputPath as string), widthOptions(options))
                     session = { writer, layout: new TableLayout(writer, options), bufferSink }
                     const rows = asHeaderRows(parseHtmlRows(headerHtml))
                     for (const row of rows) session.layout.addRow(row)

@@ -680,7 +680,7 @@ for await (const order of readObjects('in.xlsx')) {
 
 const workbook = await openWorkbook(buffer)
 try {
-    console.log(workbook.sheets)            // [{ name, index, state }]
+    console.log(workbook.sheets)            // [{ name, index, state, type }]
     for await (const row of workbook.rows('Orders')) { /* ... */ }
 } finally {
     await workbook.close()
@@ -700,6 +700,8 @@ openWorkbook(source: XlsxSource, options?: OpenWorkbookOptions): Promise<XlsxWor
 The reader finds the format from the first bytes of the file, not from its name. A file with the wrong extension works. `workbook.format` is `'xlsx'`, `'xls'`, `'html'`, `'spreadsheetml'` or `'tsv'`. `'xls'` means Excel 97-2003 (BIFF8). See [Read an .xls file](#read-an-xls-file) and [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text).
 
 A `break`, a `return` or an error closes the file and all streams. Use `for await`. Do not put all rows into one array, because then memory grows with the file.
+
+`type` is `'worksheet'`, `'chartsheet'` or `'other'`. Only a worksheet has rows. `'other'` is a macro sheet, a dialog sheet or a sheet with no part in the file. `rows()` of a sheet that is not a worksheet causes `UNSUPPORTED`. To read all sheets, skip the sheets that are not worksheets. Without a `sheet` option, the reader reads the first worksheet.
 
 `readObjects` uses the header row for the keys. An empty header gives the column letter, for example `C`. A duplicate header gives `name_2`, `name_3`. Cells after the last header are not in the object. The reader skips rows before the header and rows with no value.
 
@@ -725,7 +727,7 @@ The reader opens Excel 97-2003 files (BIFF8). These rules apply:
 - **Not supported.** Excel 5.0 and 95 files (BIFF5), and Excel 2.x to 4.x files, cause `UNSUPPORTED`. Open the file in Excel and save it as `.xlsx`.
 - **Passwords.** An `.xls` file with a password, and an `.xlsx` file with a password, cause `ENCRYPTED`. The reader does not decrypt files.
 - **HTML, XML and text with an `.xls` name.** Some programs save an HTML table, a SpreadsheetML 2003 file or tab-separated text with an `.xls` name. The reader opens them. See [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text).
-- **Sheets.** `sheets` lists worksheets, chart sheets and macro sheets in tab order, as for the same workbook in `.xlsx`. `rows()` of a chart sheet or a macro sheet causes `UNSUPPORTED`. A VBA module is not a sheet and is not listed.
+- **Sheets.** `sheets` lists worksheets, chart sheets and macro sheets in tab order, as for the same workbook in `.xlsx`. The `type` of a chart sheet is `'chartsheet'`, and of a macro sheet `'other'`. `rows()` of a chart sheet or a macro sheet causes `UNSUPPORTED`. A VBA module is not a sheet and is not listed.
 - **Row order.** Excel writes the cells of a row together. Other programs can write them in another order. The reader sorts a window of rows. See [Limits](#limits). A cell for a row that the reader already gave causes `UNSUPPORTED`. Open the file in Excel and save it again. Then the reader can read it.
 - **Not read.** Formula text, styles, merged cells, rich text runs, phonetic text, charts and macros.
 
@@ -969,7 +971,7 @@ xlsx-tools sheets orders.xlsx
 ```
 
 - `convert <input> <output>` takes the formats from the extensions: `.xlsx`, `.xls`, `.htm`, `.html`, `.xml`, `.csv`, `.tsv` (the delimiter is a tab), `.json`, `.ndjson` and `.jsonl`. The tool does not take `.txt`, because it is not clear: use `--from xls` for a tab-separated `.txt` file. `-` is standard input or output. Then you must set `--from` or `--to`. You can convert a workbook file (`.xlsx`, `.xls`, HTML, SpreadsheetML or tab-separated text) to CSV or JSON, CSV or JSON to `.xlsx`, and a workbook file to `.xlsx`. The tool finds the format of a workbook file from its first bytes, so `--from xlsx` also works for an `.xls` file. The tool does not write `.xls`, HTML or XML files. CSV to JSON is not supported: convert to `.xlsx` first.
-- `sheets <input>` prints one line for each sheet: the index, the name and the state, separated by tabs.
+- `sheets <input>` prints one line for each sheet: the index, the name, the state and the type, separated by tabs.
 - `--help` and `--version`.
 
 The options and the exit codes are in [Command line options](#command-line-options).
@@ -1166,7 +1168,7 @@ await XlsxTools.convert(html, 'report.xlsx')
 
 | Option | Default | Meaning |
 |---|---|---|
-| `sheet` | the first sheet | The sheet name or the sheet index from 0. An unknown sheet causes an error that lists the names. |
+| `sheet` | the first worksheet | The sheet name or the sheet index from 0. Without this option, the reader skips chart sheets and macro sheets before the first worksheet. An unknown sheet causes an error that lists the names. |
 | `dates` | `true` | A number with a date format becomes a `Date`. With `false`, you get the serial number. |
 | `dateTimeZone` | `'local'` | `'local'` or `'utc'`. The same meaning as in the writer, so write and read give the same `Date`. |
 | `blankRows` | `false` | With `true`, rows that are not in the file come as empty rows, so `row.number` has no gaps. |

@@ -120,7 +120,7 @@ test('CLI --to html is a usage error', () => {
 test('CLI sheets lists Table1 and Table2', () => {
     const result = run(['sheets', bank])
     assert.equal(result.status, 0, result.stderr.toString())
-    assert.equal(result.stdout.toString(), '0\tTable1\tvisible\n1\tTable2\tvisible\n')
+    assert.equal(result.stdout.toString(), '0\tTable1\tvisible\tworksheet\n1\tTable2\tvisible\tworksheet\n')
 })
 
 test('CLI comma text named .xls fails with the csvToXlsx hint', () => {

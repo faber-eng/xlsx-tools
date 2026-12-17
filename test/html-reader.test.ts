@@ -13,7 +13,7 @@ test('one sheet for each table', async () => {
     const workbook = await openWorkbook(file)
     try {
         assert.equal(workbook.format, 'html')
-        assert.deepEqual(workbook.sheets, [{ name: 'Table1', index: 0, state: 'visible' }, { name: 'Table2', index: 1, state: 'visible' }])
+        assert.deepEqual(workbook.sheets, [{ name: 'Table1', index: 0, state: 'visible', type: 'worksheet' }, { name: 'Table2', index: 1, state: 'visible', type: 'worksheet' }])
     } finally {
         await workbook.close()
     }

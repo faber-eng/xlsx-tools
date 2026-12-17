@@ -147,7 +147,7 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. The reader copies a `Readable` to a temporary file on disk, with no size limit unless you set `maxSourceBytes`. It removes the file at the end, on `break` and on error.
 - The reader finds the format from the first bytes, not from the file name. `openWorkbook(source).format` is `'xlsx'`, `'xls'`, `'html'`, `'spreadsheetml'` or `'tsv'`.
 - Always use `for await`. Do not collect all rows in an array: memory then grows with the file.
-- `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
+- `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`, `type`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
 - Options: `sheet` (name or index, default the first), `formulas` (default false, see below), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `types` (default true, see below) and `maxSharedStringBytes` (default 256 MiB). `readObjects` also takes `headerRow`.
 - Set `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars` and `maxCells` for files from users. `maxSourceBytes` limits the size of the source. A `Readable` goes to a temporary file, and the copy stops at the limit with `LIMIT`. The default is no limit.
 - `maxUncompressedBytes` limits the inflated bytes of all zip entries together. For `.xls` it limits the bytes that the reader takes from the file streams. For HTML, SpreadsheetML and tab-separated files it limits the bytes that the reader reads from the file, in all passes. A UTF-16 or multi-byte HTML or SpreadsheetML source counts its bytes once for the conversion. The later passes count the UTF-8 bytes of the temporary file, which is up to 3 times the source size. For such files, set the limit to 7 times the source size or more. The default is no limit.
@@ -163,7 +163,7 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - SpreadsheetML: one sheet for each `Worksheet`, with its state. The rows are the same as for the same workbook saved as `.xlsx`. A DOCTYPE or an entity declaration causes `BAD_XML`.
 - Tab-separated text: one sheet, `Sheet1`. Comma-separated text does not open.
 - Types for HTML and tab-separated text: with `types: true` (the default) the reader gives a number for plain numbers (up to 11 digits, no leading zero). It gives a boolean for `TRUE` and `FALSE` and a `Date` for ISO dates. `007`, `1.234,56`, `12%` and `15/03/2021` stay text. The Excel attributes `x:num`, `x:str`, `x:bool` and `x:err` and the CSS property `mso-number-format` win over these rules. Set `types: false` for all text.
-- A chart sheet or a macro sheet is in `sheets`, but `rows()` of it causes `UNSUPPORTED`. A cell for a row that the reader already gave causes `UNSUPPORTED`. The reader sorts a window of 1,024 rows.
+- A chart sheet or a macro sheet is in `sheets`, but `rows()` of it causes `UNSUPPORTED`. Its `type` is `'chartsheet'` or `'other'`. Read only the sheets with `type === 'worksheet'`. Without a `sheet` option, the reader reads the first worksheet. A cell for a row that the reader already gave causes `UNSUPPORTED`. The reader sorts a window of 1,024 rows.
 
 ## Read formulas
 

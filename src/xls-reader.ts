@@ -9,7 +9,7 @@ import {
 } from './xls-globals'
 import { XlsSheetRows } from './xls-sheet-rows'
 import {
-    ReadObject, ReadOptions, ReadRow, SheetInfo, XlsxWorkbook, keyedRows, objectOf, resolveSheetIndex, validateReadOptions
+    ReadObject, ReadOptions, ReadRow, SheetInfo, XlsxWorkbook, keyedRows, notWorksheetError, objectOf, resolveSheetIndex, validateReadOptions
 } from './xlsx-reader'
 import { XlsxReadError } from './xlsx-read-error'
 import { StreamRegistry } from './zip-reader'
@@ -67,9 +67,7 @@ export class XlsWorkbookReader implements XlsxWorkbook {
         const limit = validateReadOptions(options)
         const index = resolveSheetIndex(this.sheets, sheet)
         const name = this.sheets[index].name
-        if (this.globals.sheetKinds[index] !== SHEET_KIND_WORKSHEET) {
-            throw new XlsxReadError('UNSUPPORTED', `The sheet "${name}" is not a worksheet (it can be a chart sheet)`)
-        }
+        if (this.globals.sheetKinds[index] !== SHEET_KIND_WORKSHEET) throw notWorksheetError(this.sheets[index])
         const data = await this.loadData(limit)
         if (data.strings !== undefined && data.strings.exceeds(limit)) {
             throw new XlsxReadError('LIMIT',

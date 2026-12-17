@@ -46,7 +46,7 @@ test('openWorkbook reads an .xls file and gives format xls', async () => {
     const workbook = await openWorkbook(xls([cell.number(0, 0, 7)]))
     try {
         assert.equal(workbook.format, 'xls')
-        assert.deepEqual(workbook.sheets, [{ name: 'Data', index: 0, state: 'visible' }])
+        assert.deepEqual(workbook.sheets, [{ name: 'Data', index: 0, state: 'visible', type: 'worksheet' }])
     } finally {
         await workbook.close()
     }
@@ -82,11 +82,11 @@ test('sheets lists worksheets, chart and macro sheets in tab order with their st
     const workbook = await openWorkbook(file)
     try {
         assert.deepEqual(workbook.sheets, [
-            { name: 'First', index: 0, state: 'visible' },
-            { name: 'Second', index: 1, state: 'hidden' },
-            { name: 'Chart', index: 2, state: 'veryHidden' },
-            { name: 'Macro', index: 3, state: 'visible' },
-            { name: 'Last', index: 4, state: 'visible' }
+            { name: 'First', index: 0, state: 'visible', type: 'worksheet' },
+            { name: 'Second', index: 1, state: 'hidden', type: 'worksheet' },
+            { name: 'Chart', index: 2, state: 'veryHidden', type: 'chartsheet' },
+            { name: 'Macro', index: 3, state: 'visible', type: 'other' },
+            { name: 'Last', index: 4, state: 'visible', type: 'worksheet' }
         ])
         const rows: unknown[] = []
         for await (const row of workbook.rows('Last')) rows.push(row.values)
@@ -109,10 +109,10 @@ test('a VBA module entry is not listed', async () => {
 
 test('rows on a chart sheet fails with UNSUPPORTED', async () => {
     const file = buildXls({ sheets: [{ name: 'Data', records: [] }, { name: 'Chart', dt: 2, records: [] }, { name: 'Macro', dt: 1, records: [] }] })
-    for (const name of ['Chart', 'Macro']) {
-        await assert.rejects(rowsOf(file, { sheet: name }), (error: { code: string, message: string }) =>
-            error.code === 'UNSUPPORTED' && error.message === `The sheet "${name}" is not a worksheet (it can be a chart sheet)`)
-    }
+    await assert.rejects(rowsOf(file, { sheet: 'Chart' }), (error: { code: string, message: string }) =>
+        error.code === 'UNSUPPORTED' && error.message === 'The sheet "Chart" is a chart sheet. It has no rows.')
+    await assert.rejects(rowsOf(file, { sheet: 'Macro' }), (error: { code: string, message: string }) =>
+        error.code === 'UNSUPPORTED' && /The sheet "Macro" is not a worksheet\./.test(error.message))
 })
 
 test('LABELSST gives the shared string', async () => {

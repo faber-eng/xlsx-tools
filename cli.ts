@@ -41,13 +41,13 @@ Commands:
             The tool does not write .xls, HTML or XML files.
             A conversion from CSV to JSON is not supported. Convert to .xlsx first.
             Use - for standard input or standard output. Then --from or --to is required.
-  sheets    Print one line for each sheet: index, name and state, separated by tabs.
+  sheets    Print one line for each sheet: index, name, state and type, separated by tabs.
 
 Options for all conversions:
   --from <format>            xlsx, xls, html, xml, spreadsheetml, csv, tsv, json or ndjson. Overrides the extension of the input.
                              The names xls, html, xml and spreadsheetml all mean a workbook file.
   --to <format>              The same list. Overrides the extension of the output.
-  --sheet <name|index>       The sheet to read from a workbook file. An HTML file has the sheets Table1, Table2 and so on. The default is the first sheet.
+  --sheet <name|index>       The sheet to read from a workbook file. An HTML file has the sheets Table1, Table2 and so on. The default is the first worksheet.
                              For an .xlsx output from CSV or JSON, this is the name of the sheet.
   --delimiter <character>    The CSV delimiter. Also: tab, comma, semicolon, pipe.
                              For CSV input the default is auto, for CSV output a comma.
@@ -321,7 +321,7 @@ async function listSheets(positionals: string[], streams: { stdinUsed: boolean }
     const workbook = await openWorkbook(input === '-' ? process.stdin : input)
     try {
         let text = ''
-        for (const sheet of workbook.sheets) text += `${sheet.index}\t${sheet.name}\t${sheet.state}\n`
+        for (const sheet of workbook.sheets) text += `${sheet.index}\t${sheet.name}\t${sheet.state}\t${sheet.type}\n`
         process.stdout.write(text)
     } finally {
         await workbook.close()

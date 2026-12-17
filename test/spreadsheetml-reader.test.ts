@@ -18,10 +18,10 @@ test('sheets lists names and states in order', async () => {
     try {
         assert.equal(workbook.format, 'spreadsheetml')
         assert.deepEqual(workbook.sheets, [
-            { name: 'One', index: 0, state: 'visible' },
-            { name: 'Two', index: 1, state: 'hidden' },
-            { name: 'Three', index: 2, state: 'veryHidden' },
-            { name: 'Sheet4', index: 3, state: 'visible' }
+            { name: 'One', index: 0, state: 'visible', type: 'worksheet' },
+            { name: 'Two', index: 1, state: 'hidden', type: 'worksheet' },
+            { name: 'Three', index: 2, state: 'veryHidden', type: 'worksheet' },
+            { name: 'Sheet4', index: 3, state: 'visible', type: 'worksheet' }
         ])
     } finally {
         await workbook.close()

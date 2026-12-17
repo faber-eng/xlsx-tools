@@ -109,7 +109,7 @@ export class XlsSheetRows implements BiffRecordHandler {
         if (id !== REC_BOF) throw new XlsxReadError('BAD_XLS', `The sheet "${this.sheetName}" does not start with a BOF record.`)
         if (length < 4) throw shortRecord(id, streamOffset)
         if (data.readUInt16LE(start + 2) !== BOF_WORKSHEET) {
-            throw new XlsxReadError('UNSUPPORTED', `The sheet "${this.sheetName}" is not a worksheet (it can be a chart sheet)`)
+            throw new XlsxReadError('UNSUPPORTED', `The sheet "${this.sheetName}" is not a worksheet. The reader reads only worksheets.`)
         }
         this.started = true
         this.depth = 1

@@ -67,7 +67,7 @@ test('no command and unknown command are usage errors', () => {
 test('sheets lists index, name and state', () => {
     const result = run(['sheets', sample])
     assert.equal(result.status, 0)
-    assert.equal(result.stdout.toString(), '0\tPeople\tvisible\n1\t2023\tvisible\n')
+    assert.equal(result.stdout.toString(), '0\tPeople\tvisible\tworksheet\n1\t2023\tvisible\tworksheet\n')
     assert.equal(run(['sheets']).status, 2)
     assert.equal(run(['sheets', temporaryPath('missing.xlsx')]).status, 1)
 })
@@ -250,7 +250,7 @@ test('convert xls to xlsx writes the values of one sheet', async () => {
 test('sheets lists the sheets of an .xls file', () => {
     const result = run(['sheets', path.join(__dirname, 'fixtures', 'read', 'excel.xls')])
     assert.equal(result.status, 0)
-    assert.equal(result.stdout.toString(), '0\tData\tvisible\n1\tMany\tvisible\n2\tHidden\thidden\n3\tChartSheet\tvisible\n4\tVeryHidden\tveryHidden\n')
+    assert.equal(result.stdout.toString(), '0\tData\tvisible\tworksheet\n1\tMany\tvisible\tworksheet\n2\tHidden\thidden\tworksheet\n3\tChartSheet\tvisible\tchartsheet\n4\tVeryHidden\tveryHidden\tworksheet\n')
 })
 
 function columnWidthsOf(file: string): string[] {

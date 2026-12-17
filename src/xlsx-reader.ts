@@ -28,10 +28,14 @@ export type WorkbookFormat = 'xlsx' | 'xls' | 'html' | 'spreadsheetml' | 'tsv'
 
 export type SheetState = 'visible' | 'hidden' | 'veryHidden'
 
+/** Only a `'worksheet'` has rows. `'other'` is a macro sheet, a dialog sheet, or a sheet with no part in the file. */
+export type SheetType = 'worksheet' | 'chartsheet' | 'other'
+
 export interface SheetInfo {
     name: string
     index: number
     state: SheetState
+    type: SheetType
 }
 
 export interface ReadOptions {
@@ -209,9 +213,26 @@ function relationshipsPartOf(part: string): string {
     return `${part.substring(0, slash + 1)}_rels/${part.substring(slash + 1)}.rels`
 }
 
+function sheetTypeOf(relationshipType: string): SheetType {
+    if (relationshipType.endsWith('/worksheet')) return 'worksheet'
+    if (relationshipType.endsWith('/chartsheet')) return 'chartsheet'
+    return 'other'
+}
+
+export function notWorksheetError(sheet: SheetInfo): XlsxReadError {
+    return new XlsxReadError('UNSUPPORTED', sheet.type === 'chartsheet'
+        ? `The sheet "${sheet.name}" is a chart sheet. It has no rows.`
+        : `The sheet "${sheet.name}" is not a worksheet. It is a macro sheet, a dialog sheet or a sheet with no part in the file.`)
+}
+
 export function resolveSheetIndex(sheets: readonly SheetInfo[], sheet: string | number | undefined): number {
     if (sheets.length === 0) throw new XlsxReadError('UNKNOWN_SHEET', 'The workbook has no sheets')
-    if (sheet === undefined) return 0
+    if (sheet === undefined) {
+        for (let index = 0; index < sheets.length; index++) {
+            if (sheets[index].type === 'worksheet') return index
+        }
+        return 0
+    }
     if (typeof sheet === 'number') {
         if (Number.isInteger(sheet) && sheet >= 0 && sheet < sheets.length) return sheet
         throw new XlsxReadError('UNKNOWN_SHEET', `The sheet index ${sheet} does not exist. The workbook has ${sheets.length} sheets, index 0 to ${sheets.length - 1}.`)
@@ -284,11 +305,10 @@ class WorkbookReader implements XlsxWorkbook {
         const sheetParts: (string | undefined)[] = []
         for (let index = 0; index < workbookHandler.sheets.length; index++) {
             const sheet = workbookHandler.sheets[index]
-            sheets.push({ name: sheet.name, index, state: sheet.state })
             const relationship = relationships.get(sheet.relationshipId)
-            sheetParts.push(relationship && !relationship.external && relationship.type.endsWith('/worksheet')
-                ? resolveTarget(baseDirectory, relationship.target)
-                : undefined)
+            const type = relationship === undefined || relationship.external ? 'other' : sheetTypeOf(relationship.type)
+            sheets.push({ name: sheet.name, index, state: sheet.state, type })
+            sheetParts.push(relationship !== undefined && type === 'worksheet' ? resolveTarget(baseDirectory, relationship.target) : undefined)
         }
         let sharedStringsPart: string | undefined
         let stylesPart: string | undefined
@@ -343,9 +363,7 @@ class WorkbookReader implements XlsxWorkbook {
         const limit = validateReadOptions(options)
         const index = resolveSheetIndex(this.sheets, sheet)
         const part = this.sheetParts[index]
-        if (part === undefined) {
-            throw new XlsxReadError('UNSUPPORTED', `The sheet "${this.sheets[index].name}" is not a worksheet (it can be a chart sheet)`)
-        }
+        if (part === undefined) throw notWorksheetError(this.sheets[index])
         const entry = this.archive.find(part)
         if (!entry) throw new XlsxReadError('MISSING_PART', `The sheet part ${part} is not in the file`)
 

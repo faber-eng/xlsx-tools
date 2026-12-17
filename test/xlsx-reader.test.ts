@@ -68,8 +68,8 @@ test('round trip: several sheets, formulas with saved results and links', async 
     await writer.end()
     const workbook = await openWorkbook(file)
     assert.deepEqual(workbook.sheets, [
-        { name: 'First', index: 0, state: 'visible' },
-        { name: 'Second', index: 1, state: 'visible' }
+        { name: 'First', index: 0, state: 'visible', type: 'worksheet' },
+        { name: 'Second', index: 1, state: 'visible', type: 'worksheet' }
     ])
     const first: unknown[][] = []
     for await (const row of workbook.rows('First')) first.push(row.values)
@@ -206,14 +206,42 @@ test('a sheet with a different file name and shared strings through relationship
     assert.deepEqual(rows[0].values, ['one', 'zero'])
 })
 
+test('chart sheets and sheets with no part are listed with their type, and the default sheet is the first worksheet', async () => {
+    const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const file = buildXlsx(sheetXml('<row r="1"><c r="A1"><v>5</v></c></row>'), {
+        extraParts: {
+            'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Chart1" sheetId="1" r:id="rId9"/>` +
+                `<sheet name="Data" sheetId="2" r:id="rId1"/><sheet name=" " sheetId="3" state="veryHidden" r:id=""/></sheets></workbook>`,
+            'xl/_rels/workbook.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/>` +
+                `<Relationship Id="rId9" Type="${rel}/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>`,
+            'xl/chartsheets/sheet1.xml': `<chartsheet xmlns="${main}"/>`
+        }
+    })
+    const workbook = await openWorkbook(file)
+    try {
+        assert.deepEqual(workbook.sheets, [
+            { name: 'Chart1', index: 0, state: 'visible', type: 'chartsheet' },
+            { name: 'Data', index: 1, state: 'visible', type: 'worksheet' },
+            { name: ' ', index: 2, state: 'veryHidden', type: 'other' }
+        ])
+        await assert.rejects(workbook.rows('Chart1').next(), { code: 'UNSUPPORTED', message: 'The sheet "Chart1" is a chart sheet. It has no rows.' })
+        await assert.rejects(workbook.rows(2).next(), { code: 'UNSUPPORTED', message: /The sheet " " is not a worksheet\. It is a macro sheet, a dialog sheet or a sheet with no part/ })
+    } finally {
+        await workbook.close()
+    }
+    assert.deepEqual(await collect(file), [{ number: 1, values: [5] }])
+})
+
 const fixtureCases = ['hand-namespaced-deflate', 'hand-stored', 'hand-zip64', 'hand-descriptors']
 for (const name of fixtureCases) {
     test(`fixture ${name}: prefixes, rich text, escapes, 1904 dates, absolute targets`, async () => {
         const file = path.join(fixtures, `${name}.xlsx`)
         const workbook = await openWorkbook(file)
         assert.deepEqual(workbook.sheets, [
-            { name: 'Data', index: 0, state: 'visible' },
-            { name: 'Second', index: 1, state: 'veryHidden' }
+            { name: 'Data', index: 0, state: 'visible', type: 'worksheet' },
+            { name: 'Second', index: 1, state: 'veryHidden', type: 'worksheet' }
         ])
         const rows = []
         for await (const row of workbook.rows('Data', { dateTimeZone: 'utc' })) rows.push(row)

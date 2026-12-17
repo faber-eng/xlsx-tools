@@ -69,7 +69,7 @@ class BlockDecoder {
 /** Reads tab-separated text, for example Excel "Unicode Text" or an SAP export, with the name .xls. There is one sheet. */
 export class TsvWorkbookReader implements XlsxWorkbook {
     readonly format = 'tsv' as const
-    readonly sheets: readonly SheetInfo[] = [{ name: 'Sheet1', index: 0, state: 'visible' }]
+    readonly sheets: readonly SheetInfo[] = [{ name: 'Sheet1', index: 0, state: 'visible', type: 'worksheet' }]
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
     private closing: Promise<void> | undefined
 

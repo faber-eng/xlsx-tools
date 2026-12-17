@@ -13,6 +13,7 @@ import { ImageType } from './image-header'
 import { ImageStore } from './image-store'
 import { ImageError, ImageOptions, PlacedImage, ResolvedImageOptions, resolveImageOptions } from './image-types'
 import { MAX_ZIP_ENTRIES } from './zip-reader'
+import type { SheetState } from './xlsx-reader'
 import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { NativeZipDeflate } from './native-deflate'
@@ -86,6 +87,7 @@ export interface SheetLayoutOptions {
 
 export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions {
     sheetName?: string
+    sheetState?: SheetState
     widthSampleRows?: number
     maxRows?: number
     /** @internal The test cap of the output size. The default is 4 GiB minus 1. */
@@ -96,6 +98,15 @@ export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions 
 
 export interface SheetOptions extends SheetLayoutOptions {
     position?: number
+    state?: SheetState
+}
+
+const SHEET_STATES: readonly string[] = ['visible', 'hidden', 'veryHidden']
+
+export function assertSheetState(state: unknown): void {
+    if (state !== undefined && (typeof state !== 'string' || !SHEET_STATES.includes(state))) {
+        throw new Error(`The sheet state must be "visible", "hidden" or "veryHidden". The state is ${typeof state === 'string' ? `"${state}"` : String(state)}.`)
+    }
 }
 
 const VERTICAL_ALIGNS: readonly string[] = ['top', 'center', 'bottom']
@@ -210,6 +221,7 @@ interface SheetRecord {
     filterRange?: string
     drawingNumber?: number
     headerRows: number
+    state: SheetState
 }
 
 interface PendingChart {
@@ -271,6 +283,19 @@ function filterDefinedNames(tabs: SheetRecord[]): string {
     return names ? `<definedNames>${names}</definedNames>` : ''
 }
 
+export function firstVisibleTab(tabs: readonly SheetRecord[]): number {
+    for (let index = 0; index < tabs.length; index++) {
+        if (tabs[index].state === 'visible') return index
+    }
+    throw new Error(`At least one sheet must be visible. The workbook has ${tabs.length} sheets, and all of them are "hidden" or "veryHidden".`)
+}
+
+function bookViewsXml(tabs: readonly SheetRecord[]): string {
+    const first = firstVisibleTab(tabs)
+    if (first === 0) return ''
+    return `<bookViews><workbookView firstSheet="${first}" activeTab="${first}"/></bookViews>`
+}
+
 function workbookParts(tabs: SheetRecord[], hasFormulas: boolean, mediaTypes: readonly ImageType[], chartCount: number): [string, string][] {
     let sheetOverrides = ''
     let drawingOverrides = ''
@@ -282,12 +307,14 @@ function workbookParts(tabs: SheetRecord[], hasFormulas: boolean, mediaTypes: re
     for (const tab of tabs) {
         sheetOverrides += `<Override PartName="/xl/${sheetTarget(tab.sheetId)}" ContentType="${worksheetContentType}"/>`
         if (tab.drawingNumber !== undefined) drawingOverrides += `<Override PartName="/xl/drawings/drawing${tab.drawingNumber}.xml" ContentType="${drawingContentType}"/>`
-        sheetElements += `<sheet name="${escapeXml(tab.name)}" sheetId="${tab.sheetId}" r:id="rId${tab.sheetId}"/>`
+        const stateAttribute = tab.state === 'visible' ? '' : ` state="${tab.state}"`
+        sheetElements += `<sheet name="${escapeXml(tab.name)}" sheetId="${tab.sheetId}"${stateAttribute} r:id="rId${tab.sheetId}"/>`
         sheetRelationships += `<Relationship Id="rId${tab.sheetId}" Type="${relationshipNamespace}/worksheet" Target="${sheetTarget(tab.sheetId)}"/>`
     }
     return [
         ['xl/workbook.xml', xmlDeclaration
             + `<workbook xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`
+            + bookViewsXml(tabs)
             + `<sheets>${sheetElements}</sheets>`
             + filterDefinedNames(tabs)
             + (hasFormulas ? '<calcPr fullCalcOnLoad="1"/>' : '')
@@ -469,7 +496,7 @@ export class WorkbookStreamWriter {
     private readonly styles = new StyleRegistry()
     private readonly tabs: SheetRecord[] = []
     private readonly defaultSheetName: string
-    private readonly defaultLayout: SheetLayoutOptions
+    private readonly defaultLayout: SheetOptions
     private readonly widthSampleRows: number
     private emittedCellCount = 0
     private readonly maxRows: number
@@ -495,7 +522,9 @@ export class WorkbookStreamWriter {
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
         assertSheetLayout(options)
+        assertSheetState(options.sheetState)
         this.defaultLayout = {
+            state: options.sheetState,
             columnWidths: options.columnWidths,
             columns: options.columns,
             freezeRows: options.freezeRows,
@@ -574,10 +603,11 @@ export class WorkbookStreamWriter {
         const position = options.position ?? this.tabs.length
         assertSheetPosition(position)
         assertSheetLayout(options)
+        assertSheetState(options.state)
 
         this.closeSheet()
         this.createdSheets++
-        const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0, headerRows: 0 }
+        const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0, headerRows: 0, state: options.state ?? 'visible' }
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
         this.checkSheetEntryBudget()
         const entry = this.addEntry(`xl/${sheetTarget(record.sheetId)}`)

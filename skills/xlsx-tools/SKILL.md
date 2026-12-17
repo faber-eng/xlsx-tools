@@ -81,6 +81,7 @@ await writer.writeChunk(summaryRowsHtml)
 ```
 
 - `addSheet` completes the open sheet. You cannot go back to it. Write each sheet completely, then the next.
+- `addSheet(name, { state })` takes `'visible'` (default), `'hidden'` or `'veryHidden'`, and `createXlsxWriter` takes `sheetState` for the first sheet. At least one sheet must stay visible, or `end()` throws an `Error`. The reader gives the same values in `sheets[].state`.
 - `position: 0` makes the tab first. Write the summary last and calculate its totals while you write the data rows.
 - Call `writeHeader` again on each new sheet.
 - Sheet names must be different. Upper case and lower case letters count as the same.

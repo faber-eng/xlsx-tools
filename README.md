@@ -716,7 +716,7 @@ const rows = await readRows('orders.xlsx', { sheet: 'Products' }).toArray({ maxR
 - **Memory.** The whole sheet stays in memory. The array holds one object for each row, and each row holds its cells. Memory grows with the size of the sheet. Use `.toArray()` only for a sheet that you know is small.
 - **Limit.** `maxRows` is 100,000 by default. It must be a whole number from 1 to 1,048,576. Another value is a `TypeError`.
 - **Past the limit.** The reader stops at once and closes the source. It does not read the rest of the file. It throws an `XlsxReadError` with the code `LIMIT`. The message tells you to set a higher `maxRows` or to use `for await`.
-- **Close.** `.toArray()` closes the file when it ends and when it fails, as `for await` does.
+- **Close.** `.toArray()` closes the file when it ends and when the read fails, as `for await` does. A bad `maxRows` causes the `TypeError` before the reader opens the source. Then the reader does not close a stream that you give it, so close the stream yourself.
 
 #### A small lookup sheet and a large data sheet
 

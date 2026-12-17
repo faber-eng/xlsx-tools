@@ -27,7 +27,8 @@ export const MAX_DETECTED_DIGITS = 11
 
 const plainNumberPattern = /^-?(0|[1-9]\d*)(\.\d+)?$/
 const groupedNumberPattern = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/
-const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?(Z|[+-]\d{2}:?\d{2})?$/i
+const LAST_EXCEL_DATE = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
+const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
 
 const cellTypes: ReadonlySet<string> = new Set<CellType>(['text', 'number', 'date', 'datetime', 'boolean'])
 
@@ -70,7 +71,7 @@ function serialFromParts(year: number, month: number, day: number, hours: number
     const date = new Date(time)
     const partsAreValid = date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day
     const utcTime = time - offsetMinutes * 60000
-    if (Number.isNaN(time) || !partsAreValid || utcTime < FIRST_SAFE_EXCEL_DATE) return undefined
+    if (Number.isNaN(time) || !partsAreValid || utcTime < FIRST_SAFE_EXCEL_DATE || utcTime > LAST_EXCEL_DATE) return undefined
     return utcTime / MILLISECONDS_PER_DAY + EXCEL_EPOCH_OFFSET_DAYS
 }
 

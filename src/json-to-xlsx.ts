@@ -9,7 +9,7 @@ import { XlsxSource } from './xlsx-reader'
 import { BATCH_CELLS, BATCH_CHARS, BATCH_VALUES } from './workbook-writer'
 import { ObjectColumn, XlsxWriteResult, XlsxWriterOptions, objectHeaderRow } from './xlsx-writer'
 
-export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers'> {
+export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState'> {
     /** `'array'` is one JSON array of objects. `'ndjson'` is one object on each line. `'auto'` reads the first byte that is not a space: `[` means an array. The default is `'auto'`. */
     format?: 'auto' | 'array' | 'ndjson'
     /**

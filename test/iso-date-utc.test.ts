@@ -64,3 +64,19 @@ for (const timeZone of ['UTC', 'America/New_York', 'Asia/Tokyo', 'Pacific/Auckla
         assert.deepEqual(result.htmlRead, expected.csv)
     })
 }
+
+test('an offset without a time is not a date', () => {
+    assert.equal(parseDateText('2026-12-05+05:00'), undefined)
+    assert.equal(parseDateText('2024-01-15-1234'), undefined)
+    assert.equal(parseIsoDate('2026-12-05+05:00', 'utc'), undefined)
+})
+
+test('a date past the last Excel date after the offset is not a date', () => {
+    assert.equal(parseDateText('9999-12-31T23:00:00-05:00'), undefined)
+    assert.notEqual(parseDateText('9999-12-31T23:00:00+05:00'), undefined)
+})
+
+test('a conversion refuses the sheetState option', async () => {
+    const output = new CollectingWritable()
+    await assert.rejects(csvToXlsx(Buffer.from('a\n1\n'), output, { sheetState: 'hidden' } as never), { code: 'BAD_OPTION' })
+})

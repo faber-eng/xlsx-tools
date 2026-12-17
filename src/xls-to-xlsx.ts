@@ -10,7 +10,7 @@ import { XlsxReadError } from './xlsx-read-error'
 import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
 import { BATCH_CELLS, BATCH_CHARS, assertSheetName } from './workbook-writer'
 
-export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers'>, Omit<ReadOptions, 'blankRows'>, OpenWorkbookOptions {
+export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState'>, Omit<ReadOptions, 'blankRows'>, OpenWorkbookOptions {
     /** The sheet to read: its name or its zero-based index. The default is the first sheet. */
     sheet?: string | number
     /** The first row is the header row. It is bold and it stays on the screen when you scroll, unless you set `freezeRows`. The default is true. */

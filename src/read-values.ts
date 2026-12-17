@@ -5,7 +5,7 @@ const SERIAL_OF_EPOCH_1900 = 25569
 const SERIAL_OF_EPOCH_1904 = 24107
 const MAX_SERIAL = 2958465.9999999
 const escapePattern = /_x([0-9A-Fa-f]{4})_/g
-const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?(Z|[+-]\d{2}:?\d{2})?$/i
+const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
 const elapsedTimePattern = /^(h+|m+|s+)$/
 
 export function decodeEscapes(text: string): string {

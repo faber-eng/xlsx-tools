@@ -9,6 +9,13 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.25.1 - 2026-12-18
+
+### Changed
+
+- Documentation only. The README has new benchmark numbers from one run of version 0.25.0. The run used Docker, 1 CPU, 2 GB of memory, Node.js 26.15.0 and Bun 1.4.5. Each number is the median of 5 runs.
+- The npm package has more search keywords. There is no code change.
+
 ## 0.25.0 (2026-12-17)
 
 ### Added

@@ -121,7 +121,7 @@ Not supported: formula calculation, rich text, comments, protection, conditional
 |---|---|
 | Runtime | Node.js 22 or later (`engines`: `node >=22`). Bun. |
 | Tested in CI | Node.js 22, 24 and 26, and Bun, on Ubuntu, Windows and macOS. |
-| Dependencies | 2: [`fflate`](https://www.npmjs.com/package/fflate) and [`htmlparser2`](https://www.npmjs.com/package/htmlparser2) (version 10). |
+| Dependencies | 1: [`fflate`](https://www.npmjs.com/package/fflate). |
 | Package | A CommonJS build with TypeScript types. `import` and `require` both work. |
 | Not supported | The browser. |
 

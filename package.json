@@ -31,8 +31,7 @@
         "examples:check": "tsc -p examples/tsconfig.json"
     },
     "dependencies": {
-        "fflate": "^0.8.3",
-        "htmlparser2": "^10.1.0"
+        "fflate": "^0.8.3"
     },
     "devDependencies": {
         "@types/node": "^20.0.0",

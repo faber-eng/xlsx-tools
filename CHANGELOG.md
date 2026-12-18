@@ -9,6 +9,19 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.27.0 (2026-12-18)
+
+### Changed
+
+- The package has no more `htmlparser2` dependency. The HTML input of the writer (`createXlsxWriter`, `writeChunk`, `addRows`, `convert` and the `html` template) now uses the same tokenizer and the same table rules as the HTML reader. The output is the same for well-formed tables. These cases are different:
+  - A named reference that is not one of the 143 names of the reader (for example `&hearts;` or `&alpha;`) stays as text. A reference without its semicolon (for example `&amp`) stays as text. Numeric references are the same as before.
+  - A `td` or `th` that follows an unclosed inline element (`<td><b>a<td>b`) now starts a new cell. Before, the text of both cells joined.
+  - A `table` after a closed row of a table (without a cell between them) is now a sibling table, and the writer writes its rows. Before, the writer dropped its rows.
+  - A `td` or `th` outside a `tr` now makes a row, also in a fragment that has no `table` tag. Before, the writer dropped the cell.
+  - The text of `script`, `style`, `textarea` and `title` elements is not cell text.
+  - A comment, a declaration, a `script` or a quoted attribute value that has no end now throws an `Error`. Before, the writer dropped the rest of the input in silence.
+  - A tag with more than 256 attributes, and tables nested more than 16 levels deep, throw a `WorkbookLimitError`. A stray closing `table` tag does not end a fragment.
+
 ## 0.26.0 (2026-12-18)
 
 ### Added

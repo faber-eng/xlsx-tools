@@ -1,5 +1,6 @@
 import { HtmlClassFormats } from './html-number-formats'
-import { HtmlConversion, HtmlTableListener, HtmlTableRows, HtmlTableTracker, newTyping } from './html-table-rows'
+import { HtmlConversion, HtmlTableRows, newTyping } from './html-table-rows'
+import { HtmlTableListener, HtmlTableTracker } from './html-table-tracker'
 import { HtmlAttributes, HtmlTokenHandler, HtmlTokenizer } from './html-tokenizer'
 import { yieldQueued } from './row-queue'
 import { MAX_SHEETS } from './xlsx-reader'

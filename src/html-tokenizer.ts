@@ -8,6 +8,9 @@ export const MAX_HTML_REFERENCE_CHARS = 32
 export const MAX_HTML_STYLE_CHARS = 1048576
 const MAX_TAG_NAME_CHARS = 256
 
+/** `text` means that the input is a decoded string, not a latin1 view of bytes. */
+export type HtmlTokenizerEncoding = EightBitEncoding | 'text'
+
 const MODE_TEXT = 0
 const MODE_COMMENT = 1
 const MODE_DECLARATION = 2
@@ -110,9 +113,10 @@ export class HtmlTokenizer {
 
     constructor(
         private readonly handler: HtmlTokenHandler,
-        private readonly encoding: EightBitEncoding,
+        private readonly encoding: HtmlTokenizerEncoding,
         private readonly attributeTags: ReadonlySet<string>,
-        baseOffset: number
+        baseOffset: number,
+        private readonly maxTagChars = MAX_HTML_TAG_CHARS
     ) {
         this.bufferOffset = baseOffset
     }
@@ -307,8 +311,8 @@ export class HtmlTokenizer {
         }
         if (this.tagCollect) {
             this.tagText += buffer.substring(position, index)
-            if (this.tagText.length > MAX_HTML_TAG_CHARS) {
-                throw new XlsxReadError('LIMIT', `An HTML <${this.tagName}> tag is longer than ${MAX_HTML_TAG_CHARS} characters.`)
+            if (this.tagText.length > this.maxTagChars) {
+                throw new XlsxReadError('LIMIT', `An HTML <${this.tagName}> tag is longer than ${this.maxTagChars} characters.`)
             }
         }
         if (!done) {
@@ -420,7 +424,7 @@ export class HtmlTokenizer {
     }
 
     private flushStyle(): void {
-        if (!this.styleDropped && this.styleText.length > 0) this.handler.styleText(decodeLatin1View(this.styleText, this.encoding))
+        if (!this.styleDropped && this.styleText.length > 0) this.handler.styleText(this.encoding === 'text' ? this.styleText : decodeLatin1View(this.styleText, this.encoding))
         this.styleText = ''
     }
 
@@ -429,7 +433,7 @@ export class HtmlTokenizer {
     }
 
     private decode(raw: string): string {
-        let text = decodeLatin1View(raw, this.encoding)
+        let text = this.encoding === 'text' ? raw : decodeLatin1View(raw, this.encoding)
         if (text.indexOf('&') !== -1) text = resolveReferences(text)
         if (text.indexOf('\u0000') !== -1) text = text.replace(/\u0000/g, '�')
         return text

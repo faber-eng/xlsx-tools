@@ -1,15 +1,18 @@
-import { Parser } from 'htmlparser2'
 import { isCellType } from './cell-values'
 import { parseCellStyle } from './css-style'
+import { HtmlTableTracker, HtmlTableListener } from './html-table-tracker'
+import { HtmlAttributes, HtmlTokenHandler, HtmlTokenizer } from './html-tokenizer'
 import { HtmlInput } from './html-template'
 import { HtmlImageSource, ImageSource, MAX_IMAGE_SIDE, capAltText } from './image-types'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput } from './table-layout'
+import { WorkbookLimitError } from './workbook-limits'
 import { MAX_CELL_TEXT_LENGTH } from './workbook-writer'
+import { XlsxReadError } from './xlsx-read-error'
 
 interface CellDraft {
     text: string
-    attributes: Record<string, string>
+    attributes: HtmlAttributes
     link?: string
     image?: Record<string, string>
 }
@@ -86,16 +89,16 @@ function imageSide(text: string | undefined): number | undefined {
 
 function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: boolean): CellInput {
     const attributes = draft.attributes
-    const type = attributes['data-type']?.trim().toLowerCase()
-    const cellStyle = inheritStyle(rowStyle, parseCellStyle(attributes.style, attributes.class))
+    const type = attributes.get('data-type')?.trim().toLowerCase()
+    const cellStyle = inheritStyle(rowStyle, parseCellStyle(attributes.get('style'), attributes.get('class')))
     const input: CellInput = {
-        value: detach(attributes['data-value'] ?? draft.text.trim(), large),
-        colspan: parseInt(attributes.colspan ?? '1'),
-        rowspan: parseInt(attributes.rowspan ?? '1'),
-        style: detachStyle(withNumberFormat(cellStyle, attributes['data-format']), large)
+        value: detach(attributes.get('data-value') ?? draft.text.trim(), large),
+        colspan: parseInt(attributes.get('colspan') ?? '1'),
+        rowspan: parseInt(attributes.get('rowspan') ?? '1'),
+        style: detachStyle(withNumberFormat(cellStyle, attributes.get('data-format')), large)
     }
     if (isCellType(type)) input.type = type
-    const formula = attributes['data-formula']
+    const formula = attributes.get('data-formula')
     if (formula !== undefined) input.formula = detach(formula, large)
     if (draft.link !== undefined) input.link = detach(draft.link, large)
     const image = draft.image
@@ -103,7 +106,7 @@ function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: b
         const alt = image.alt === undefined ? undefined : detach(capAltText(image.alt), large)
         input.image = { source: new HtmlImageSource(image.src) as unknown as ImageSource, width: imageSide(image.width), height: imageSide(image.height), alt }
     }
-    const list = attributes['data-list']
+    const list = attributes.get('data-list')
     if (list !== undefined) {
         const items = list.split(',')
         for (let index = 0; index < items.length; index++) items[index] = detach(items[index].trim(), large)
@@ -112,64 +115,129 @@ function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: b
     return input
 }
 
+/** The writer gets the whole input as one string. A tag is a slice of it, so a tag limit would protect no memory. */
+const NO_TAG_LIMIT = Number.MAX_SAFE_INTEGER
+const ROW_TAGS: ReadonlySet<string> = new Set(['tr', 'td', 'th', 'a', 'img'])
+
+function imageAttributes(attributes: HtmlAttributes): Record<string, string> {
+    const image: Record<string, string> = { src: attributes.get('src') as string }
+    const alt = attributes.get('alt')
+    if (alt !== undefined) image.alt = alt
+    const width = attributes.get('width')
+    if (width !== undefined) image.width = width
+    const height = attributes.get('height')
+    if (height !== undefined) image.height = height
+    return image
+}
+
+class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
+    wantsText = false
+    readonly pauseRequested = false
+    readonly tracker = new HtmlTableTracker(this)
+    tableCount = 0
+    countTables = true
+    fragment = false
+
+    private row: RowDraft | undefined
+    private cell: CellDraft | undefined
+    private inCaption = false
+    private rowAttributes: HtmlAttributes | undefined
+
+    constructor(private readonly large: boolean, private readonly emit: (row: RowInput) => void) {}
+
+    startTag(name: string, attributes: HtmlAttributes | undefined, offset: number): void {
+        if (name === 'tr') this.rowAttributes = attributes
+        this.tracker.startTag(name, attributes, offset)
+        this.rowAttributes = undefined
+        if (name === 'table' && this.tracker.depth === 1) this.fragment = false
+        const cell = this.cell
+        if (cell === undefined || attributes === undefined || this.tracker.depth !== 1) return
+        if (name === 'a') {
+            const href = attributes.get('href')
+            if (cell.link === undefined && href !== undefined) cell.link = href
+        } else if (name === 'img') {
+            const source = attributes.get('src')
+            if (cell.image === undefined && source !== undefined && source.trim() !== '') cell.image = imageAttributes(attributes)
+        }
+    }
+
+    endTag(name: string, offset: number, endOffset: number): void {
+        if (name === 'table' && this.fragment && this.tracker.depth === 1) return
+        this.tracker.endTag(name, offset, endOffset)
+    }
+
+    text(text: string): void {
+        if (this.cell) this.cell.text = appendCellText(this.cell.text, text)
+    }
+
+    styleText(_text: string): void {}
+
+    tableOpen(depth: number, _offset: number): void {
+        if (depth === 1 && this.countTables) this.tableCount++
+    }
+
+    tableClose(_depth: number, _endOffset: number): void {}
+
+    rowOpen(depth: number): void {
+        if (depth !== 1) return
+        const attributes = this.rowAttributes
+        this.row = { cells: [], style: attributes === undefined ? undefined : parseCellStyle(attributes.get('style'), attributes.get('class')), onlyHeaderCells: true }
+    }
+
+    rowClose(depth: number): void {
+        const row = this.row
+        if (depth !== 1 || row === undefined) return
+        this.emit({ cells: row.cells, header: row.onlyHeaderCells && row.cells.length > 0 })
+        this.row = undefined
+    }
+
+    cellOpen(depth: number, name: string, attributes: HtmlAttributes | undefined): void {
+        if (depth !== 1) return
+        this.inCaption = name === 'caption'
+        if (this.inCaption || attributes === undefined || this.row === undefined) return
+        if (name === 'td') this.row.onlyHeaderCells = false
+        this.cell = { text: '', attributes }
+        this.wantsText = true
+    }
+
+    cellClose(depth: number): void {
+        if (depth !== 1) return
+        this.wantsText = false
+        this.inCaption = false
+        const cell = this.cell
+        if (cell === undefined || this.row === undefined) return
+        this.row.cells.push(toCellInput(cell, this.row.style, this.large))
+        this.cell = undefined
+    }
+}
+
+function writerError(error: unknown): unknown {
+    if (!(error instanceof XlsxReadError)) return error
+    if (error.code === 'LIMIT') return new WorkbookLimitError(error.message)
+    return new Error(error.message, { cause: error })
+}
+
 export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => void): ParsedHtmlTables {
     const html = String(input)
-    const large = html.length > LARGE_HTML_LENGTH
     const rows: RowInput[] = []
     const emit = onRow ?? (row => { rows.push(row) })
+    const builder = new HtmlRowsBuilder(html.length > LARGE_HTML_LENGTH, emit)
     const firstTag = firstTableTagName(html)
-    const isFragment = firstTag !== undefined && firstTag !== 'table'
-    let tableDepth = isFragment ? 1 : 0
-    let tableCount = 0
-    let row: RowDraft | undefined
-    let cell: CellDraft | undefined
-    let cellTableDepth = 0
-
-    const parser = new Parser({
-        onopentag(name, attributes) {
-            if (name === 'table') {
-                tableDepth++
-                if (tableDepth === 1) tableCount++
-                return
-            }
-            if (name === 'a' && cell && tableDepth === cellTableDepth) {
-                if (cell.link === undefined && attributes.href !== undefined) cell.link = attributes.href
-                return
-            }
-            if (name === 'img' && cell && tableDepth === cellTableDepth) {
-                if (cell.image === undefined && attributes.src !== undefined && attributes.src.trim() !== '') cell.image = attributes
-                return
-            }
-            if (tableDepth !== 1 || cell) return
-            if (name === 'tr') {
-                row = { cells: [], style: parseCellStyle(attributes.style, attributes.class), onlyHeaderCells: true }
-            } else if ((name === 'td' || name === 'th') && row) {
-                cell = { text: '', attributes }
-                if (name === 'td') row.onlyHeaderCells = false
-                cellTableDepth = tableDepth
-            }
-        },
-        ontext(text) {
-            if (cell) cell.text = appendCellText(cell.text, text)
-        },
-        onclosetag(name) {
-            if (name === 'table') {
-                tableDepth--
-                return
-            }
-            if ((name === 'td' || name === 'th') && cell && tableDepth === cellTableDepth) {
-                row?.cells.push(toCellInput(cell, row.style, large))
-                cell = undefined
-            } else if (name === 'tr' && row && !cell && tableDepth === 1) {
-                emit({ cells: row.cells, header: row.onlyHeaderCells && row.cells.length > 0 })
-                row = undefined
-            }
+    try {
+        if (firstTag !== undefined && firstTag !== 'table') {
+            builder.countTables = false
+            builder.tracker.startTag('table', undefined, 0)
+            builder.countTables = true
+            builder.fragment = true
         }
-    }, { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true })
-
-    parser.write(html)
-    parser.end()
-    return { rows, tableCount }
+        const tokenizer = new HtmlTokenizer(builder, 'text', ROW_TAGS, 0, NO_TAG_LIMIT)
+        tokenizer.write(html)
+        tokenizer.end()
+        builder.tracker.finish(html.length)
+    } catch (error) {
+        throw writerError(error)
+    }
+    return { rows, tableCount: builder.tableCount }
 }
 
 export function parseHtmlRows(input: HtmlInput): RowInput[] {

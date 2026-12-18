@@ -76,8 +76,8 @@ function sampleRow(index: number) {
     return { cells: [{ value: index }, { value: `Customer ${index}` }, { value: `customer${index}@example.com` }, { value: (index * 13.37) % 10000 }, { value: index % 2 === 0 ? 'paid' : 'open' }] }
 }
 
-async function writeSample(output: string | Writable, rows: number, batch = 1000): Promise<void> {
-    const writer = createXlsxWriter(output)
+async function writeSample(output: string | Writable, rows: number, batch = 1000, backgroundCompression = true): Promise<void> {
+    const writer = createXlsxWriter(output, { backgroundCompression })
     for (let start = 0; start < rows; start += batch) {
         const rowsOfBatch = []
         for (let index = start; index < Math.min(start + batch, rows); index++) rowsOfBatch.push(sampleRow(index))
@@ -113,6 +113,31 @@ test('createXlsxWriter compresses the sheet in a zlib stream and not with deflat
         count++
     }
     assert.equal(count, 20000)
+})
+
+test('the default createXlsxWriter does not open a zlib stream', async () => {
+    const target = temporaryFile('default.xlsx')
+    const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
+    try {
+        await writeSample(target, 20000, 1000, false)
+    } finally {
+        mock.restoreAll()
+    }
+    assert.equal(streams.mock.callCount(), 0)
+    let count = 0
+    for await (const _row of readRows(target)) count++
+    assert.equal(count, 20000)
+})
+
+test('backgroundCompression: true opens a zlib stream', async () => {
+    const target = temporaryFile('option.xlsx')
+    const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
+    try {
+        await writeSample(target, 20000, 1000, true)
+    } finally {
+        mock.restoreAll()
+    }
+    assert.equal(streams.mock.callCount(), 1)
 })
 
 test('createStreamProcessor keeps the sync deflate', async () => {
@@ -184,7 +209,7 @@ test('abort in the middle of an export removes the file, destroys the streams an
     process.on('unhandledRejection', onRejection)
     const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
     try {
-        const writer = createXlsxWriter(target)
+        const writer = createXlsxWriter(target, { backgroundCompression: true })
         const rows = []
         for (let index = 0; index < 20000; index++) rows.push(sampleRow(index))
         const pending = writer.writeRows(rows).catch(error => error as Error)
@@ -328,7 +353,7 @@ test('wide cells keep the queue of uncompressed XML bounded', async () => {
     const text = 'x'.repeat(32767)
     const watch = watchQueue()
     try {
-        const writer = createXlsxWriter(target, { columnWidths: widths })
+        const writer = createXlsxWriter(target, { columnWidths: widths, backgroundCompression: true })
         const rows = []
         for (let row = 0; row < 128; row++) {
             const cells = []
@@ -352,7 +377,7 @@ test('skipRows inside an open rowspan keeps the queue bounded', async () => {
     try {
         const widths: number[] = []
         for (let column = 0; column < 100; column++) widths.push(10)
-        const writer = createXlsxWriter(target, { columnWidths: widths })
+        const writer = createXlsxWriter(target, { columnWidths: widths, backgroundCompression: true })
         await withinSeconds(120, writer.writeRows([
             { cells: [{ value: 'a', rowspan: skipped + 1, colspan: 100, style: { backgroundColor: '#ff0000' } }] },
             { skipRows: skipped, cells: [] }
@@ -387,7 +412,7 @@ test('many merged cells keep the queue bounded in completeSheet', async () => {
 
 test('abort during end() with a sheet still compressing rejects with the cause of the caller', async () => {
     const target = temporaryFile('abort-cause.xlsx')
-    const writer = createXlsxWriter(target)
+    const writer = createXlsxWriter(target, { backgroundCompression: true })
     const rows = []
     for (let index = 0; index < 100000; index++) rows.push(sampleRow(index))
     await writer.writeRows(rows)
@@ -477,7 +502,7 @@ test('images of one block or less do not open a zlib stream for each image', asy
     const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
     const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
     try {
-        const writer = createXlsxWriter(target, { maxImages: 5000 })
+        const writer = createXlsxWriter(target, { maxImages: 5000, backgroundCompression: true })
         await writer.writeHeader('<tr><th>Id</th><th>Picture</th></tr>')
         for (let start = 0; start < 2000; start += 500) {
             const rows = []

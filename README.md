@@ -1085,6 +1085,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
+| `backgroundCompression` | `false` | `true`: compress in a zlib stream in the thread pool, so the event loop stays free. See [Compression and the event loop](#compression-and-the-event-loop). |
 | `detectNumbers` | `false` | Converts plain number text such as `1234.5` in body cells to numbers. Text with a leading zero (`007`) or more than 11 digits, for example a phone number, stays text. See [Numbers and dates](#numbers-and-dates). |
 | `dateTimeZone` | `"local"` | The time zone for a `Date` object. Use `"utc"` to keep UTC times. Date text with `Z` or an offset always gives the UTC time, and this option has no effect on it. |
 | `tempDir` | the temporary folder of the system | The folder for the temporary picture files. The writer makes no temporary file for a workbook without pictures. |
@@ -1554,9 +1555,19 @@ For 1,000,000 rows, this library and the `exceljs` streaming writer use about th
 
 ### Compression and the event loop
 
-`createXlsxWriter` compresses each sheet in a zlib stream. The work runs in the thread pool of libuv, and not on the main thread. The event loop stays free for other work, for example the requests of a server. The CPU time of the process does not become lower, because the compression does the same work in a thread. `createStreamProcessor` uses the sync compression on the main thread, because its calls cannot wait.
+By default, `createXlsxWriter` compresses each chunk of the sheet on the main thread. A chunk of 64 KiB takes about 5 ms, and the event loop cannot do other work in that time. This is the best choice for scripts and for a process that runs one export at a time. It also uses the least CPU time.
 
-With several exports at the same time, the delay of the event loop is about 3 times smaller than with sync compression. The file is about 6% smaller, because the stream has no flush after each chunk.
+Set `backgroundCompression: true` to compress in a zlib stream. The work then runs in the thread pool of libuv. The event loop stays free for other work, for example the requests of a server. Use it for a server where many exports run in one process. Use it when the delay of the event loop is important. On Node.js, the delay of the event loop is about 4 times lower with 4 exports at the same time. The p99 is 36 ms, and 153 ms with the default. The option has costs:
+
+- The CPU time is higher when the process has 2 or more CPUs. On the bench box with 2 CPUs, it was 33% to 42% more than the default. With 1 CPU, there was no extra cost.
+- On Bun, there is no gain.
+- The file is about 6% smaller, because the stream has no flush after each chunk. The bytes of the file are different.
+
+```ts
+const writer = createXlsxWriter(response, { backgroundCompression: true })
+```
+
+`createStreamProcessor` and `convert` to a buffer always use the sync compression, because their calls cannot wait. `convert` and `convertToFile` with a file path take the option in their options.
 
 This library can write and read 1,000,000 rows when Node.js has only 48 MB of memory for JavaScript objects (`--max-old-space-size=48`). The tests check this.
 
@@ -1707,7 +1718,7 @@ Memory stays flat for any number of rows when you obey these rules:
 
 These parts of memory do not grow with the number of rows:
 
-- The compressed output: one zlib stream of about 100 KB. At most 128 KiB of XML waits for the stream, plus the XML of the row that the writer is writing.
+- The compressed output: one zlib stream of about 100 KB, with `backgroundCompression: true`. At most 128 KiB of XML waits for the stream, plus the XML of the row that the writer is writing.
 - The data for each column.
 - The data of each complete sheet.
 
@@ -1726,7 +1737,7 @@ The tests in [`test/memory-safety.test.ts`](https://github.com/faber-eng/xlsx-to
 
 | What | Size |
 |---|---|
-| Compressed output | One zlib stream for the open sheet (about 100 KB). At most 128 KiB of XML waits for the stream, plus the XML of the row that the writer is writing. |
+| Compressed output | With `backgroundCompression: true`, one zlib stream for the open sheet (about 100 KB). At most 128 KiB of XML waits for the stream, plus the XML of the row that the writer is writing. |
 | XML of one long row | Pieces of 256 KiB go to the zip. |
 | Width sample | 25 MB at most, until the writer knows the widths. |
 | Merged cells | 12 bytes for each merged cell, until the end of the sheet. 12.6 MB for 1,048,576 merged cells. |

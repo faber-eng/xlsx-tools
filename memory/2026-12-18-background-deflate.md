@@ -4,6 +4,11 @@ Date: 2026-12-18. Version 0.27.0.
 
 ## Decision
 
+- The background compression is OFF by default. The public option `backgroundCompression` (default `false`) turns it on. It is in `XlsxWriterOptions` and in `HtmlConvertOptions` (`convert` and `convertToFile` with a file path). It sets the internal `backgroundDeflate`. The default is the sync compression of 0.26.0. The compressed bytes of each part are the same. The file differs in one byte for each entry, because the central directory has the data descriptor flag. In sync mode, `queuedBytes` is 0, so `queueFull` is always false.
+- Why: on the bench box with 2 CPUs, the zlib stream used 33% to 42% more CPU time than 0.26.0. The wall time was often worse. With 1 CPU there was no extra cost. The p99 delay of the Node.js event loop went from 153 ms to 36 ms with 4 exports. Bun had no gain. The project rule: no CPU cost hidden behind extra cores. See `xlsx-tools-infra/bench/results/2026-12-18-npm-0.27.0-cpu2/summary.md`.
+- The rest of this note describes the behavior with `backgroundCompression: true`.
+- Earlier text of this decision: `createXlsxWriter` used the stream always. The public option did not exist.
+
 - `createXlsxWriter` and all functions that use it (the conversions, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx`, and `convert` and `convertToFile` with a file path) compress the sheets, the drawings and the media. Each zip entry has one `zlib.createDeflateRaw` stream, but a media entry of 64 KiB or less uses the sync class. The class is `BackgroundZipDeflate` in `src/native-deflate.ts`. There is no public option. The internal option is `backgroundDeflate` of `WorkbookStreamWriter`.
 - `createStreamProcessor` and `convert` to a buffer keep `NativeZipDeflate`, which calls `deflateRawSync` for each chunk. These paths use `SyncFileSink` or `BufferSink` and have no `await` for back pressure.
 - Small parts (`styles.xml`, the relationships, the charts, the workbook) always use the sync class. They have a few KB, and each of them is complete when `push` returns, so the zip writer can add the next entry.
@@ -27,9 +32,9 @@ The fix: `flushed()` asks `writable.writableNeedDrain` (Node.js 15.2 and later, 
 ## Why
 
 - `deflateRawSync` of a chunk of 64 KiB takes about 5 ms and blocks the event loop. A server that runs several exports in one process then answers slowly. A zlib stream does the work in the thread pool of libuv.
-- We measured 4 exports of 100,000 rows in one process (Node.js 26). The p99 of the event loop delay went from 21 ms to 5.5 ms.
+- We measured 4 exports in one process on the bench box (Node.js). The p99 of the event loop delay went from 153 ms to 36 ms.
 - One stream for each entry has no sync flush after each chunk. The files are about 6% smaller (1,000,000 rows: 35,121,148 bytes before, 32,886,071 bytes now).
-- The thread pool is not free, but the CPU time stays the same, also when the process runs on 1 CPU. The wall time falls when the process has more than 1 CPU, because the writer builds the next XML while zlib works.
+- The thread pool is not free. With 1 CPU, the CPU time is the same. With 2 CPUs, it is 33% to 42% higher than the sync version, and the wall time is often not better. This is why the option is off by default.
 
 ## The queue limit
 

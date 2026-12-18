@@ -59,6 +59,8 @@ export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, Image
     maxRows?: number
     /** A function that receives progress messages. The writer does not write to the console. */
     logger?: (message: string) => void
+    /** Compress the sheets in a zlib stream in the thread pool, so the event loop stays free. The default is `false`: the writer compresses on the main thread. It uses more CPU time when the process has 2 or more CPUs. */
+    backgroundCompression?: boolean
 }
 
 export interface XlsxWriteResult {
@@ -273,7 +275,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private storedKeyUnits = 0
 
     constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number) {
-        this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows, backgroundDeflate: true })
+        this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows, backgroundDeflate: options.backgroundCompression === true })
         this.layout = new TableLayout(this.writer, options)
         this.log = options.logger ?? (() => {})
         this.expectedRows = options.expectedRows

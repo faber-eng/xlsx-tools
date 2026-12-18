@@ -1555,9 +1555,9 @@ For 1,000,000 rows, this library and the `exceljs` streaming writer use about th
 
 ### Compression and the event loop
 
-By default, `createXlsxWriter` compresses each chunk of the sheet on the main thread. A chunk of 64 KiB takes about 5 ms, and the event loop cannot do other work in that time. This is the best choice for scripts and for a process that runs one export at a time. It also uses the least CPU time.
+By default, `createXlsxWriter` compresses each chunk of the sheet on the main thread. Each chunk of 64 KiB takes a few milliseconds, and the event loop cannot do other work in that time. This is the best choice for scripts and for a process that runs one export at a time. It also uses the least CPU time.
 
-Set `backgroundCompression: true` to compress in a zlib stream. The work then runs in the thread pool of libuv. The event loop stays free for other work, for example the requests of a server. Use it for a server where many exports run in one process. Use it when the delay of the event loop is important. On Node.js, the delay of the event loop is about 4 times lower with 4 exports at the same time. The p99 is 36 ms, and 158 ms with the default. The option has costs:
+Set `backgroundCompression: true` to compress in a zlib stream. The option works in `createXlsxWriter`, `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx`, and in `convert` and `convertToFile` when the output is a file. The work then runs in the thread pool of libuv. The event loop stays free for other work, for example the requests of a server. Use it for a server where many exports run in one process. Use it when the delay of the event loop is important. On Node.js, the delay of the event loop is about 4 times lower with 4 exports at the same time. The p99 is 36 ms, and 158 ms with the default. The option has costs:
 
 - The CPU time is higher when the process has 2 or more CPUs. With 2 CPUs, it was 33% to 42% more than the default. With 1 CPU, there was no extra cost.
 - On Bun, there is no clear gain.

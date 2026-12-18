@@ -11,8 +11,11 @@ const FINAL_EMPTY_BLOCK = new Uint8Array([3, 0])
  * Each chunk ends with a sync flush, so the chunks join into one valid deflate stream.
  */
 export class NativeZipDeflate extends ZipEntryStream {
-    constructor(filename: string, private readonly level = COMPRESSION_LEVEL, private readonly maxSize = MAX_ZIP32_BYTES) {
+    private readonly maxSize: number
+
+    constructor(filename: string, private readonly level = COMPRESSION_LEVEL, maxSize = MAX_ZIP32_BYTES) {
         super(filename)
+        this.maxSize = Math.min(maxSize, MAX_ZIP32_BYTES - 1)
         this.compression = DEFLATE_METHOD
     }
 

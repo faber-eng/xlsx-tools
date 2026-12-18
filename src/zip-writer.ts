@@ -196,8 +196,8 @@ export class ZipEntryStream {
 
     push(chunk: Uint8Array, final = false): void {
         if (!this.ondata) throw new Error('Add the entry to a zip before you push data')
-        if (!this.zip64 && this.size + chunk.length > ZIP32_LIMIT) {
-            throw new WorkbookLimitError(`The zip entry "${this.filename}" is more than ${ZIP32_LIMIT} bytes. A zip entry without Zip64 cannot hold it.`)
+        if (!this.zip64 && this.size + chunk.length >= ZIP32_LIMIT) {
+            throw new WorkbookLimitError(`The zip entry "${this.filename}" has ${ZIP32_LIMIT} bytes or more. A zip entry without Zip64 cannot hold it.`)
         }
         this.checksum = crc32(chunk, this.checksum)
         this.size += chunk.length
@@ -228,9 +228,9 @@ const STATE_ENDING = 1
 const STATE_FINISHED = 2
 
 /**
- * A streaming zip writer. Each entry has a data descriptor, so the writer never goes back in the output. The header of the first
- * open entry goes out with its first data, and then its bytes go out at once. An entry that starts while an earlier entry is open
- * waits in memory until the earlier entry ends.
+ * A streaming zip writer. Each entry has a data descriptor, so the writer never goes back in the output. The header of an entry
+ * goes out with its first data, and then its bytes go out at once. `add` refuses a new entry while an earlier entry is open,
+ * so the writer never holds the bytes of a later entry in memory.
  * The central directory and the end records go out at `end()`.
  */
 export class ZipWriter {
@@ -244,6 +244,10 @@ export class ZipWriter {
     add(entry: ZipEntryStream): void {
         if (this.state !== STATE_OPEN) {
             this.ondata(new Error('The zip is finished. Add entries before end().'), new Uint8Array(0))
+            return
+        }
+        if (this.records.length > 0 && !this.records[this.records.length - 1].done) {
+            this.ondata(new Error(`Cannot add the zip entry "${entry.filename}" while the entry "${this.records[this.records.length - 1].entry.filename}" is open. End the open entry first.`), new Uint8Array(0))
             return
         }
         const name = utf8Bytes(entry.filename)
@@ -273,14 +277,15 @@ export class ZipWriter {
     }
 
     private receive(record: EntryRecord, error: Error | null, chunk: Uint8Array, final: boolean): void {
+        if (this.state === STATE_FINISHED) return
         if (error) {
             this.ondata(error, chunk)
             this.terminate()
             return
         }
         record.compressedSize += chunk.length
-        if (!record.entry.zip64 && record.compressedSize > ZIP32_LIMIT) {
-            this.ondata(new WorkbookLimitError(`The compressed zip entry "${record.entry.filename}" is more than ${ZIP32_LIMIT} bytes. A zip entry without Zip64 cannot hold it.`), chunk)
+        if (!record.entry.zip64 && record.compressedSize >= ZIP32_LIMIT) {
+            this.ondata(new WorkbookLimitError(`The compressed zip entry "${record.entry.filename}" has ${ZIP32_LIMIT} bytes or more. A zip entry without Zip64 cannot hold it.`), chunk)
             this.terminate()
             return
         }

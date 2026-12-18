@@ -535,8 +535,8 @@ export class WorkbookStreamWriter {
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
         this.imageOptions = resolveImageOptions(options)
 
-        this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES)
-        this.entryLimit = Math.min(options.maxEntryBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES)
+        this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)
+        this.entryLimit = Math.min(options.maxEntryBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)
         this.zip = new ZipWriter((error, chunk) => {
             if (this.zipFailure) return
             if (error) {

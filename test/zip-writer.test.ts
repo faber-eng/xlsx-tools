@@ -1,6 +1,6 @@
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8, unzipSync, Zip, ZipPassThrough } from 'fflate'
 import * as zlib from 'zlib'
 import { crc32, tableCrc32 } from '../src/crc32'
 import { NativeZipDeflate } from '../src/native-deflate'
@@ -133,7 +133,7 @@ test('the layout: a data descriptor, the UTF-8 flag only for a non-ASCII name, a
     assert.equal(directory + bytes.readUInt32LE(end + 12), end)
 })
 
-test('the first entry sends its header and bytes with its first data, and a later entry waits for it', () => {
+test('the first entry sends its header and bytes with its first data', () => {
     const parts: Uint8Array[] = []
     const zip = new ZipWriter((error, chunk) => {
         assert.equal(error, null)
@@ -145,15 +145,37 @@ test('the first entry sends its header and bytes with its first data, and a late
     assert.equal(parts.length, 0, 'the header waits for the first data')
     first.push(utf8Bytes('one'), false)
     assert.equal(parts.length, 2)
+    first.push(utf8Bytes('-more'), true)
     zip.add(second)
     second.push(utf8Bytes('two'), true)
-    assert.equal(parts.length, 2, 'the second entry waits')
-    first.push(utf8Bytes('-more'), true)
     zip.end()
     const files = unzipSync(Buffer.concat(parts))
     assert.deepEqual(Object.keys(files), ['first.txt', 'second.txt'])
     assert.equal(strFromU8(files['first.txt']), 'one-more')
     assert.equal(strFromU8(files['second.txt']), 'two')
+})
+
+test('add refuses a new entry while an earlier entry is open, and holds no bytes of it', () => {
+    const errors: Error[] = []
+    const parts: Uint8Array[] = []
+    const zip = new ZipWriter((error, chunk) => {
+        if (error) errors.push(error)
+        else parts.push(chunk)
+    })
+    const first = new ZipEntryStream('first.txt')
+    const second = new ZipEntryStream('second.txt')
+    zip.add(first)
+    zip.add(second)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0].message, /second\.txt.*first\.txt.*is open/)
+    assert.throws(() => second.push(utf8Bytes('x'), true), /Add the entry to a zip/)
+    first.push(utf8Bytes('one'), true)
+    zip.add(second)
+    second.push(utf8Bytes('two'), true)
+    zip.end()
+    assert.equal(errors.length, 1)
+    const files = unzipSync(Buffer.concat(parts))
+    assert.deepEqual(Object.keys(files), ['first.txt', 'second.txt'])
 })
 
 test('an entry with the Zip64 flag has a Zip64 local header and a 24 byte descriptor, and it reads back', async () => {
@@ -274,13 +296,132 @@ test('an entry of 4 GiB or more is an error without the Zip64 flag', () => {
     const entry = new ZipEntryStream('too-big')
     const zip = new ZipWriter(() => undefined)
     zip.add(entry)
-    entry.size = ZIP32_LIMIT - 1
-    assert.throws(() => entry.push(new Uint8Array(2)), /Zip64/)
+    entry.size = ZIP32_LIMIT - 3
+    entry.push(new Uint8Array(2))
+    assert.equal(entry.size, ZIP32_LIMIT - 1)
+    assert.throws(() => entry.push(new Uint8Array(1)), /Zip64/)
+    assert.equal(entry.size, ZIP32_LIMIT - 1)
+})
+
+test('an entry of exactly 0xFFFFFFFF bytes is an error without the Zip64 flag, and it is fine with the flag', () => {
+    const zip = new ZipWriter(() => undefined)
+    const entry = new ZipEntryStream('exact')
+    zip.add(entry)
+    entry.size = ZIP32_LIMIT - 2
+    assert.throws(() => entry.push(new Uint8Array(2)), /has 4294967295 bytes or more/)
+    const native = new NativeZipDeflate('exact-deflate')
+    const second = new ZipWriter(() => undefined)
+    second.add(native)
+    native.size = ZIP32_LIMIT - 2
+    assert.throws(() => native.push(new Uint8Array(2)), /Zip64/)
     const wide = new ZipEntryStream('wide', true)
-    zip.add(wide)
-    wide.size = ZIP32_LIMIT + 5
-    wide.push(new Uint8Array(2), false)
-    assert.equal(wide.size, ZIP32_LIMIT + 7)
+    const third = new ZipWriter(() => undefined)
+    third.add(wide)
+    wide.size = ZIP32_LIMIT - 2
+    wide.push(new Uint8Array(2))
+    assert.equal(wide.size, ZIP32_LIMIT)
+})
+
+test('a compressed entry of exactly 0xFFFFFFFF bytes is an error without the Zip64 flag', () => {
+    const errors: Error[] = []
+    const zip = new ZipWriter(error => {
+        if (error) errors.push(error)
+    })
+    const entry = new ZipEntryStream('packed')
+    zip.add(entry)
+    entry.ondata!(null, { length: ZIP32_LIMIT - 1 } as Uint8Array, false)
+    assert.equal(errors.length, 0)
+    entry.ondata!(null, { length: 1 } as Uint8Array, false)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0].message, /has 4294967295 bytes or more/)
+})
+
+test('after an error, later chunks and errors of the entries are ignored', () => {
+    const errors: Error[] = []
+    let chunks = 0
+    const zip = new ZipWriter((error, chunk) => {
+        if (error) errors.push(error)
+        else if (chunk.length > 0) chunks++
+    })
+    const entry = new ZipEntryStream('packed')
+    zip.add(entry)
+    entry.ondata!(null, { length: ZIP32_LIMIT } as Uint8Array, false)
+    assert.equal(errors.length, 1)
+    entry.ondata!(null, new Uint8Array(3), false)
+    entry.ondata!(new Error('late'), new Uint8Array(0), false)
+    entry.ondata!(null, new Uint8Array(0), true)
+    assert.equal(errors.length, 1)
+    assert.equal(chunks, 0)
+})
+
+test('a writer that an error stopped gives one error when an entry fails twice', () => {
+    const errors: Error[] = []
+    const zip = new ZipWriter(error => {
+        if (error) errors.push(error)
+    })
+    const entry = new ZipEntryStream('x')
+    zip.add(entry)
+    entry.ondata!(new Error('first'), new Uint8Array(0), false)
+    entry.ondata!(new Error('second'), new Uint8Array(0), false)
+    assert.deepEqual(errors.map(error => error.message), ['first'])
+})
+
+class FflateNativeDeflate extends ZipPassThrough {
+    constructor(filename: string) {
+        super(filename)
+        this.compression = 8
+    }
+
+    protected process(chunk: Uint8Array<ArrayBuffer>, final: boolean): void {
+        if (chunk.length > 0) {
+            const compressed = zlib.deflateRawSync(chunk, { level: 6, finishFlush: zlib.constants.Z_SYNC_FLUSH })
+            this.ondata(null, new Uint8Array(compressed.buffer as ArrayBuffer, compressed.byteOffset, compressed.byteLength), false)
+        }
+        if (final) this.ondata(null, new Uint8Array([3, 0]), true)
+    }
+}
+
+test('the zip is byte for byte the same as the zip of fflate for the same clock', () => {
+    mock.method(Date, 'now', () => new Date(2026, 11, 18, 13, 37, 21).getTime())
+    try {
+        const names = ['[Content_Types].xml', 'xl/worksheets/sheet1.xml', 'xl/média/ü.png', 'empty', 'stored.txt']
+        const own: Uint8Array[] = []
+        const zip = new ZipWriter((error, chunk) => {
+            assert.equal(error, null)
+            own.push(chunk)
+        })
+        const reference: Uint8Array[] = []
+        const fflateZip = new Zip((error, chunk) => {
+            assert.equal(error, null)
+            reference.push(chunk)
+        })
+        for (let index = 0; index < names.length; index++) {
+            const name = names[index]
+            const stored = name === 'stored.txt'
+            const ours = stored ? new ZipEntryStream(name) : new NativeZipDeflate(name)
+            const theirs = stored ? new ZipPassThrough(name) : new FflateNativeDeflate(name)
+            zip.add(ours)
+            fflateZip.add(theirs)
+            if (name === 'empty') {
+                ours.push(new Uint8Array(0), true)
+                theirs.push(new Uint8Array(0), true)
+                continue
+            }
+            const body = utf8Bytes('<a>' + name.repeat(500) + '</a>')
+            ours.push(body, false)
+            theirs.push(body, false)
+            ours.push(utf8Bytes('tail'), true)
+            theirs.push(utf8Bytes('tail'), true)
+        }
+        zip.end()
+        fflateZip.end()
+        const expected = Buffer.concat(reference)
+        const actual = Buffer.concat(own)
+        assert.ok(expected.length > 500)
+        assert.equal(actual.equals(expected), true)
+    } finally {
+        mock.restoreAll()
+    }
 })
 
 test('add and end after end send an error to the callback', () => {

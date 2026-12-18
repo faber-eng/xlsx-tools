@@ -7,7 +7,7 @@ import { spawnSync } from 'child_process'
 import { monitorEventLoopDelay } from 'perf_hooks'
 import { Transform, Writable } from 'stream'
 import { createStreamProcessor, createXlsxWriter, readRows } from '../index'
-import { BackgroundZipDeflate } from '../src/native-deflate'
+import { BackgroundZipDeflate, NativeZipDeflate } from '../src/native-deflate'
 import { BufferSink, SyncFileSink, WritableSink } from '../src/byte-sink'
 import { WorkbookStreamWriter } from '../src/workbook-writer'
 import { utf8Bytes, ZipWriter } from '../src/zip-writer'
@@ -15,8 +15,58 @@ import { isBun } from './support/runtime'
 
 import * as zlibTypes from 'zlib'
 
-// Bun does not apply a replaced function of node:zlib to the library, so the tests that replace zlib functions skip on Bun.
+// Bun does not apply a replaced function of node:zlib to the library, so the tests replace methods of the deflate classes.
 const zlib: typeof zlibTypes = require('zlib')
+const MEGABYTE = 1024 * 1024
+
+function findCollector(): (() => void) | undefined {
+    if (typeof (globalThis as any).gc === 'function') return (globalThis as any).gc
+    if (typeof (globalThis as any).Bun !== 'undefined') return () => (globalThis as any).Bun.gc(true)
+    try {
+        require('v8').setFlagsFromString('--expose-gc')
+        return require('vm').runInNewContext('gc')
+    } catch {
+        return undefined
+    }
+}
+
+const collectGarbage = findCollector()
+
+interface QueueWatch {
+    largestQueue: number
+    largestBuffers: number
+    calls: number
+    entries: BackgroundZipDeflate[]
+    stop: () => void
+}
+
+// A mock of node:test keeps every argument, so these tests patch the method and restore it themselves.
+function watchQueue(): QueueWatch {
+    const watch: QueueWatch = { largestQueue: 0, largestBuffers: 0, calls: 0, entries: [], stop: () => undefined }
+    const prototype = BackgroundZipDeflate.prototype as any
+    const original = prototype.process
+    prototype.process = function (this: BackgroundZipDeflate, ...args: unknown[]) {
+        original.apply(this, args)
+        if (!watch.entries.includes(this)) watch.entries.push(this)
+        watch.largestQueue = Math.max(watch.largestQueue, this.queuedBytes)
+        if (++watch.calls % 16 === 0 && collectGarbage !== undefined) {
+            collectGarbage()
+            watch.largestBuffers = Math.max(watch.largestBuffers, process.memoryUsage().arrayBuffers)
+        }
+    }
+    watch.stop = () => { prototype.process = original }
+    return watch
+}
+
+function syncInputSizes(): number[] {
+    const sizes: number[] = []
+    const original = (NativeZipDeflate.prototype as any).process
+    mock.method(NativeZipDeflate.prototype as any, 'process', function (this: NativeZipDeflate, chunk: Uint8Array, ...rest: unknown[]) {
+        sizes.push(chunk.length)
+        original.call(this, chunk, ...rest)
+    })
+    return sizes
+}
 
 function temporaryFile(name: string): string {
     return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-background-')), name)
@@ -46,15 +96,10 @@ async function withinSeconds<T>(seconds: number, work: Promise<T>): Promise<T> {
     }
 }
 
-test('createXlsxWriter compresses the sheet in a zlib stream and not with deflateRawSync', { skip: isBun }, async () => {
+test('createXlsxWriter compresses the sheet in a zlib stream and not with deflateRawSync', async () => {
     const target = temporaryFile('stream.xlsx')
-    const syncSizes: number[] = []
-    const streams = mock.method(zlib, 'createDeflateRaw')
-    const original = zlib.deflateRawSync
-    mock.method(zlib, 'deflateRawSync', (input: zlibTypes.InputType, options?: zlibTypes.ZlibOptions) => {
-        syncSizes.push((input as Uint8Array).length)
-        return original(input, options)
-    })
+    const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
+    const syncSizes = syncInputSizes()
     try {
         await writeSample(target, 20000)
     } finally {
@@ -72,7 +117,7 @@ test('createXlsxWriter compresses the sheet in a zlib stream and not with deflat
 
 test('createStreamProcessor keeps the sync deflate', async () => {
     const target = temporaryFile('sync.xlsx')
-    const streams = mock.method(zlib, 'createDeflateRaw')
+    const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
     try {
         const processor = createStreamProcessor(target)
         processor.writeHeader('<thead><tr><th>A</th><th>B</th></tr></thead>')
@@ -113,14 +158,9 @@ test('Python zipfile reads the file of the stream path', { skip: spawnSync('pyth
     assert.ok(Number(lines[1]) >= 5)
 })
 
-test('the event loop keeps running while a large sheet is written', { skip: isBun }, async () => {
+test('the event loop keeps running while a large sheet is written', async () => {
     const target = temporaryFile('loop.xlsx')
-    const original = zlib.deflateRawSync
-    let largestSyncInput = 0
-    mock.method(zlib, 'deflateRawSync', (input: zlibTypes.InputType, options?: zlibTypes.ZlibOptions) => {
-        largestSyncInput = Math.max(largestSyncInput, (input as Uint8Array).length)
-        return original(input, options)
-    })
+    const syncSizes = syncInputSizes()
     const loop = monitorEventLoopDelay({ resolution: 1 })
     let ticks = 0
     const ticker = setInterval(() => { ticks++ }, 2)
@@ -133,16 +173,16 @@ test('the event loop keeps running while a large sheet is written', { skip: isBu
         mock.restoreAll()
     }
     assert.ok(ticks > 20, `only ${ticks} timer ticks`)
-    assert.ok(largestSyncInput < 16 * 1024)
+    assert.ok(Math.max(...syncSizes) < 16 * 1024)
     assert.ok(loop.percentile(99) / 1e6 < 250, `p99 ${loop.percentile(99) / 1e6} ms`)
 })
 
-test('abort in the middle of an export removes the file, destroys the streams and does not hang', { skip: isBun }, async () => {
+test('abort in the middle of an export removes the file, destroys the streams and does not hang', async () => {
     const target = temporaryFile('abort.xlsx')
     const rejections: unknown[] = []
     const onRejection = (reason: unknown) => { rejections.push(reason) }
     process.on('unhandledRejection', onRejection)
-    const streams = mock.method(zlib, 'createDeflateRaw')
+    const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
     try {
         const writer = createXlsxWriter(target)
         const rows = []
@@ -163,8 +203,8 @@ test('abort in the middle of an export removes the file, destroys the streams an
     assert.deepEqual(rejections, [])
 })
 
-test('an error of zlib reaches the zip callback one time and stops the entry', { skip: isBun }, async () => {
-    mock.method(zlib, 'createDeflateRaw', () => {
+test('an error of zlib reaches the zip callback one time and stops the entry', async () => {
+    mock.method(BackgroundZipDeflate.prototype as any, 'createStream', () => {
         const stream = new Transform({ transform() { return undefined } })
         stream.write = ((_chunk: unknown, callback?: () => void) => {
             setImmediate(() => stream.emit('error', new Error('injected zlib failure')))
@@ -190,11 +230,11 @@ test('an error of zlib reaches the zip callback one time and stops the entry', {
     }
 })
 
-test('an error of zlib rejects the writer and removes the file', { skip: isBun }, async () => {
+test('an error of zlib rejects the writer and removes the file', async () => {
     const target = temporaryFile('zlib-error.xlsx')
-    const original = zlib.createDeflateRaw
-    mock.method(zlib, 'createDeflateRaw', (options?: zlibTypes.ZlibOptions) => {
-        const stream = original(options)
+    const original = (BackgroundZipDeflate.prototype as any).createStream
+    mock.method(BackgroundZipDeflate.prototype as any, 'createStream', function (this: BackgroundZipDeflate) {
+        const stream = original.call(this) as zlibTypes.DeflateRaw
         const write = stream.write.bind(stream)
         let first = true
         stream.write = ((chunk: unknown, ...rest: unknown[]) => {
@@ -221,7 +261,21 @@ test('an error of zlib rejects the writer and removes the file', { skip: isBun }
 })
 
 test('the size limit of an entry stops the stream path before the data is queued', async () => {
-    const writer = new WorkbookStreamWriter(new BufferSink(), { backgroundDeflate: true, maxEntryBytes: 50000, widthSampleRows: 1 })
+    const zip = new ZipWriter(() => {})
+    const entry = new BackgroundZipDeflate('limit.xml', 6, 100)
+    zip.add(entry)
+    entry.push(new Uint8Array(60), false)
+    assert.equal(entry.queuedBytes, 60)
+    assert.throws(() => entry.push(new Uint8Array(60), false), /is more than 100 bytes/)
+    assert.equal(entry.queuedBytes, 60)
+    assert.equal(entry.size, 60)
+    entry.terminate()
+    assert.equal(entry.queuedBytes, 0)
+})
+
+test('the size limit of an entry stops the writer before more data is queued', async () => {
+    const watch = watchQueue()
+    const writer = new WorkbookStreamWriter(new BufferSink(), { backgroundDeflate: true, maxEntryBytes: 100000, widthSampleRows: 1 })
     let error: Error | undefined
     try {
         for (let index = 0; index < 100000 && !error; index++) {
@@ -230,27 +284,140 @@ test('the size limit of an entry stops the stream path before the data is queued
         }
     } catch (caught) {
         error = caught as Error
+    } finally {
+        watch.stop()
     }
-    assert.match(String(error?.message), /is more than 50000 bytes/)
+    assert.match(String(error?.message), /is more than 100000 bytes/)
+    assert.equal(watch.entries.length, 1)
+    assert.ok(watch.entries[0].size <= 100000)
+    assert.ok(watch.entries[0].queuedBytes <= watch.entries[0].size)
     await withinSeconds(10, writer.abort())
 })
 
 test('a slow output with back pressure stays bounded and finishes', async () => {
     let largest = 0
     let written = 0
+    let largestBuffers = 0
     const slow = new Writable({
         highWaterMark: 4096,
         write(chunk, _encoding, callback) {
             written += chunk.length
             largest = Math.max(largest, slow.writableLength)
+            largestBuffers = Math.max(largestBuffers, process.memoryUsage().arrayBuffers)
             setTimeout(callback, 1)
         }
     })
+    const watch = watchQueue()
     const before = process.memoryUsage().heapUsed
-    await withinSeconds(120, writeSample(slow, 60000, 500))
+    try {
+        await withinSeconds(120, writeSample(slow, 60000, 500))
+    } finally {
+        watch.stop()
+    }
     assert.ok(written > 500000)
-    assert.ok(largest < 8 * 1024 * 1024, `the output queue reached ${largest} bytes`)
-    assert.ok(process.memoryUsage().heapUsed - before < 64 * 1024 * 1024)
+    assert.ok(largest < 8 * MEGABYTE, `the output queue reached ${largest} bytes`)
+    assert.ok(watch.largestQueue <= 512 * 1024, `the queue reached ${watch.largestQueue} bytes`)
+    assert.ok(largestBuffers < 48 * MEGABYTE, `external buffers reached ${largestBuffers} bytes`)
+    assert.ok(process.memoryUsage().heapUsed - before < 64 * MEGABYTE)
+})
+
+test('wide cells keep the queue of uncompressed XML bounded', async () => {
+    const target = temporaryFile('wide.xlsx')
+    const widths: number[] = []
+    for (let column = 0; column < 64; column++) widths.push(20)
+    const text = 'x'.repeat(32767)
+    const watch = watchQueue()
+    try {
+        const writer = createXlsxWriter(target, { columnWidths: widths })
+        const rows = []
+        for (let row = 0; row < 128; row++) {
+            const cells = []
+            for (let column = 0; column < 64; column++) cells.push({ value: text })
+            rows.push({ cells })
+        }
+        await withinSeconds(120, writer.writeRows(rows))
+        await withinSeconds(120, writer.end())
+    } finally {
+        watch.stop()
+    }
+    const oneRow = 64 * 32767 + 64 * 40
+    assert.ok(watch.largestQueue <= 128 * 1024 + oneRow + 64 * 1024, `the queue reached ${watch.largestQueue} bytes`)
+    assert.ok(watch.largestBuffers < 32 * MEGABYTE, `external buffers reached ${watch.largestBuffers} bytes`)
+})
+
+test('many merged cells keep the queue bounded in completeSheet', async () => {
+    const watch = watchQueue()
+    const writer = new WorkbookStreamWriter(new BufferSink(), { backgroundDeflate: true, widthSampleRows: 1 })
+    try {
+        for (let row = 1; row <= 200; row++) {
+            const cells = []
+            for (let column = 0; column < 1000; column++) cells.push({ value: 1 })
+            writer.writeRow(cells)
+            for (let column = 0; column < 1000; column += 2) writer.addMerge(row, column, row, column + 1)
+            if (writer.queueFull) await writer.flushed()
+        }
+        await withinSeconds(60, writer.finish())
+    } finally {
+        watch.stop()
+    }
+    assert.ok(watch.largestQueue <= 256 * 1024, `the queue reached ${watch.largestQueue} bytes`)
+})
+
+test('abort during end() with a sheet still compressing rejects with the cause of the caller', async () => {
+    const target = temporaryFile('abort-cause.xlsx')
+    const writer = createXlsxWriter(target)
+    const rows = []
+    for (let index = 0; index < 100000; index++) rows.push(sampleRow(index))
+    await writer.writeRows(rows)
+    const ending = writer.end().catch(error => error as Error)
+    await new Promise(resolve => setImmediate(resolve))
+    const cause = new Error('stop in end')
+    await withinSeconds(10, writer.abort(cause))
+    assert.equal(await withinSeconds(10, ending), cause)
+    assert.equal(fs.existsSync(target), false)
+})
+
+test('a media entry of zero bytes ends and does not hang', async () => {
+    const target = temporaryFile('empty-media.xlsx')
+    const writer = new WorkbookStreamWriter(new SyncFileSink(target), { backgroundDeflate: true })
+    writer.writeRow([{ value: 1 }])
+    ;(writer as any).images = {
+        count: 1,
+        typeOf: () => 'png',
+        lengthOf: () => 0,
+        readBlock: () => 0,
+        dispose: () => undefined,
+        cancel: () => undefined
+    }
+    await withinSeconds(10, writer.completeSheet())
+    const types = await withinSeconds(10, (writer as any).writeMedia())
+    assert.deepEqual(types, ['png'])
+    ;(writer as any).images = undefined
+    await withinSeconds(10, writer.abort())
+})
+
+test('a large styles part goes through the stream path', async () => {
+    const target = temporaryFile('large-styles.xlsx')
+    const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
+    const syncSizes = syncInputSizes()
+    try {
+        const writer = new WorkbookStreamWriter(new SyncFileSink(target), { backgroundDeflate: true })
+        const styles = (writer as any).styles
+        const original = styles.toXml.bind(styles)
+        styles.toXml = () => original().replace('</styleSheet>', `<!--${'y'.repeat(600 * 1024)}--></styleSheet>`)
+        writer.writeRow([{ value: 'a' }])
+        await withinSeconds(20, writer.finish())
+    } finally {
+        mock.restoreAll()
+    }
+    assert.equal(streams.mock.callCount(), 2)
+    assert.ok(Math.max(...syncSizes) < 256 * 1024)
+    let count = 0
+    for await (const row of readRows(target)) {
+        assert.deepEqual(row.values, ['a'])
+        count++
+    }
+    assert.equal(count, 1)
 })
 
 test('flushed resolves when the output drained before flushed was called', async () => {

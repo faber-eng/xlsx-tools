@@ -29,7 +29,15 @@ export class NativeZipDeflate extends ZipEntryStream {
         super.push(chunk, final)
     }
 
+    get queuedBytes(): number {
+        return 0
+    }
+
     idle(): Promise<void> {
+        return Promise.resolve()
+    }
+
+    drained(_limit: number): Promise<void> {
         return Promise.resolve()
     }
 
@@ -53,6 +61,7 @@ export class NativeZipDeflate extends ZipEntryStream {
 
 interface Waiter {
     needsFinish: boolean
+    limit: number | undefined
     resolve: () => void
     reject: (error: Error) => void
 }
@@ -60,13 +69,16 @@ interface Waiter {
 /**
  * A zip entry that compresses in one zlib stream, off the main thread. `push` queues the chunk and returns at once. Only one
  * chunk is in the stream at a time. `idle()` resolves when the stream has taken all queued chunks, so the caller can wait for
- * back pressure and then reuse the chunk buffer. `finished()` resolves after the last byte went to the zip.
+ * back pressure and then reuse the chunk buffer. `drained(limit)` resolves when at most `limit` uncompressed bytes wait in the
+ * queue or in the stream, so the caller can build the next chunk while zlib works and still bound the memory. `finished()`
+ * resolves after the last byte went to the zip.
  */
 export class BackgroundZipDeflate extends ZipEntryStream {
     private readonly maxSize: number
     private stream: zlib.DeflateRaw | undefined
     private queue: { chunk: Uint8Array, final: boolean }[] = []
     private busy = false
+    private queued = 0
     private completed = false
     private stopped = false
     private failure: Error | undefined
@@ -85,36 +97,53 @@ export class BackgroundZipDeflate extends ZipEntryStream {
         super.push(chunk, final)
     }
 
+    /** The uncompressed bytes in the queue and in the stream. */
+    get queuedBytes(): number {
+        return this.queued
+    }
+
     idle(): Promise<void> {
-        return this.wait(false)
+        return this.wait(false, undefined)
+    }
+
+    drained(limit: number): Promise<void> {
+        return this.wait(false, limit)
     }
 
     finished(): Promise<void> {
-        return this.wait(true)
+        return this.wait(true, undefined)
     }
 
     terminate(): void {
         if (this.stopped) return
         this.stopped = true
         this.queue = []
+        this.queued = 0
         this.stream?.destroy()
         this.settle()
     }
 
+    protected createStream(): zlib.DeflateRaw {
+        return zlib.createDeflateRaw({ level: this.level, chunkSize: OUTPUT_CHUNK_BYTES })
+    }
+
     protected process(chunk: Uint8Array, final: boolean): void {
         if (this.stopped) return
+        this.queued += chunk.length
         this.queue.push({ chunk, final })
         this.pump()
     }
 
-    private wait(needsFinish: boolean): Promise<void> {
-        if (this.isSettled(needsFinish)) return this.outcome()
-        return new Promise((resolve, reject) => { this.waiters.push({ needsFinish, resolve, reject }) })
+    private wait(needsFinish: boolean, limit: number | undefined): Promise<void> {
+        if (this.isSettled(needsFinish, limit)) return this.outcome()
+        return new Promise((resolve, reject) => { this.waiters.push({ needsFinish, limit, resolve, reject }) })
     }
 
-    private isSettled(needsFinish: boolean): boolean {
+    private isSettled(needsFinish: boolean, limit: number | undefined): boolean {
         if (this.stopped || this.failure) return true
-        return needsFinish ? this.completed : !this.busy && this.queue.length === 0
+        if (needsFinish) return this.completed
+        if (limit !== undefined) return this.queued <= limit
+        return !this.busy && this.queue.length === 0
     }
 
     private outcome(): Promise<void> {
@@ -128,7 +157,7 @@ export class BackgroundZipDeflate extends ZipEntryStream {
         this.waiters = []
         for (let index = 0; index < waiters.length; index++) {
             const waiter = waiters[index]
-            if (!this.isSettled(waiter.needsFinish)) this.waiters.push(waiter)
+            if (!this.isSettled(waiter.needsFinish, waiter.limit)) this.waiters.push(waiter)
             else if (this.failure) waiter.reject(this.failure)
             else if (this.stopped) waiter.reject(new Error(STOPPED_MESSAGE))
             else waiter.resolve()
@@ -137,7 +166,7 @@ export class BackgroundZipDeflate extends ZipEntryStream {
 
     private open(): zlib.DeflateRaw {
         if (this.stream) return this.stream
-        const stream = zlib.createDeflateRaw({ level: this.level, chunkSize: OUTPUT_CHUNK_BYTES })
+        const stream = this.createStream()
         stream.on('data', (data: Buffer) => {
             if (!this.stopped) this.ondata!(null, new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength), false)
         })
@@ -157,6 +186,7 @@ export class BackgroundZipDeflate extends ZipEntryStream {
                 if (error) return this.fail(error)
                 if (this.stopped) return
                 if (final) stream.end()
+                this.queued -= chunk.length
                 this.busy = false
                 this.pump()
                 this.settle()
@@ -180,6 +210,7 @@ export class BackgroundZipDeflate extends ZipEntryStream {
         this.failure = error
         this.stopped = true
         this.queue = []
+        this.queued = 0
         this.stream?.destroy()
         this.settle()
         this.ondata!(error, NO_BYTES, false)

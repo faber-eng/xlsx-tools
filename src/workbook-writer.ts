@@ -30,6 +30,9 @@ export const BATCH_CHARS = 1048576
 export const BATCH_VALUES = 262144
 
 const PENDING_FLUSH_LENGTH = 64 * 1024
+const MAX_QUEUED_BYTES = 128 * 1024
+const MERGES_BETWEEN_CHECKS = 1024
+const LARGE_PART_BYTES = 256 * 1024
 const ROW_PIECE_LENGTH = 256 * 1024
 const MIN_ROW_HEIGHT = 15
 export const MAX_ROW_HEIGHT = 409.5
@@ -94,7 +97,7 @@ export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions 
     maxZipBytes?: number
     /** @internal The test cap of one uncompressed zip entry. The default is 4 GiB minus 1. */
     maxEntryBytes?: number
-    /** @internal Compress the sheets, drawings and media in a zlib stream, off the main thread. The caller must `await flushed()`. The default is the sync compression. */
+    /** @internal Compress the sheets, drawings and media in a zlib stream, off the main thread. After each row, the caller must `await flushed()` when `queueFull` is true. The default is the sync compression. */
     backgroundDeflate?: boolean
 }
 
@@ -700,14 +703,22 @@ export class WorkbookStreamWriter {
         this.openSheet().merges.add(firstRow, firstColumn, lastRow, lastColumn)
     }
 
-    /** Resolves when the open entry has taken its queued chunks and the output has no back pressure. */
-    async flushed(): Promise<void> {
-        await this.settle(this.sheet?.entry)
+    /** True when the open entry holds more uncompressed bytes than one flush should leave behind. */
+    get queueFull(): boolean {
+        return (this.sheet?.entry.queuedBytes ?? 0) > MAX_QUEUED_BYTES
     }
 
-    private async settle(entry: DeflateEntry | undefined): Promise<void> {
+    /**
+     * Resolves when at most `limit` bytes of uncompressed XML (1 MiB by default) wait for the compression and the output has
+     * no back pressure. One row is the unit: a single row can add its whole XML before the next check.
+     */
+    async flushed(limit = MAX_QUEUED_BYTES): Promise<void> {
+        await this.settle(this.sheet?.entry, limit)
+    }
+
+    private async settle(entry: DeflateEntry | undefined, limit?: number): Promise<void> {
         this.throwZipFailure()
-        if (entry !== undefined) await this.zipFailureFirst(entry.idle())
+        if (entry !== undefined) await this.zipFailureFirst(limit === undefined ? entry.idle() : entry.drained(limit))
         this.throwZipFailure()
         await this.sink.flushed()
         this.throwZipFailure()
@@ -726,7 +737,7 @@ export class WorkbookStreamWriter {
         await this.completeSheet()
         const mediaTypes = await this.writeMedia()
 
-        this.addPart('xl/styles.xml', this.styles.toXml())
+        await this.addStyles()
         for (const [path, content] of workbookParts(this.tabs, this.hasFormulas, mediaTypes, this.chartCount)) this.addPart(path, content)
         this.ending = true
         this.zip.end()
@@ -806,6 +817,7 @@ export class WorkbookStreamWriter {
         this.images?.cancel()
         this.disposeImages()
         this.sheet = undefined
+        this.zipFailure ??= error ?? new Error('The export was aborted')
         this.zip.terminate()
         await this.sink.abort(error)
     }
@@ -836,6 +848,22 @@ export class WorkbookStreamWriter {
     private addPart(path: string, content: string): void {
         const entry = this.addEntry(path)
         entry.push(utf8Bytes(content), true)
+    }
+
+    private async addStyles(): Promise<void> {
+        const bytes = utf8Bytes(this.styles.toXml())
+        if (!this.backgroundDeflate || bytes.length <= LARGE_PART_BYTES) {
+            const entry = this.addEntry('xl/styles.xml')
+            entry.push(bytes, true)
+            return
+        }
+        const entry = this.addEntry('xl/styles.xml', undefined, true)
+        for (let offset = 0; offset < bytes.length; offset += PENDING_FLUSH_LENGTH) {
+            entry.push(bytes.subarray(offset, Math.min(offset + PENDING_FLUSH_LENGTH, bytes.length)), false)
+            await this.settle(entry, MAX_QUEUED_BYTES)
+        }
+        entry.push(new Uint8Array(0), true)
+        await this.finishEntry(entry)
     }
 
     private disposeImages(): void {
@@ -963,6 +991,7 @@ export class WorkbookStreamWriter {
             if (!types.includes(type)) types.push(type)
             const entry = this.addEntry(`xl/media/${this.mediaName(media)}`, MEDIA_COMPRESSION_LEVEL, true)
             const length = store.lengthOf(media)
+            if (length === 0) entry.push(new Uint8Array(0), true)
             let offset = 0
             while (offset < length) {
                 const read = store.readBlock(media, offset, block)
@@ -979,7 +1008,7 @@ export class WorkbookStreamWriter {
 
     /** Completes the open sheet. The drawing of the sheet goes to the output with back pressure. */
     async completeSheet(): Promise<void> {
-        const sheet = this.finishSheetXml()
+        const sheet = this.backgroundDeflate ? await this.finishSheetXmlFlowing() : this.finishSheetXml()
         if (sheet === undefined) return
         try {
             await this.finishEntry(sheet.entry)
@@ -1003,6 +1032,33 @@ export class WorkbookStreamWriter {
     private finishSheetXml(): OpenSheet | undefined {
         const sheet = this.sheet
         if (!sheet) return undefined
+        this.finishSheetHead(sheet)
+        if (sheet.merges.length > 0) {
+            this.append(`<mergeCells count="${sheet.merges.length}">`)
+            for (let index = 0; index < sheet.merges.length; index++) this.append(`<mergeCell ref="${sheet.merges.reference(index)}"/>`)
+            this.append('</mergeCells>')
+        }
+        this.finishSheetTail(sheet)
+        return sheet
+    }
+
+    private async finishSheetXmlFlowing(): Promise<OpenSheet | undefined> {
+        const sheet = this.sheet
+        if (!sheet) return undefined
+        this.finishSheetHead(sheet)
+        if (sheet.merges.length > 0) {
+            this.append(`<mergeCells count="${sheet.merges.length}">`)
+            for (let index = 0; index < sheet.merges.length; index++) {
+                this.append(`<mergeCell ref="${sheet.merges.reference(index)}"/>`)
+                if (index % MERGES_BETWEEN_CHECKS === MERGES_BETWEEN_CHECKS - 1 && this.queueFull) await this.flushed()
+            }
+            this.append('</mergeCells>')
+        }
+        this.finishSheetTail(sheet)
+        return sheet
+    }
+
+    private finishSheetHead(sheet: OpenSheet): void {
         if (sheet.sampleRows) this.startSheetData(sheet)
 
         this.append('</sheetData>')
@@ -1012,17 +1068,14 @@ export class WorkbookStreamWriter {
             this.append(`<autoFilter ref="A${firstRow}:${lastColumn}${sheet.record.rows}"/>`)
             sheet.record.filterRange = `$A$${firstRow}:$${lastColumn}$${sheet.record.rows}`
         }
-        if (sheet.merges.length > 0) {
-            this.append(`<mergeCells count="${sheet.merges.length}">`)
-            for (let index = 0; index < sheet.merges.length; index++) this.append(`<mergeCell ref="${sheet.merges.reference(index)}"/>`)
-            this.append('</mergeCells>')
-        }
+    }
+
+    private finishSheetTail(sheet: OpenSheet): void {
         this.append(dataValidationsXml(sheet, sheet.record.rows))
         const drawingElement = sheet.drawing === undefined ? '' : '<drawing r:id="rId1"/>'
         this.append(`<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${drawingElement}</worksheet>`)
         this.flushPending(true)
         this.sheet = undefined
-        return sheet
     }
 
     private startSheetData(sheet: OpenSheet): void {

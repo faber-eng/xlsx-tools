@@ -1707,7 +1707,7 @@ Memory stays flat for any number of rows when you obey these rules:
 
 These parts of memory do not grow with the number of rows:
 
-- The compressed output: one zlib stream of about 100 KB, and one chunk in the stream.
+- The compressed output: one zlib stream of about 100 KB. At most 128 KiB of XML waits for the stream, plus the XML of the row that the writer is writing.
 - The data for each column.
 - The data of each complete sheet.
 
@@ -1726,7 +1726,7 @@ The tests in [`test/memory-safety.test.ts`](https://github.com/faber-eng/xlsx-to
 
 | What | Size |
 |---|---|
-| Compressed output | One zlib stream for the open sheet (about 100 KB), and one chunk of 64 KiB in the stream. |
+| Compressed output | One zlib stream for the open sheet (about 100 KB). At most 128 KiB of XML waits for the stream, plus the XML of the row that the writer is writing. |
 | XML of one long row | Pieces of 256 KiB go to the zip. |
 | Width sample | 25 MB at most, until the writer knows the widths. |
 | Merged cells | 12 bytes for each merged cell, until the end of the sheet. 12.6 MB for 1,048,576 merged cells. |

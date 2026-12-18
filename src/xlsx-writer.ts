@@ -455,7 +455,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             } else {
                 this.layout.addRow(row)
             }
-            if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES || this.writer.emittedCells - cellsAtFlush >= BATCH_CELLS) {
+            if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES || this.writer.emittedCells - cellsAtFlush >= BATCH_CELLS || this.writer.queueFull) {
                 rowsSinceFlush = 0
                 cellsAtFlush = this.writer.emittedCells
                 await this.writer.flushed()
@@ -465,7 +465,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             this.log(`Rows written: ${this.writer.totalRowCount}`)
             this.nextProgressRow += 100000
         }
-        await this.writer.flushed()
+        await this.writer.flushed(0)
     }
 
     private guard<T>(operation: () => Promise<T>): Promise<T> {

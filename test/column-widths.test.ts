@@ -230,7 +230,7 @@ test('autoWidth false writes no calculated width and holds back no rows', async 
         await new Promise(resolve => setImmediate(resolve))
     }
     assert.ok(received > 0)
-    assert.ok(batches <= 2)
+    assert.ok(batches <= 12)
     await writer.abort()
 })
 

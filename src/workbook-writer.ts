@@ -16,7 +16,7 @@ import { MAX_ZIP_ENTRIES } from './zip-reader'
 import type { SheetState } from './xlsx-reader'
 import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
-import { NativeZipDeflate } from './native-deflate'
+import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VERTICAL_ALIGNS, VerticalAlign } from './style-registry'
 import { cellValueWidth } from './column-width'
 import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './xml'
@@ -94,7 +94,11 @@ export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions 
     maxZipBytes?: number
     /** @internal The test cap of one uncompressed zip entry. The default is 4 GiB minus 1. */
     maxEntryBytes?: number
+    /** @internal Compress the sheets, drawings and media in a zlib stream, off the main thread. The caller must `await flushed()`. The default is the sync compression. */
+    backgroundDeflate?: boolean
 }
+
+type DeflateEntry = NativeZipDeflate | BackgroundZipDeflate
 
 export interface SheetOptions extends SheetLayoutOptions {
     position?: number
@@ -230,7 +234,7 @@ interface PendingChart {
 
 interface OpenSheet {
     record: SheetRecord
-    entry: NativeZipDeflate
+    entry: DeflateEntry
     merges: MergeList
     sampleRows: GridCell[][] | undefined
     sampleRowIndexes: number[]
@@ -516,6 +520,7 @@ export class WorkbookStreamWriter {
     private zipBytes = 0
     private directoryBytes = ZIP_END_RECORD_BYTES
     private ending = false
+    private readonly backgroundDeflate: boolean
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
@@ -533,6 +538,7 @@ export class WorkbookStreamWriter {
         }
         this.widthSampleRows = Math.max(1, options.widthSampleRows ?? DEFAULT_WIDTH_SAMPLE_ROWS)
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
+        this.backgroundDeflate = options.backgroundDeflate === true
         this.imageOptions = resolveImageOptions(options)
 
         this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)
@@ -546,10 +552,16 @@ export class WorkbookStreamWriter {
             const reserved = this.ending ? 0 : this.directoryBytes
             if (this.zipBytes + chunk.length + reserved > this.zipLimit) {
                 this.zipFailure = this.zipLimitError()
+                this.zip.terminate()
                 return
             }
             this.zipBytes += chunk.length
-            sink.write(chunk)
+            try {
+                sink.write(chunk)
+            } catch (writeError) {
+                this.zipFailure = writeError as Error
+                this.zip.terminate()
+            }
         })
     }
 
@@ -608,7 +620,7 @@ export class WorkbookStreamWriter {
         const record: SheetRecord = { name, sheetId: this.createdSheets, rows: 0, headerRows: 0, state: options.state ?? 'visible' }
         this.tabs.splice(Math.min(position, this.tabs.length), 0, record)
         this.checkSheetEntryBudget()
-        const entry = this.addEntry(`xl/${sheetTarget(record.sheetId)}`)
+        const entry = this.addEntry(`xl/${sheetTarget(record.sheetId)}`, undefined, true)
         const fixedWidths = fixedColumnWidths(options)
         const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
         const mergesFixedWidths = options.autoWidth === true && fixedWidths !== undefined
@@ -688,8 +700,17 @@ export class WorkbookStreamWriter {
         this.openSheet().merges.add(firstRow, firstColumn, lastRow, lastColumn)
     }
 
-    flushed(): Promise<void> {
-        return this.sink.flushed()
+    /** Resolves when the open entry has taken its queued chunks and the output has no back pressure. */
+    async flushed(): Promise<void> {
+        await this.settle(this.sheet?.entry)
+    }
+
+    private async settle(entry: DeflateEntry | undefined): Promise<void> {
+        this.throwZipFailure()
+        if (entry !== undefined) await this.zipFailureFirst(entry.idle())
+        this.throwZipFailure()
+        await this.sink.flushed()
+        this.throwZipFailure()
     }
 
     async finish(): Promise<WorkbookResult> {
@@ -800,10 +821,10 @@ export class WorkbookStreamWriter {
         return this.sheet
     }
 
-    private addEntry(name: string, level?: number): NativeZipDeflate {
+    private addEntry(name: string, level?: number, large = false): DeflateEntry {
         this.directoryBytes += ZIP_DIRECTORY_ENTRY_BYTES + Buffer.byteLength(name)
         if (this.zipBytes + this.directoryBytes > this.zipLimit) throw this.zipLimitError()
-        const entry = new NativeZipDeflate(name, level, this.entryLimit)
+        const entry = large && this.backgroundDeflate ? new BackgroundZipDeflate(name, level, this.entryLimit) : new NativeZipDeflate(name, level, this.entryLimit)
         this.zip.add(entry)
         return entry
     }
@@ -888,27 +909,45 @@ export class WorkbookStreamWriter {
         const entry = this.startDrawingEntry(sheet)
         for (const piece of drawing.pieces()) {
             entry.push(piece, false)
-            this.throwZipFailure()
-            await this.sink.flushed()
+            await this.settle(entry)
         }
-        this.endDrawingEntry(sheet, drawing, entry)
+        entry.push(new Uint8Array(0), true)
+        await this.finishEntry(entry)
+        this.addDrawingParts(sheet, drawing)
         for (const pending of sheet.charts) {
             this.writeChart(pending)
             await this.sink.flushed()
         }
     }
 
-    private startDrawingEntry(sheet: OpenSheet): NativeZipDeflate {
-        const number = ++this.drawingCount
-        sheet.record.drawingNumber = number
-        const entry = this.addEntry(`xl/drawings/drawing${number}.xml`, MEDIA_COMPRESSION_LEVEL)
-        return entry
+    private async finishEntry(entry: DeflateEntry): Promise<void> {
+        this.throwZipFailure()
+        await this.zipFailureFirst(entry.finished())
+        await this.settle(undefined)
     }
 
-    private endDrawingEntry(sheet: OpenSheet, drawing: DrawingSheet, entry: NativeZipDeflate): void {
-        const number = sheet.record.drawingNumber as number
+    private async zipFailureFirst(waiting: Promise<void>): Promise<void> {
+        try {
+            await waiting
+        } catch (error) {
+            throw this.zipFailure ?? error
+        }
+    }
+
+    private startDrawingEntry(sheet: OpenSheet): DeflateEntry {
+        const number = ++this.drawingCount
+        sheet.record.drawingNumber = number
+        return this.addEntry(`xl/drawings/drawing${number}.xml`, MEDIA_COMPRESSION_LEVEL, true)
+    }
+
+    private endDrawingEntry(sheet: OpenSheet, drawing: DrawingSheet, entry: DeflateEntry): void {
         entry.push(new Uint8Array(0), true)
         this.throwZipFailure()
+        this.addDrawingParts(sheet, drawing)
+    }
+
+    private addDrawingParts(sheet: OpenSheet, drawing: DrawingSheet): void {
+        const number = sheet.record.drawingNumber as number
         this.addPart(`xl/worksheets/_rels/sheet${sheet.record.sheetId}.xml.rels`, sheetRelationshipsXml(number))
         this.addPart(`xl/drawings/_rels/drawing${number}.xml.rels`, drawingRelationshipsXml(drawing.relationships, media => this.mediaName(media)))
         drawing.close()
@@ -922,7 +961,7 @@ export class WorkbookStreamWriter {
         for (let media = 0; media < store.count; media++) {
             const type = store.typeOf(media)
             if (!types.includes(type)) types.push(type)
-            const entry = this.addEntry(`xl/media/${this.mediaName(media)}`, MEDIA_COMPRESSION_LEVEL)
+            const entry = this.addEntry(`xl/media/${this.mediaName(media)}`, MEDIA_COMPRESSION_LEVEL, true)
             const length = store.lengthOf(media)
             let offset = 0
             while (offset < length) {
@@ -930,9 +969,9 @@ export class WorkbookStreamWriter {
                 if (read === 0) throw new Error('The temporary file of the images is shorter than expected')
                 offset += read
                 entry.push(block.subarray(0, read), offset >= length)
-                this.throwZipFailure()
-                await this.sink.flushed()
+                await this.settle(entry)
             }
+            await this.finishEntry(entry)
         }
         types.sort()
         return types
@@ -941,15 +980,17 @@ export class WorkbookStreamWriter {
     /** Completes the open sheet. The drawing of the sheet goes to the output with back pressure. */
     async completeSheet(): Promise<void> {
         const sheet = this.finishSheetXml()
-        if (sheet?.drawing === undefined) return
+        if (sheet === undefined) return
         try {
-            await this.writeDrawingFlowing(sheet, sheet.drawing)
+            await this.finishEntry(sheet.entry)
+            if (sheet.drawing !== undefined) await this.writeDrawingFlowing(sheet, sheet.drawing)
         } finally {
-            sheet.drawing.close()
+            sheet.drawing?.close()
         }
     }
 
     private closeSheet(): void {
+        if (this.backgroundDeflate && this.sheet !== undefined) throw new Error('Call completeSheet before startSheet')
         const sheet = this.finishSheetXml()
         if (sheet?.drawing === undefined) return
         try {

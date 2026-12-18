@@ -273,7 +273,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private storedKeyUnits = 0
 
     constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number) {
-        this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows })
+        this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows, backgroundDeflate: true })
         this.layout = new TableLayout(this.writer, options)
         this.log = options.logger ?? (() => {})
         this.expectedRows = options.expectedRows

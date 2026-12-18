@@ -23,20 +23,29 @@ export class WritableSink implements ByteSink {
 
     private readonly onError = (error: Error) => { this.failure = error }
     private readonly onClose = () => { this.closed = true }
+    private readonly onDrain = () => { this.needsDrain = false }
 
     constructor(private readonly writable: Writable) {
         writable.on('error', this.onError)
         writable.on('close', this.onClose)
+        writable.on('drain', this.onDrain)
     }
 
     private release(): void {
         this.writable.off('error', this.onError)
         this.writable.off('close', this.onClose)
+        this.writable.off('drain', this.onDrain)
+    }
+
+    private get waitsForDrain(): boolean {
+        const reported = this.writable.writableNeedDrain
+        return typeof reported === 'boolean' ? reported : this.needsDrain
     }
 
     private get unusableReason(): Error | undefined {
         if (this.failure) return this.failure
         if (this.closed) return new Error('The output closed before the export was complete')
+        if (this.writable.destroyed) return this.writable.errored ?? new Error('The output closed before the export was complete')
         return undefined
     }
 
@@ -49,7 +58,7 @@ export class WritableSink implements ByteSink {
     flushed(): Promise<void> {
         const reason = this.unusableReason
         if (reason) return Promise.reject(reason)
-        if (!this.needsDrain) return Promise.resolve()
+        if (!this.waitsForDrain) return Promise.resolve()
         return new Promise((resolve, reject) => {
             const cleanUp = () => {
                 this.writable.off('drain', onDrain)

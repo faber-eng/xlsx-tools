@@ -106,7 +106,7 @@ async function writeTable(
     onRow?: (rowCount: number) => void
 ): Promise<string | Buffer> {
     const bufferSink = outputPath ? undefined : new BufferSink()
-    const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string), widthOptions(typingOptions))
+    const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string), { ...widthOptions(typingOptions), backgroundDeflate: bufferSink === undefined })
     const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount: tableWidth(rows) })
     try {
         for (const row of rows) {

@@ -27,7 +27,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 |---|---|
 | `index.ts` | The public API. The old functions (`convert`, `createStreamProcessor`) use the new writer. |
 | `src/xlsx-writer.ts` | `createXlsxWriter`: the async streaming API. |
-| `src/workbook-writer.ts` | Writes the sheet XML row by row into a zip (`src/zip-writer.ts` headers, `src/native-deflate.ts` compression). |
+| `src/workbook-writer.ts` | Writes the sheet XML row by row into a zip (`src/zip-writer.ts` headers, `src/native-deflate.ts` compression). The async writer uses `BackgroundZipDeflate`, a zlib stream. `createStreamProcessor` and the small parts use `NativeZipDeflate`, which is sync. |
 | `src/style-registry.ts` | Stores each different style one time and writes `styles.xml`. |
 | `src/image-header.ts` | `ImageHeaderParser`: reads the type and size of a PNG, JPEG or GIF from its header, in chunks. Never decodes pixels. |
 | `src/image-types.ts` | Image option types, `ImageError` and its codes, the defaults of the limits. |

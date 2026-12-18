@@ -381,7 +381,7 @@ class FflateNativeDeflate extends ZipPassThrough {
     }
 }
 
-test('the zip is byte for byte the same as the zip of fflate for the same clock', () => {
+test('the zip of the sync deflate entries is byte for byte the same as the zip of fflate for the same clock', () => {
     mock.method(Date, 'now', () => new Date(2026, 11, 18, 13, 37, 21).getTime())
     try {
         const names = ['[Content_Types].xml', 'xl/worksheets/sheet1.xml', 'xl/média/ü.png', 'empty', 'stored.txt']

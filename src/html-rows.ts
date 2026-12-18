@@ -5,7 +5,7 @@ import { HtmlAttributes, HtmlTokenHandler, HtmlTokenizer } from './html-tokenize
 import { HtmlInput } from './html-template'
 import { HtmlImageSource, ImageSource, MAX_IMAGE_SIDE, capAltText } from './image-types'
 import { CellStyle } from './style-registry'
-import { CellInput, RowInput } from './table-layout'
+import { CellInput, EXCEL_MAX_COLUMNS, RowInput } from './table-layout'
 import { WorkbookLimitError } from './workbook-limits'
 import { MAX_CELL_TEXT_LENGTH } from './workbook-writer'
 import { XlsxReadError } from './xlsx-read-error'
@@ -21,6 +21,7 @@ interface RowDraft {
     cells: CellInput[]
     style?: CellStyle
     onlyHeaderCells: boolean
+    overflowed: boolean
 }
 
 export interface ParsedHtmlTables {
@@ -181,20 +182,21 @@ class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     rowOpen(depth: number): void {
         if (depth !== 1) return
         const attributes = this.rowAttributes
-        this.row = { cells: [], style: attributes === undefined ? undefined : parseCellStyle(attributes.get('style'), attributes.get('class')), onlyHeaderCells: true }
+        this.row = { cells: [], style: attributes === undefined ? undefined : parseCellStyle(attributes.get('style'), attributes.get('class')), onlyHeaderCells: true, overflowed: false }
     }
 
     rowClose(depth: number): void {
         const row = this.row
         if (depth !== 1 || row === undefined) return
-        this.emit({ cells: row.cells, header: row.onlyHeaderCells && row.cells.length > 0 })
         this.row = undefined
+        if (row.overflowed) return
+        this.emit({ cells: row.cells, header: row.onlyHeaderCells && row.cells.length > 0 })
     }
 
     cellOpen(depth: number, name: string, attributes: HtmlAttributes | undefined): void {
         if (depth !== 1) return
         this.inCaption = name === 'caption'
-        if (this.inCaption || attributes === undefined || this.row === undefined) return
+        if (this.inCaption || attributes === undefined || this.row === undefined || this.row.overflowed) return
         if (name === 'td') this.row.onlyHeaderCells = false
         this.cell = { text: '', attributes }
         this.wantsText = true
@@ -205,9 +207,15 @@ class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
         this.wantsText = false
         this.inCaption = false
         const cell = this.cell
-        if (cell === undefined || this.row === undefined) return
-        this.row.cells.push(toCellInput(cell, this.row.style, this.large))
         this.cell = undefined
+        const row = this.row
+        if (cell === undefined || row === undefined || row.overflowed) return
+        row.cells.push(toCellInput(cell, row.style, this.large))
+        if (row.cells.length <= EXCEL_MAX_COLUMNS) return
+        row.overflowed = true
+        const cells = row.cells
+        row.cells = []
+        this.emit({ cells, header: row.onlyHeaderCells })
     }
 }
 

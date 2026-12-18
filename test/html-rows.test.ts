@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Writable } from 'node:stream'
 import { parseHtmlTables } from '../src/html-rows'
+import { TableLayout } from '../src/table-layout'
+import { createXlsxWriter } from '../src/xlsx-writer'
 import { WorkbookLimitError } from '../src/workbook-limits'
 
 function values(html: string): unknown[][] {
@@ -80,4 +83,46 @@ test('a link, an image and the caption rule', () => {
     assert.equal(cell.link, 'u&v')
     assert.equal(cell.value, 'lm')
     assert.ok(cell.image)
+})
+
+function columnLimitMessage(cellCount: number): string | undefined {
+    const html = '<table><tr>' + '<td>x</td>'.repeat(cellCount) + '</tr></table>'
+    const layout = new TableLayout({ writeRow() {}, skipRows() {}, addMerge() {} })
+    try {
+        for (const row of parseHtmlTables(html).rows) layout.addRow(row)
+    } catch (error) {
+        return (error as Error).message
+    }
+    return undefined
+}
+
+test('a row of 16,384 cells works and 16,385 cells give the column error', () => {
+    assert.equal(columnLimitMessage(16384), undefined)
+    assert.equal(columnLimitMessage(16385), 'Row 1 has more than 16384 columns. Excel cannot show more columns.')
+})
+
+test('a row that passes 16,384 columns stops the parser without more cells', async () => {
+    const html = '<table><tr>' + '<td>'.repeat(2_000_000)
+    const before = process.memoryUsage()
+    const started = Date.now()
+    const emitted: number[] = []
+    assert.throws(() => parseHtmlTables(html, row => {
+        emitted.push(row.cells.length)
+        throw new Error('Row 1 has more than 16384 columns. Excel cannot show more columns.')
+    }), /Row 1 has more than 16384 columns/)
+    const after = process.memoryUsage()
+    assert.deepEqual(emitted, [16385])
+    assert.ok(Date.now() - started < 2000)
+    assert.ok(after.heapUsed - before.heapUsed < 32 * 1024 * 1024, `heap grew ${after.heapUsed - before.heapUsed}`)
+})
+
+test('the writer fails fast and small for a row of 2,000,000 cells', async () => {
+    const sink = new Writable({ write(_chunk, _encoding, done) { done() } })
+    const writer = createXlsxWriter(sink)
+    const before = process.memoryUsage()
+    const started = Date.now()
+    await assert.rejects(writer.writeChunk('<table><tr>' + '<td>'.repeat(2_000_000)), /Row 1 has more than 16384 columns\. Excel cannot show more columns\./)
+    const after = process.memoryUsage()
+    assert.ok(Date.now() - started < 2000)
+    assert.ok(after.heapUsed - before.heapUsed + after.arrayBuffers - before.arrayBuffers < 40 * 1024 * 1024)
 })

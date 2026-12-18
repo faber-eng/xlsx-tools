@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.27.1 (2026-12-19)
+
+### Fixed
+
+- The HTML input of the writer (`createXlsxWriter`, `writeChunk`, `addRows`, `convert`, `convertToFile` and the `html` template) held all the cells of a row in memory until the `</tr>` tag. Only then did it check the limit of 16,384 columns. A row with 10,000,000 `<td>` tags took 4.8 seconds and 879 MB of memory before the error. Now the writer stops when the 16,385th cell closes. The error and its message are the same as before: `Row N has more than 16384 columns.` A row with exactly 16,384 columns still works. The reader is not changed.
+
 ## 0.27.0 (2026-12-19)
 
 ### Changed

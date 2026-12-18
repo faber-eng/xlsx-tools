@@ -1560,7 +1560,7 @@ By default, `createXlsxWriter` compresses each chunk of the sheet on the main th
 Set `backgroundCompression: true` to compress in a zlib stream. The work then runs in the thread pool of libuv. The event loop stays free for other work, for example the requests of a server. Use it for a server where many exports run in one process. Use it when the delay of the event loop is important. On Node.js, the delay of the event loop is about 4 times lower with 4 exports at the same time. The p99 is 36 ms, and 158 ms with the default. The option has costs:
 
 - The CPU time is higher when the process has 2 or more CPUs. With 2 CPUs, it was 33% to 42% more than the default. With 1 CPU, there was no extra cost.
-- On Bun, there is no gain.
+- On Bun, there is no clear gain.
 - The file is about 6% smaller, because the stream has no flush after each chunk. The bytes of the file are different.
 
 ```ts

@@ -42,9 +42,9 @@ test('a stray closing table tag does not end a fragment', () => {
     assert.deepEqual(values('<tr><td>a</td></tr></table><tr><td>b</td></tr>'), [['a'], ['b']])
 })
 
-test('a comment, a declaration or an attribute value that has no end is an error', () => {
-    assert.throws(() => values('<table><tr><td>a<!-- x'), /comment/)
-    assert.throws(() => values('<table><tr><td title="x>a'), /attribute value/)
+test('input that ends inside a comment or a quoted attribute value gives the rows before it', () => {
+    assert.deepEqual(values('<table><tr><td>a</td></tr><tr><td>b<!-- x'), [['a'], ['b']])
+    assert.deepEqual(values('<table><tr><td>a</td></tr><tr><td title="x>b'), [['a'], []])
 })
 
 test('a tag with more than 256 attributes is a LIMIT error', () => {

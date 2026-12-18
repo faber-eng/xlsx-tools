@@ -2,8 +2,9 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [No runtime dependencies](memory/2026-12-18-zero-dependencies.md) - `fflate` and `htmlparser2` are gone. The HTML input of the writer uses the reader tokenizer. Own streaming zip writer with Zip64 records, byte for byte the same output as `fflate`. The workbook writer keeps the 4 GiB limit.
 - [CSV writer and ISO years 0 to 99](memory/2026-12-18-csv-writer.md) - `createCsvWriter` reuses the `xlsxToCsv` formatter. `escapeFormulas` and `bom` are on by default. 16,384 fields at most. The reader gives no date for a year below 1900.
-- [toArray, UTC dates and sheet state](memory/2026-12-17-to-array-and-sheet-state.md) � No `load*` functions: `read*` streams, `.toArray({ maxRows })` collects (100,000 by default, `LIMIT` past it). Date text with `Z` or an offset gives the UTC clock time. `state` and `sheetState` for sheets, one sheet must stay visible.
+- [toArray, UTC dates and sheet state](memory/2026-12-17-to-array-and-sheet-state.md) � No `load*` functions: `read*` streams, `.toArray({ maxRows })` collects (100,000 by default, `LIMIT` past it). Date text with `Z` or an offset gives the UTC clock time. `state` and `sheetState` for sheets, one sheet must stay visible.
 - [Column width rules and own text decoders](memory/2026-12-17-column-width-and-encodings.md) — Own WHATWG decoders, because `TextDecoder` differs between Node.js and Bun and Go `x/text` differs from WHATWG (642,048 probe inputs). Tables of about 86 kB, loaded on first use. Width rules: wide characters 2, longest line, number format text, font size, no `colspan` cell, 10 to 50. A BOM wins over `encoding`. `maxUncompressedBytes` counts the source one time and then the UTF-8 bytes of each pass.
 - [Read formulas](memory/2026-12-15-read-formulas.md) — `formulas: true` gives `FormulaValue { formula, result, array }` for `.xlsx` and SpreadsheetML. Overloads. A bounded table of shared formulas. No flag in the conversions or the CLI. Array formulas: read and write, with the top left cell rule. A shifted formula over 8,192 characters is `LIMIT`. The row queue pauses at 4,194,304 characters of text. The note has the baseline hash test, the speed numbers and the security review fixes.
 - [Charts read cells and have no cache](memory/2026-12-15-charts.md) — Column, bar, line and pie charts in a `oneCellAnchor` graphicFrame. A chart only holds a range description. The data sheet is open or complete. No cached values, so Quick Look and Numbers show an empty chart. Strict own range parser. Office palette colors.
@@ -17,7 +18,7 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [Fixed column widths and abort errors](memory/2026-12-13-fixed-widths-and-abort-errors.md) — `columnWidths` turns off the width sample. `abort` destroys the output with the error.
 - [The header declares the cell types](memory/2026-12-05-typed-cells-declared-in-header.md) — `data-type` on a `<th>` sets the column type. Values are text by default.
 - [The writer completes one sheet at a time](memory/2026-12-05-sheets-in-write-order.md) — `addSheet` completes the open sheet. `position` sets the tab order.
-- [Own writer on fflate](memory/2026-12-05-own-writer-on-fflate.md) — The library writes the `.xlsx` parts itself and puts them into a zip with `fflate`.
+- [Own writer on fflate](memory/2026-12-05-own-writer-on-fflate.md) — The library writes the `.xlsx` parts itself. Since 0.27.0 it has its own zip writer (see the newest entry).
 - [HTML first, no object style API](memory/2026-12-05-html-first.md) — The input is HTML.
 - [Streaming order rules](memory/2026-12-05-streaming-order-rules.md) — The writer holds back the first 1,000 rows to calculate column widths.
 - [Sheet row limit is an error](memory/2026-12-05-sheet-row-limit-error.md) — Past 1,048,576 rows, the writer throws `SheetRowLimitError`.

@@ -121,7 +121,7 @@ Not supported: formula calculation, rich text, comments, protection, conditional
 |---|---|
 | Runtime | Node.js 22 or later (`engines`: `node >=22`). Bun. |
 | Tested in CI | Node.js 22, 24 and 26, and Bun, on Ubuntu, Windows and macOS. |
-| Dependencies | 1: [`fflate`](https://www.npmjs.com/package/fflate). |
+| Dependencies | None. The package has no runtime dependencies. |
 | Package | A CommonJS build with TypeScript types. `import` and `require` both work. |
 | Not supported | The browser. |
 
@@ -1023,7 +1023,7 @@ await csvToXlsx('orders-kr.csv', 'orders.xlsx', { encoding: 'euc-kr' })
 
 ### Command line
 
-The package has a command, `xlsx-tools`. It needs Node.js 22 or later, or Bun. It has no other dependency.
+The package has a command, `xlsx-tools`. It needs Node.js 22 or later, or Bun. It has no dependency.
 
 ```sh
 npx @faber-eng/xlsx-tools convert orders.xlsx orders.csv

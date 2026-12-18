@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { strToU8 } from 'fflate'
+import { utf8Bytes } from './zip-writer'
 import { MAX_IMAGE_SIDE, capAltText } from './image-types'
 import { escapeXml } from './xml'
 
@@ -204,11 +204,11 @@ export class DrawingSheet {
 
     *pieces(): Generator<Uint8Array> {
         if (this.descriptor === undefined) {
-            yield strToU8(drawingHeader + this.pending + drawingFooter)
+            yield utf8Bytes(drawingHeader + this.pending + drawingFooter)
             return
         }
         this.flush()
-        yield strToU8(drawingHeader)
+        yield utf8Bytes(drawingHeader)
         const block = Buffer.allocUnsafe(BUFFER_LENGTH)
         let position = 0
         for (;;) {
@@ -217,7 +217,7 @@ export class DrawingSheet {
             yield block.subarray(0, read)
             position += read
         }
-        yield strToU8(drawingFooter)
+        yield utf8Bytes(drawingFooter)
     }
 
     close(): void {

@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { Zip, strToU8 } from 'fflate'
+import { utf8Bytes, ZipWriter } from './zip-writer'
 import { ByteSink } from './byte-sink'
 import { ChartDataSheet, chartPartXml } from './chart-part'
 import { ChartError, MAX_CHARTS, MAX_CHARTS_PER_SHEET, ResolvedChart } from './chart-types'
@@ -490,7 +490,7 @@ export function columnWidths(rows: GridCell[][], maxCharacters = MAX_COLUMN_CHAR
 }
 
 export class WorkbookStreamWriter {
-    private readonly zip: Zip
+    private readonly zip: ZipWriter
     private readonly styles = new StyleRegistry()
     private readonly tabs: SheetRecord[] = []
     private readonly defaultSheetName: string
@@ -537,7 +537,7 @@ export class WorkbookStreamWriter {
 
         this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES)
         this.entryLimit = Math.min(options.maxEntryBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES)
-        this.zip = new Zip((error, chunk) => {
+        this.zip = new ZipWriter((error, chunk) => {
             if (this.zipFailure) return
             if (error) {
                 this.zipFailure = error
@@ -814,7 +814,7 @@ export class WorkbookStreamWriter {
 
     private addPart(path: string, content: string): void {
         const entry = this.addEntry(path)
-        entry.push(strToU8(content), true)
+        entry.push(utf8Bytes(content), true)
     }
 
     private disposeImages(): void {
@@ -1113,7 +1113,7 @@ export class WorkbookStreamWriter {
 
     private flushPending(final: boolean): void {
         const sheet = this.currentSheet()
-        sheet.entry.push(strToU8(sheet.pending), final)
+        sheet.entry.push(utf8Bytes(sheet.pending), final)
         sheet.pending = ''
         this.throwZipFailure()
     }

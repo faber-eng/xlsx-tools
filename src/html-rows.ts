@@ -211,6 +211,15 @@ class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     }
 }
 
+/** The writer keeps its old rule: input that ends inside a comment, a script or a quoted value gives the rows before it. */
+function endTokenizer(tokenizer: HtmlTokenizer): void {
+    try {
+        tokenizer.end()
+    } catch (error) {
+        if (!(error instanceof XlsxReadError) || error.code !== 'BAD_XML') throw error
+    }
+}
+
 function writerError(error: unknown): unknown {
     if (!(error instanceof XlsxReadError)) return error
     if (error.code === 'LIMIT') return new WorkbookLimitError(error.message)
@@ -232,7 +241,7 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
         }
         const tokenizer = new HtmlTokenizer(builder, 'text', ROW_TAGS, 0, NO_TAG_LIMIT)
         tokenizer.write(html)
-        tokenizer.end()
+        endTokenizer(tokenizer)
         builder.tracker.finish(html.length)
     } catch (error) {
         throw writerError(error)

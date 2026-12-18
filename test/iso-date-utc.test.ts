@@ -80,3 +80,23 @@ test('a conversion refuses the sheetState option', async () => {
     const output = new CollectingWritable()
     await assert.rejects(csvToXlsx(Buffer.from('a\n1\n'), output, { sheetState: 'hidden' } as never), { code: 'BAD_OPTION' })
 })
+
+test('ISO years 0 to 99 are not shifted to 1900 to 1999, and a date before 1900-01-01 stays text', () => {
+    for (const text of ['0050-06-01', '0050-06-01T00:00:00Z', '0099-12-31T10:00:00Z', '0000-01-01', '1899-12-31', '1899-12-31T23:59:59Z']) {
+        assert.equal(parseIsoDate(text, 'utc'), undefined, text)
+        assert.equal(parseIsoDate(text, 'local'), undefined, text)
+        assert.equal(parseDateText(text), undefined, text)
+    }
+    assert.equal((parseIsoDate('1900-01-01', 'utc') as Date).toISOString(), '1900-01-01T00:00:00.000Z')
+    assert.equal(parseIsoDate('1899-12-31T23:00:00-01:00', 'utc')?.toISOString(), '1900-01-01T00:00:00.000Z')
+    assert.equal(parseDateText('1900-01-01'), undefined)
+    assert.notEqual(parseDateText('1900-03-01'), undefined)
+})
+
+test('csvToXlsx and the reader keep a date text before 1900 as text', async () => {
+    const sink = new CollectingWritable()
+    await csvToXlsx(Buffer.from('v\n0050-06-01\n0099-12-31T10:00:00Z\n1899-12-31\n'), sink)
+    const values: unknown[] = []
+    for await (const row of readRows(sink.bytes, { dateTimeZone: 'utc' })) values.push(row.values[0])
+    assert.deepEqual(values, ['v', '0050-06-01', '0099-12-31T10:00:00Z', '1899-12-31'])
+})

@@ -1556,18 +1556,7 @@ For 1,000,000 rows, this library and the `exceljs` streaming writer use about th
 
 `createXlsxWriter` compresses each sheet in a zlib stream. The work runs in the thread pool of libuv, and not on the main thread. The event loop stays free for other work, for example the requests of a server. The CPU time of the process does not become lower, because the compression does the same work in a thread. `createStreamProcessor` uses the sync compression on the main thread, because its calls cannot wait.
 
-Our measurement with Node.js 26, on a computer with several CPUs:
-
-| Case | Before (0.26.0) | Now |
-|---|---|---|
-| Event loop delay p99, 4 exports of 100,000 rows at the same time | 21 ms | 5.5 ms |
-| Event loop delay p99, 1 export of 100,000 rows | 7.4 ms | 2.7 ms |
-| 1,000,000 rows, CPU time (median of 7 runs) | 8.31 s | 8.47 s |
-| 1,000,000 rows, wall time | 7.63 s | 6.64 s |
-| 1,000,000 rows, CPU time on 1 CPU (median of 5 runs) | 7.48 s | 7.34 s |
-| 1,000,000 rows, file size | 35.1 MB | 32.9 MB |
-
-The file is about 6% smaller, because the stream has no flush after each chunk.
+With several exports at the same time, the delay of the event loop is about 3 times smaller than with sync compression. The file is about 6% smaller, because the stream has no flush after each chunk.
 
 This library can write and read 1,000,000 rows when Node.js has only 48 MB of memory for JavaScript objects (`--max-old-space-size=48`). The tests check this.
 

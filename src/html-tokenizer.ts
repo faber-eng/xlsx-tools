@@ -1,4 +1,4 @@
-import { HTML_NAMED_REFERENCES } from './html-entities'
+import { htmlNamedReferences } from './html-entities'
 import { decodeLatin1View, EightBitEncoding, WINDOWS_1252_HIGH } from './text-encoding'
 import { XlsxReadError } from './xlsx-read-error'
 
@@ -7,6 +7,9 @@ export const MAX_HTML_ATTRIBUTES = 256
 export const MAX_HTML_REFERENCE_CHARS = 32
 export const MAX_HTML_STYLE_CHARS = 1048576
 const MAX_TAG_NAME_CHARS = 256
+
+/** `text` means that the input is a decoded string, not a latin1 view of bytes. */
+export type HtmlTokenizerEncoding = EightBitEncoding | 'text'
 
 const MODE_TEXT = 0
 const MODE_COMMENT = 1
@@ -78,7 +81,7 @@ function utf8TailLength(view: string, end: number, start: number): number {
 }
 
 function referenceTailLength(view: string, end: number, start: number): number {
-    const from = Math.max(start, end - MAX_HTML_REFERENCE_CHARS)
+    const from = Math.max(start, end - MAX_HTML_REFERENCE_CHARS - 1)
     const ampersand = view.lastIndexOf('&', end - 1)
     if (ampersand < from) return 0
     return view.indexOf(';', ampersand) === -1 ? end - ampersand : 0
@@ -110,9 +113,10 @@ export class HtmlTokenizer {
 
     constructor(
         private readonly handler: HtmlTokenHandler,
-        private readonly encoding: EightBitEncoding,
+        private readonly encoding: HtmlTokenizerEncoding,
         private readonly attributeTags: ReadonlySet<string>,
-        baseOffset: number
+        baseOffset: number,
+        private readonly maxTagChars = MAX_HTML_TAG_CHARS
     ) {
         this.bufferOffset = baseOffset
     }
@@ -144,7 +148,7 @@ export class HtmlTokenizer {
         if (unclosed !== undefined) {
             throw new XlsxReadError('BAD_XML', `The HTML file ends inside ${unclosed}. The reader does not drop the rest of the file in silence.`)
         }
-        if (this.mode === MODE_TEXT && this.pending.length > 0 && this.pending.charCodeAt(0) !== 60 && this.handler.wantsText) {
+        if (this.mode === MODE_TEXT && this.pending.length > 0 && (this.pending.charCodeAt(0) !== 60 || this.pending.length === 1) && this.handler.wantsText) {
             this.emitText(this.pending)
         }
         this.pending = ''
@@ -307,8 +311,8 @@ export class HtmlTokenizer {
         }
         if (this.tagCollect) {
             this.tagText += buffer.substring(position, index)
-            if (this.tagText.length > MAX_HTML_TAG_CHARS) {
-                throw new XlsxReadError('LIMIT', `An HTML <${this.tagName}> tag is longer than ${MAX_HTML_TAG_CHARS} characters.`)
+            if (this.tagText.length > this.maxTagChars) {
+                throw new XlsxReadError('LIMIT', `An HTML <${this.tagName}> tag is longer than ${this.maxTagChars} characters.`)
             }
         }
         if (!done) {
@@ -420,7 +424,7 @@ export class HtmlTokenizer {
     }
 
     private flushStyle(): void {
-        if (!this.styleDropped && this.styleText.length > 0) this.handler.styleText(decodeLatin1View(this.styleText, this.encoding))
+        if (!this.styleDropped && this.styleText.length > 0) this.handler.styleText(this.encoding === 'text' ? this.styleText : decodeLatin1View(this.styleText, this.encoding))
         this.styleText = ''
     }
 
@@ -428,9 +432,9 @@ export class HtmlTokenizer {
         this.handler.text(this.decode(raw))
     }
 
-    private decode(raw: string): string {
-        let text = decodeLatin1View(raw, this.encoding)
-        if (text.indexOf('&') !== -1) text = resolveReferences(text)
+    private decode(raw: string, inAttribute = false): string {
+        let text = this.encoding === 'text' ? raw : decodeLatin1View(raw, this.encoding)
+        if (text.indexOf('&') !== -1) text = resolveReferences(text, inAttribute)
         if (text.indexOf('\u0000') !== -1) text = text.replace(/\u0000/g, '�')
         return text
     }
@@ -474,7 +478,7 @@ export class HtmlTokenizer {
                 throw new XlsxReadError('LIMIT', `An HTML <${this.tagName}> tag has more than ${MAX_HTML_ATTRIBUTES} attributes.`)
             }
             attributes.names[count] = name
-            attributes.values[count] = this.decode(value)
+            attributes.values[count] = this.decode(value, true)
             count++
             attributes.count = count
         }
@@ -482,18 +486,29 @@ export class HtmlTokenizer {
     }
 }
 
-/** Resolves the references in decoded text. Each reference expands once. An unknown reference stays as written. */
-export function resolveReferences(text: string): string {
+const MAX_LEGACY_NAME_CHARS = 6
+const BASIC_REFERENCES: ReadonlyMap<string, string> = new Map([['amp;', '&'], ['lt;', '<'], ['gt;', '>'], ['quot;', '"'], ['apos;', "'"]])
+
+let referenceReplacement = ''
+
+function isAlphanumeric(code: number): boolean {
+    return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+/**
+ * Resolves the references in decoded text with the rules of the HTML standard. Each reference expands once.
+ * A reference that the standard does not know stays as written. In an attribute value, a name without a semicolon
+ * that a letter, a digit or `=` follows stays as written.
+ */
+export function resolveReferences(text: string, inAttribute = false): string {
     let result = ''
     let last = 0
     let ampersand = text.indexOf('&')
     while (ampersand !== -1) {
-        const semicolon = semicolonWithin(text, ampersand + 1)
-        let replacement: string | undefined
-        if (semicolon !== -1) replacement = referenceText(text, ampersand + 1, semicolon)
-        if (replacement !== undefined) {
-            result += text.substring(last, ampersand) + replacement
-            last = semicolon + 1
+        const end = matchReference(text, ampersand + 1, inAttribute)
+        if (end !== -1) {
+            result += text.substring(last, ampersand) + referenceReplacement
+            last = end
             ampersand = text.indexOf('&', last)
         } else {
             ampersand = text.indexOf('&', ampersand + 1)
@@ -502,30 +517,60 @@ export function resolveReferences(text: string): string {
     return last === 0 ? text : result + text.substring(last)
 }
 
-function semicolonWithin(text: string, start: number): number {
+function matchReference(text: string, start: number, inAttribute: boolean): number {
+    const first = text.charCodeAt(start)
+    if (first === 35) return matchNumericReference(text, start)
+    if (!isAlphanumeric(first)) return -1
     const limit = Math.min(text.length, start + MAX_HTML_REFERENCE_CHARS)
-    for (let index = start; index < limit; index++) {
-        if (text.charCodeAt(index) === 59) return index
+    let nameEnd = start + 1
+    while (nameEnd < limit && isAlphanumeric(text.charCodeAt(nameEnd))) nameEnd++
+    if (nameEnd - start < 2) return -1
+    if (nameEnd < text.length && text.charCodeAt(nameEnd) === 59) {
+        const name = text.substring(start, nameEnd + 1)
+        const basic = BASIC_REFERENCES.get(name)
+        const replacement = basic !== undefined ? basic : htmlNamedReferences().get(name)
+        if (replacement !== undefined) {
+            referenceReplacement = replacement
+            return nameEnd + 1
+        }
+    }
+    const table = htmlNamedReferences()
+    for (let length = Math.min(MAX_LEGACY_NAME_CHARS, nameEnd - start); length >= 2; length--) {
+        const replacement = table.get(text.substring(start, start + length))
+        if (replacement === undefined) continue
+        if (inAttribute) {
+            const after = text.charCodeAt(start + length)
+            if (after === 61 || isAlphanumeric(after)) return -1
+        }
+        referenceReplacement = replacement
+        return start + length
     }
     return -1
 }
 
-function referenceText(text: string, start: number, end: number): string | undefined {
-    if (text.charCodeAt(start) !== 35) return HTML_NAMED_REFERENCES.get(text.substring(start, end))
-    const hex = start + 1 < end && (text.charCodeAt(start + 1) | 32) === 120
+function matchNumericReference(text: string, start: number): number {
+    const hex = (text.charCodeAt(start + 1) | 32) === 120
     const digitsStart = hex ? start + 2 : start + 1
-    if (digitsStart >= end) return undefined
+    const limit = Math.min(text.length, start + MAX_HTML_REFERENCE_CHARS)
     let value = 0
-    for (let index = digitsStart; index < end; index++) {
+    let index = digitsStart
+    for (; index < limit; index++) {
         const code = text.charCodeAt(index)
         let digit: number
         if (code >= 48 && code <= 57) digit = code - 48
         else if (hex && (code | 32) >= 97 && (code | 32) <= 102) digit = (code | 32) - 87
-        else return undefined
+        else break
         value = value * (hex ? 16 : 10) + digit
         if (value > 0x10ffff) value = 0x110000
     }
-    if (value === 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return '�'
-    if (value >= 0x80 && value <= 0x9f) return String.fromCharCode(WINDOWS_1252_HIGH[value - 0x80])
-    return String.fromCodePoint(value)
+    if (index === digitsStart) return -1
+    if (index === limit && limit < text.length && isHexOrDecimalDigit(text.charCodeAt(index), hex)) return -1
+    if (value === 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) referenceReplacement = '\uFFFD'
+    else if (value >= 0x80 && value <= 0x9f) referenceReplacement = String.fromCharCode(WINDOWS_1252_HIGH[value - 0x80])
+    else referenceReplacement = String.fromCodePoint(value)
+    return index < text.length && text.charCodeAt(index) === 59 ? index + 1 : index
+}
+
+function isHexOrDecimalDigit(code: number, hex: boolean): boolean {
+    return (code >= 48 && code <= 57) || (hex && (code | 32) >= 97 && (code | 32) <= 102)
 }

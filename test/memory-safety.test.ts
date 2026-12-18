@@ -140,11 +140,10 @@ test('the stream processor can stop and delete its output file', async () => {
     assert.equal(fs.existsSync(file), false)
 })
 
-test('many unclosed comments do not slow down the table check', async () => {
+test('many unclosed comments are a fast error and do not slow down the table check', async () => {
     const writer = createXlsxWriter(temporaryPath('comments.xlsx'))
     const started = Date.now()
-    await writer.writeChunk('<!--'.repeat(50000) + '<tr><td>1</td></tr>')
-    await writer.end()
+    await assert.rejects(writer.writeChunk('<!--'.repeat(50000) + '<tr><td>1</td></tr>'), /ends inside a comment/)
     assert.ok(Date.now() - started < 2000)
 })
 

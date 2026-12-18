@@ -59,6 +59,8 @@ export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, Image
     maxRows?: number
     /** A function that receives progress messages. The writer does not write to the console. */
     logger?: (message: string) => void
+    /** Compress the sheets in a zlib stream in the thread pool, so the event loop stays free. The default is `false`: the writer compresses on the main thread. It uses more CPU time when the process has 2 or more CPUs. */
+    backgroundCompression?: boolean
 }
 
 export interface XlsxWriteResult {
@@ -273,7 +275,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private storedKeyUnits = 0
 
     constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number) {
-        this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows })
+        this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows, backgroundDeflate: options.backgroundCompression === true })
         this.layout = new TableLayout(this.writer, options)
         this.log = options.logger ?? (() => {})
         this.expectedRows = options.expectedRows
@@ -451,11 +453,13 @@ class StreamingXlsxWriter implements XlsxWriter {
         for (const row of rows) {
             if (rowHasImage(row)) {
                 if (this.closed) throw new Error('The writer is closed')
-                this.layout.addRow(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1))
+                await this.addPaced(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1))
+            } else if (row.skipRows !== undefined) {
+                await this.addPaced(row)
             } else {
                 this.layout.addRow(row)
             }
-            if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES || this.writer.emittedCells - cellsAtFlush >= BATCH_CELLS) {
+            if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES || this.writer.emittedCells - cellsAtFlush >= BATCH_CELLS || this.writer.queueFull) {
                 rowsSinceFlush = 0
                 cellsAtFlush = this.writer.emittedCells
                 await this.writer.flushed()
@@ -465,7 +469,11 @@ class StreamingXlsxWriter implements XlsxWriter {
             this.log(`Rows written: ${this.writer.totalRowCount}`)
             this.nextProgressRow += 100000
         }
-        await this.writer.flushed()
+        await this.writer.flushed(0)
+    }
+
+    private addPaced(row: RowInput): Promise<void> {
+        return this.layout.addRowPaced(row, () => this.writer.queueFull ? this.writer.flushed() : undefined)
     }
 
     private guard<T>(operation: () => Promise<T>): Promise<T> {

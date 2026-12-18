@@ -1,6 +1,6 @@
 {
     "name": "@faber-eng/xlsx-tools",
-    "version": "0.26.0",
+    "version": "0.27.0",
     "description": "Convert HTML tables to styled Excel files, read .xlsx and .xls files and the HTML, XML and text files that programs save with an .xls name, and convert to and from CSV and JSON, with streaming and flat memory",
     "main": "dist/index.js",
     "bin": {
@@ -30,13 +30,10 @@
         "bench": "node -r ts-node/register/transpile-only bench/memory.ts",
         "examples:check": "tsc -p examples/tsconfig.json"
     },
-    "dependencies": {
-        "fflate": "^0.8.3",
-        "htmlparser2": "^10.1.0"
-    },
     "devDependencies": {
         "@types/node": "^20.0.0",
         "cheerio": "^1.2.0",
+        "fflate": "0.8.3",
         "ts-node": "^10.9.0",
         "typescript": "^5.9.2"
     },

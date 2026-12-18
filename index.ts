@@ -69,6 +69,8 @@ export interface HtmlConvertOptions extends CellTypingOptions {
     autoWidth?: boolean
     /** The largest calculated width, in characters, from 1 to 255. The default is 50. */
     maxColumnWidth?: number
+    /** Compress in a zlib stream in the thread pool, so the event loop stays free. The default is `false`. Only `convert` and `convertToFile` with a file path use it. It uses more CPU time when the process has 2 or more CPUs. */
+    backgroundCompression?: boolean
 }
 
 export interface StreamOptions extends HtmlConvertOptions {
@@ -106,11 +108,12 @@ async function writeTable(
     onRow?: (rowCount: number) => void
 ): Promise<string | Buffer> {
     const bufferSink = outputPath ? undefined : new BufferSink()
-    const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string), widthOptions(typingOptions))
+    const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string), { ...widthOptions(typingOptions), backgroundDeflate: bufferSink === undefined && typingOptions.backgroundCompression === true })
     const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount: tableWidth(rows) })
     try {
         for (const row of rows) {
-            layout.addRow(row)
+            if (row.skipRows !== undefined) await layout.addRowPaced(row, () => writer.queueFull ? writer.flushed() : undefined)
+            else layout.addRow(row)
             onRow?.(writer.rowCount)
             await writer.flushed()
         }

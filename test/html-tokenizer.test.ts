@@ -66,7 +66,7 @@ function tokenize(html: string, blockSize: number, pauseEvery = 0, baseOffset = 
 }
 
 const sample = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>td{a:b}</style><script>x="<td>"</script></head><body><!-- <td>no</td> -->' +
-    '<table><tr><td colspan=2 title="a>b" data-x=\'q\'>café &amp; &#233; &unknown; &lt;<br/></td><TD>x</TD></tr></table><textarea></td></textarea>tail &am</body></html>'
+    '<table><tr><td colspan=2 title="a>b" data-x=\'q\'>café &amp; &#233; &unknown; &lt;<br/></td><TD>x</TD></tr></table><textarea></td></textarea>tail &amp x &#169 y &#x41z &notit; &le; &#' + '0'.repeat(40) + '65 &am</body></html>'
 
 test('block size does not change the events', () => {
     const expected = tokenize(sample, 1000000)
@@ -106,4 +106,23 @@ test('a style element beyond the file budget is dropped', () => {
     assert.equal(events.length, 5)
     assert.equal(events[1].length, 2 + 1048576)
     assert.deepEqual([events[0], events[2], events[3], events[4]], ['<style@0', '</style@1048583-1048591', '<style@1048591', '</style@1048601-1048609'])
+})
+
+test('a lone less-than sign at the end of the input is text', () => {
+    for (const size of [1, 2, 1000]) {
+        assert.deepEqual(tokenize('<td>a<', size), ['<td@0', 't:a<'], `block ${size}`)
+        assert.deepEqual(tokenize('a <', size), ['t:a <'], `block ${size}`)
+        assert.deepEqual(tokenize('<', size), ['t:<'], `block ${size}`)
+    }
+    assert.deepEqual(tokenize('<td>a<b', 1000), ['<td@0', 't:a'])
+})
+
+test('references that the old table missed decode, whatever the block size', () => {
+    const html = '<td>&le; &hearts; &AMP &copy x &#169 y &#x41z &notit;</td>'
+    const expected = ['<td@0', 't:≤ ♥ & © x © y Az ¬it;', '</td@53-58']
+    for (const size of [1, 2, 3, 5, 1000]) assert.deepEqual(tokenize(html, size), expected, `block ${size}`)
+})
+
+test('a reference in an attribute value follows the attribute rule', () => {
+    assert.deepEqual(tokenize('<td title="?a=1&copy=2&amp;&#169 &le;">x</td>', 3), ['<td@0 title=?a=1&copy=2&© ≤', 't:x', '</td@40-45'])
 })

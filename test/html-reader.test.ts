@@ -99,7 +99,12 @@ test('named, decimal and hex references', async () => {
 })
 
 test('unknown reference stays literal', async () => {
-    assert.deepEqual(await valuesOf(table('<tr><td>&unknown; &amp &#xZZ; &#; &lol9; a&b</td></tr>')), [['&unknown; &amp &#xZZ; &#; &lol9; a&b']])
+    assert.deepEqual(await valuesOf(table('<tr><td>&unknown; &amp &#xZZ; &#; &lol9; a&b</td></tr>')), [['&unknown; & &#xZZ; &#; &lol9; a&b']])
+})
+
+test('the reader decodes the WHATWG names, and references without a semicolon', async () => {
+    assert.deepEqual(await valuesOf(table('<tr><td>&le;&ge;&ne;&infin;&alpha;&check;&rArr;&hearts; &AMP &copy x &#169 y &#x41z</td></tr>')), [['\u2264\u2265\u2260\u221e\u03b1\u2713\u21d2\u2665 & \u00a9 x \u00a9 y Az']])
+    assert.deepEqual(await valuesOf(table('<tr><td title="a&copy=1">&hearts</td></tr>')), [['&hearts']])
 })
 
 test('C1 numeric reference maps through windows-1252', async () => {

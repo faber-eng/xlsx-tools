@@ -9,6 +9,26 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.27.0 (2026-12-19)
+
+### Changed
+
+- The package has no runtime dependencies. It does not use `fflate` and `htmlparser2` any more. The zip writer is new (`src/zip-writer.ts`). It supports Zip64 in the central directory and for entries that ask for it. The workbook writer still refuses a file or an entry of 4 GiB or more, as before. The CRC-32 is faster when the runtime has no `zlib.crc32`.
+- New option `backgroundCompression` (default `false`) for `createXlsxWriter`, and for `convert` and `convertToFile` with a file path. With `true`, the writer compresses the sheets, the drawings and the pictures in a zlib stream in the thread pool of libuv. It does not compress on the main thread. On Node.js, the delay of the event loop is about 4 times lower with 4 exports at the same time. The p99 is 36 ms, and 158 ms with the default. The option uses more CPU time when the process has 2 or more CPUs. With 2 CPUs, it used 33% to 42% more. With 1 CPU, it costs nothing. On Bun, there is no clear gain. The files are about 6% smaller, because the stream has no sync flush after each chunk. Use it for servers where many exports run in one process. Use it when the delay of the event loop is important. The default compression is the same as in 0.26.0. Each chunk of 64 KiB goes through `deflateRawSync`, and the compressed bytes of each part are the same. `createStreamProcessor` and `convert` to a buffer always use the sync compression.
+- `WritableSink.flushed()` no longer hangs when the output emits `drain` before your code calls `flushed()`.
+- The HTML input of the writer (`createXlsxWriter`, `writeChunk`, `addRows`, `convert` and the `html` template) now uses the same tokenizer and the same table rules as the HTML reader. The output is the same for well-formed tables. These cases are different:
+  - A `td` or `th` that follows an unclosed inline element (`<td><b>a<td>b`) now starts a new cell. Before, the text of both cells joined.
+  - A `table` after a closed row of a table (without a cell between them) is now a sibling table, and the writer writes its rows. Before, the writer dropped its rows.
+  - A `td` or `th` outside a `tr` now makes a row, also in a fragment that has no `table` tag. Before, the writer dropped the cell.
+  - The text of `script`, `style`, `textarea`, `title`, `xmp`, `iframe`, `noembed`, `noframes` and `noscript` elements is not cell text. Before, the text of `textarea`, `title`, `xmp` and the other elements was cell text.
+  - Input that ends inside a comment, a declaration, a raw text element (`script`, `style`, `textarea`, `title`, `xmp`, `iframe`, `noembed`, `noframes` or `noscript`), a `plaintext` element or a quoted attribute value is now an error. The message says `ends inside`. Before, the writer gave no error, and rows in the rest of the input could be lost. Close the element or the comment, or remove the cut-off end of the input.
+  - A tag with more than 256 attributes, and tables nested more than 16 levels deep, throw a `WorkbookLimitError`. A stray closing `table` tag does not end a fragment.
+  - A `<` at the end of the input is text. Before, the writer dropped it.
+  - Named and numeric references give the same text as before, also without a semicolon (`&amp`, `&#169`) and in upper case (`&AMP;`, a legacy name of HTML 5).
+- The HTML reader decodes more references. It knows the 2,231 names of the WHATWG HTML standard (before: 143 names), so `&le;`, `&ge;`, `&ne;`, `&infin;`, `&alpha;`, `&check;`, `&rArr;` and `&hearts;` are now characters and not text. Names are case sensitive. The 106 legacy names work without a semicolon (`&amp`, `&copy`, `&AMP`). A numeric reference works without a semicolon (`&#169`, `&#x41`). In an attribute value, a legacy name without a semicolon stays as text when a letter, a digit or `=` follows. A file that has the text `&amp` or `&#169` and means it as text now gives `&` or `©`. Write `&amp;amp` for the text `&amp`. The SpreadsheetML reader is the same as before.
+- The workbook writer refuses a file or an entry of exactly 0xFFFFFFFF bytes, and the zip writer refuses an entry of that size without Zip64. Before, the check allowed it, and the entry got a Zip64 record in a zip32 file.
+- The zip writer refuses a new entry while an earlier entry is open, with an error to the callback. The workbook writer never does this.
+
 ## 0.26.0 (2026-12-18)
 
 ### Added

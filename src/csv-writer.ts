@@ -111,6 +111,7 @@ class StreamingCsvWriter implements CsvWriter {
     }
 
     async abort(error?: Error): Promise<void> {
+        if (this.finished) return
         this.closed = true
         this.finished = true
         this.pending = ''

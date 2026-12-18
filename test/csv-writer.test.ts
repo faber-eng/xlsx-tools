@@ -235,3 +235,14 @@ test('round trip: the writer, csvToXlsx and the reader give the same values', as
     assert.deepEqual(read[2].slice(0, 5), [2, 'Bob', -3, false, new Date(Date.UTC(2024, 11, 31))])
     assert.deepEqual(read[3].slice(0, 5), [3, ' padded ', 0, true, new Date(Date.UTC(2020, 1, 29))])
 })
+
+test('abort after end keeps the complete file', async () => {
+    const file = temporaryPath('done.csv')
+    const writer = createCsvWriter(file, plain)
+    await writer.addRow(['a', 1])
+    await writer.end()
+    await writer.abort(new Error('late'))
+    await writer.abort()
+    assert.equal(fs.readFileSync(file, 'utf8'), 'a,1\r\n')
+    fs.rmSync(file)
+})

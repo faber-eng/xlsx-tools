@@ -19,7 +19,7 @@ Each version has these sections when they apply:
 
 ### Fixed
 
-- The reader gave a wrong date for a date text with a year from 0 to 99, for example `0050-06-01`. `Date.UTC` shifts these years to 1900 to 1999, so the reader gave 1950. Now a date text before 1900-01-01 stays text. This applies to the text cells of `.xlsx` files and to the HTML and tab-separated files that the reader types. The writer and `csvToXlsx` already kept such text, so now this version and the Go version agree.
+- The reader gave a wrong date for a date text with a year from 0 to 99, for example `0050-06-01`. `Date.UTC` and the `Date` constructor shift these years to 1900 to 1999, so the reader gave 1950. Now the reader gives the `Date` of the year in the text, as the Go version does. This applies to the text cells of `.xlsx` files and to the HTML and tab-separated files that the reader types, with `dateTimeZone` `'utc'` and `'local'`. The writer and `csvToXlsx` keep a date text before 1900-03-01 as text, as before.
 
 ## 0.25.1 (2026-12-18)
 

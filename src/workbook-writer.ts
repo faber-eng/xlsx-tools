@@ -709,7 +709,7 @@ export class WorkbookStreamWriter {
     }
 
     /**
-     * Resolves when at most `limit` bytes of uncompressed XML (1 MiB by default) wait for the compression and the output has
+     * Resolves when at most `limit` bytes of uncompressed XML (128 KiB by default) wait for the compression and the output has
      * no back pressure. One row is the unit: a single row can add its whole XML before the next check.
      */
     async flushed(limit = MAX_QUEUED_BYTES): Promise<void> {

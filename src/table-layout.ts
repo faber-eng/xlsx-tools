@@ -173,6 +173,24 @@ export class TableLayout {
         this.closeFinishedRowspans()
     }
 
+    /**
+     * Same output as `addRow`. While rowspans are open, a skip writes one row for each skipped row, so this waits for
+     * `pace` after each of them. `pace` returns a promise when the writer must wait.
+     */
+    async addRowPaced(row: RowInput, pace: () => Promise<void> | undefined): Promise<void> {
+        const count = row.skipRows
+        if (count === undefined || count <= 0 || !this.hasOpenRowspans) {
+            this.addRow(row)
+            return
+        }
+        for (let index = 0; index < count; index++) {
+            this.addRow({ cells: [] })
+            const wait = pace()
+            if (wait !== undefined) await wait
+        }
+        this.addRow({ ...row, skipRows: undefined })
+    }
+
     private skipRows(count: number): void {
         if (this.hasOpenRowspans) {
             for (let index = 0; index < count; index++) this.addRow({ cells: [] })

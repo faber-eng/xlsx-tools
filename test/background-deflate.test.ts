@@ -345,6 +345,28 @@ test('wide cells keep the queue of uncompressed XML bounded', async () => {
     assert.ok(watch.largestBuffers < 32 * MEGABYTE, `external buffers reached ${watch.largestBuffers} bytes`)
 })
 
+test('skipRows inside an open rowspan keeps the queue bounded', async () => {
+    const target = temporaryFile('skip-rowspan.xlsx')
+    const skipped = 20000
+    const watch = watchQueue()
+    try {
+        const widths: number[] = []
+        for (let column = 0; column < 100; column++) widths.push(10)
+        const writer = createXlsxWriter(target, { columnWidths: widths })
+        await withinSeconds(120, writer.writeRows([
+            { cells: [{ value: 'a', rowspan: skipped + 1, colspan: 100, style: { backgroundColor: '#ff0000' } }] },
+            { skipRows: skipped, cells: [] }
+        ]))
+        await withinSeconds(120, writer.end())
+    } finally {
+        watch.stop()
+    }
+    assert.ok(watch.largestQueue <= 128 * 1024 + 64 * 1024, `the queue reached ${watch.largestQueue} bytes`)
+    assert.ok(watch.largestBuffers < 16 * MEGABYTE, `external buffers reached ${watch.largestBuffers} bytes`)
+    const rows = await readRows(target).toArray({ maxRows: skipped + 2 })
+    assert.equal(rows.length, skipped + 1)
+})
+
 test('many merged cells keep the queue bounded in completeSheet', async () => {
     const watch = watchQueue()
     const writer = new WorkbookStreamWriter(new BufferSink(), { backgroundDeflate: true, widthSampleRows: 1 })

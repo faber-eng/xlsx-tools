@@ -110,7 +110,8 @@ async function writeTable(
     const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount: tableWidth(rows) })
     try {
         for (const row of rows) {
-            layout.addRow(row)
+            if (row.skipRows !== undefined) await layout.addRowPaced(row, () => writer.queueFull ? writer.flushed() : undefined)
+            else layout.addRow(row)
             onRow?.(writer.rowCount)
             await writer.flushed()
         }

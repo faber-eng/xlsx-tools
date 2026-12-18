@@ -451,7 +451,9 @@ class StreamingXlsxWriter implements XlsxWriter {
         for (const row of rows) {
             if (rowHasImage(row)) {
                 if (this.closed) throw new Error('The writer is closed')
-                this.layout.addRow(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1))
+                await this.addPaced(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1))
+            } else if (row.skipRows !== undefined) {
+                await this.addPaced(row)
             } else {
                 this.layout.addRow(row)
             }
@@ -466,6 +468,10 @@ class StreamingXlsxWriter implements XlsxWriter {
             this.nextProgressRow += 100000
         }
         await this.writer.flushed(0)
+    }
+
+    private addPaced(row: RowInput): Promise<void> {
+        return this.layout.addRowPaced(row, () => this.writer.queueFull ? this.writer.flushed() : undefined)
     }
 
     private guard<T>(operation: () => Promise<T>): Promise<T> {

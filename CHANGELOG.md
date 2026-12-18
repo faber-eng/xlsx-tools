@@ -15,12 +15,17 @@ Each version has these sections when they apply:
 
 - The package has no runtime dependencies. It does not use `fflate` and `htmlparser2` any more. The `.xlsx` files are byte for byte the same as the files of 0.26.0 for the same input and the same clock. The zip writer is new (`src/zip-writer.ts`). It supports Zip64 in the central directory and for entries that ask for it. The workbook writer still refuses a file or an entry of 4 GiB or more, as before. The CRC-32 is faster when the runtime has no `zlib.crc32`.
 - The HTML input of the writer (`createXlsxWriter`, `writeChunk`, `addRows`, `convert` and the `html` template) now uses the same tokenizer and the same table rules as the HTML reader. The output is the same for well-formed tables. These cases are different:
-  - A named reference that is not one of the 143 names of the reader (for example `&hearts;` or `&alpha;`) stays as text. A reference without its semicolon (for example `&amp`) stays as text. Numeric references are the same as before.
   - A `td` or `th` that follows an unclosed inline element (`<td><b>a<td>b`) now starts a new cell. Before, the text of both cells joined.
   - A `table` after a closed row of a table (without a cell between them) is now a sibling table, and the writer writes its rows. Before, the writer dropped its rows.
   - A `td` or `th` outside a `tr` now makes a row, also in a fragment that has no `table` tag. Before, the writer dropped the cell.
-  - The text of `script`, `style`, `textarea` and `title` elements is not cell text.
+  - The text of `script`, `style`, `textarea`, `title`, `xmp`, `iframe`, `noembed`, `noframes` and `noscript` elements is not cell text. Before, the text of `textarea`, `title`, `xmp` and the other elements was cell text.
+  - Input that ends inside a comment, a declaration, a raw text element (`script`, `style`, `textarea`, `title`, `xmp`, `iframe`, `noembed`, `noframes` or `noscript`), a `plaintext` element or a quoted attribute value is now an error. The message says `ends inside`. Before, the writer gave no error, and rows in the rest of the input could be lost. Close the element or the comment, or remove the cut-off end of the input.
   - A tag with more than 256 attributes, and tables nested more than 16 levels deep, throw a `WorkbookLimitError`. A stray closing `table` tag does not end a fragment.
+  - A `<` at the end of the input is text. Before, the writer dropped it.
+  - Named and numeric references give the same text as before, also without a semicolon (`&amp`, `&#169`) and in upper case (`&AMP;`, a legacy name of HTML 5).
+- The HTML reader decodes more references. It knows the 2,231 names of the WHATWG HTML standard (before: 143 names), so `&le;`, `&ge;`, `&ne;`, `&infin;`, `&alpha;`, `&check;`, `&rArr;` and `&hearts;` are now characters and not text. Names are case sensitive. The 106 legacy names work without a semicolon (`&amp`, `&copy`, `&AMP`). A numeric reference works without a semicolon (`&#169`, `&#x41`). In an attribute value, a legacy name without a semicolon stays as text when a letter, a digit or `=` follows. A file that has the text `&amp` or `&#169` and means it as text now gives `&` or `©`. Write `&amp;amp` for the text `&amp`. The SpreadsheetML reader is the same as before.
+- The workbook writer refuses a file or an entry of exactly 0xFFFFFFFF bytes, and the zip writer refuses an entry of that size without Zip64. Before, the check allowed it, and the entry got a Zip64 record in a zip32 file.
+- The zip writer refuses a new entry while an earlier entry is open, with an error to the callback. The workbook writer never does this.
 
 ## 0.26.0 (2026-12-18)
 

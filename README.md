@@ -96,7 +96,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 
 | Feature | Write | Read | Key facts | Link |
 |---|---|---|---|---|
-| Streaming with flat memory | Yes | Yes | 1,000,000 rows, 1 CPU: write 13.1 s and 125 MB, read 11.8 s and 102 MB (Node.js 26). The tests write and read 1,000,000 rows with a 48 MB JavaScript heap. | [Performance](#performance) |
+| Streaming with flat memory | Yes | Yes | 1,000,000 rows, 1 CPU: write 13.1 s and 125 MB, read 12.1 s and 158 MB (Node.js 26). The tests write and read 1,000,000 rows with a 48 MB JavaScript heap. | [Performance](#performance) |
 | Cell types | Numbers, dates, true/false: declare them in the header, or give typed values | `string`, `number`, `boolean`, `Date`, `null` | Values are text by default. Dates before 1900-03-01 stay text. | [Numbers and dates](#numbers-and-dates) |
 | Styles from CSS | Yes | No | Background, color, font size and weight, alignment, borders, wrap. 65,490 different styles in each file. | [Styles](#styles) |
 | Merged cells | Yes, from `colspan` and `rowspan` | No | 1,048,576 in each sheet. A `rowspan` continues across batches. | [Merged cells](#merged-cells) |
@@ -819,7 +819,7 @@ Many bank and ERP programs, and SAP, save a report with the name `.xls`. The fil
 - Excel adds a hidden last row to a "Web Page" save, under `<![if supportMisalignedColumns]>`. It is a `<tr>` with `height=0` and `style='display:none'`, and all its cells are empty. The reader does not give this row out. Other hidden rows stay.
 - A cell with `colspan` has its value in the first column. The other columns are `null`. A cell with `rowspan` covers the same column in the next rows. `colspan` stops at 1,000 and `rowspan` stops at 65,534. A span past column 16,384 stops at the last column.
 - White space and `&nbsp;` in a cell become one space, and the reader removes spaces at the start and the end. `<br>` is a line feed in the same cell. A `<p>`, `<div>` or `<li>` start tag in a cell also starts a new line. A cell with no text is `null`.
-- References: the 5 XML names, the 96 Latin-1 names of HTML 4 (`&nbsp;`, `&eacute;`) and 42 more (`&euro;`, `&hellip;`), `&#65;` and `&#x41;`. An unknown name, such as `&lol9;`, stays as text. The reader expands each reference one time. There are no user entities.
+- References: the 2,231 names of the WHATWG HTML standard (`&nbsp;`, `&eacute;`, `&euro;`, `&le;`, `&hearts;`, `&alpha;`), `&#65;` and `&#x41;`. Names are case sensitive. As in HTML 5, the 106 legacy names (`&amp`, `&copy`, `&AMP`) and the numeric references also work without a semicolon. An unknown name, such as `&lol9;`, stays as text. The reader expands each reference one time. There are no user entities.
 - The reader never loads a file. A link, an image, a style sheet, a script and a frame stay unused. The reader uses a `<style>` element for `mso-number-format`. It does not use an external style sheet. The page of an Excel "Web Page" save has frames, and the data is in a file in the folder next to it. The reader fails with `UNSUPPORTED` and names `sheet001.htm`. Open that file. Its cells hold the text that Excel shows, for example `15/03/2021`.
 
 **SpreadsheetML rules.** The reader gives the same rows as the same workbook saved as `.xlsx`. The types come from the file: `Number`, `String`, `Boolean`, `DateTime` and `Error`. A `DateTime` is a `Date`, or the serial number with `dates: false`. A `Number` with a date format in its style is a `Date`. The reader follows `ss:Parent` for 16 steps at most. `ss:Index` and `ss:Span` make gaps (`blankRows: true` shows them). `ss:MergeAcross` moves the next cell. A `Cell` with a formula gives its saved value. `Comment` and `PhoneticText` are not read. A DOCTYPE or an entity declaration causes `BAD_XML`.
@@ -1382,7 +1382,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `BAD_XLS` | A damaged compound file or a damaged BIFF record. A chain loop, a sector outside the file, and a size that the file cannot hold cause `BAD_XLS` or `LIMIT`. A record that is too long or cut short causes `BAD_XLS`. A damaged `.xls` file never causes a hang or a crash. | Get the file again. |
 | | `ENCRYPTED` | An `.xls` or `.xlsx` file with a password. The reader does not decrypt files. | Remove the password in Excel. |
 | | `MISSING_PART` | A part that the format needs is not in the file. | Check the file. |
-| | `BAD_XML` | A bad XML or HTML file, a DOCTYPE, an entity declaration, a lone surrogate reference, or a NUL character in SpreadsheetML. Also a file that ends inside a comment, a declaration, a `<script>` or `<style>` element, a `<plaintext>` element or a quoted attribute value. | Check the file. |
+| | `BAD_XML` | A bad XML or HTML file, a DOCTYPE, an entity declaration, a lone surrogate reference, or a NUL character in SpreadsheetML. Also a file that ends inside a comment, a declaration, a raw text element (`<script>`, `<style>`, `<textarea>`, `<title>`, `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>` or `<noscript>`), a `<plaintext>` element or a quoted attribute value. The HTML input of the writer fails in the same cases. | Check the file. |
 | | `BAD_VALUE` | A value that the format does not allow. Examples: a shared formula without a master before it, a bad `ref`, a bad array range. | Check the file. |
 | | `LIMIT` | A reader limit. See [Limits](#limits). | Set the limit higher, or reject the file. |
 | | `UNSUPPORTED` | The file is an XML file that is not SpreadsheetML. The file is only the workbook part (`xl/workbook.xml`) of an `.xlsx` file. The file is an HTML page with no table. The file is the main page of an Excel web page with frames. The file has UTF-32 text, or an encoding that the reader does not read. The message lists the encodings that the reader reads. The file has comma-separated text. The file is Excel 5.0 or 95 (BIFF5), or Excel 2.x to 4.x. `rows()` of a chart sheet or a macro sheet. A cell for a row that the reader already gave from an `.xls` file. | Open the file in Excel and save it as `.xlsx`. For CSV, use `csvToXlsx`. |
@@ -1558,20 +1558,7 @@ This library can write and read 1,000,000 rows when Node.js has only 48 MB of me
 
 #### Read speed of .xlsx files
 
-The input has 5 columns. The first table uses a file from the writer of this library (text in the cells, no shared strings). The second table uses a file with shared strings: each row has 2 different strings, so the file has about 2,000,000 different strings.
-
-Input without shared strings:
-
-| Rows | Runner | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
-|---|---|---|---|---|---|---|---|
-| 100,000 | `readRows` (this library) | 1.81 s | 1.88 s | 86 MB | 1.59 s | 1.62 s | 67 MB |
-| 100,000 | `exceljs` streaming reader | 7.35 s | 7.40 s | 119 MB | 7.04 s | 7.08 s | 106 MB |
-| 100,000 | `exceljs` `readFile` | 8.51 s | 8.61 s | 393 MB | 7.36 s | 7.41 s | 457 MB |
-| 100,000 | SheetJS `readFile` | 7.70 s | 7.76 s | 302 MB | 7.06 s | 7.20 s | 491 MB |
-| 1,000,000 | `readRows` (this library) | 11.8 s | 11.9 s | 102 MB | 11.1 s | 11.0 s | 69 MB |
-| 1,000,000 | `exceljs` streaming reader | 62.5 s | 62.5 s | 125 MB | 65.3 s | 64.5 s | 106 MB |
-| 1,000,000 | `exceljs` `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
-| 1,000,000 | SheetJS `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
+The input has 5 columns. The first table uses a file with shared strings, as Excel saves it. Each row has 2 different strings, so the file has about 2,000,000 different strings. The second table uses a file from the writer of this library (text in the cells, no shared strings).
 
 Input with shared strings:
 
@@ -1583,6 +1570,19 @@ Input with shared strings:
 | 100,000 | SheetJS `readFile` | 7.30 s | 7.40 s | 270 MB | 5.96 s | 6.03 s | 433 MB |
 | 1,000,000 | `readRows` (this library) | 12.1 s | 12.1 s | 158 MB | 10.0 s | 9.91 s | 184 MB |
 | 1,000,000 | `exceljs` streaming reader | 61.0 s | 61.3 s | 411 MB | 49.5 s | 49.3 s | 613 MB |
+| 1,000,000 | `exceljs` `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
+| 1,000,000 | SheetJS `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
+
+Input without shared strings:
+
+| Rows | Runner | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
+|---|---|---|---|---|---|---|---|
+| 100,000 | `readRows` (this library) | 1.81 s | 1.88 s | 86 MB | 1.59 s | 1.62 s | 67 MB |
+| 100,000 | `exceljs` streaming reader | 7.35 s | 7.40 s | 119 MB | 7.04 s | 7.08 s | 106 MB |
+| 100,000 | `exceljs` `readFile` | 8.51 s | 8.61 s | 393 MB | 7.36 s | 7.41 s | 457 MB |
+| 100,000 | SheetJS `readFile` | 7.70 s | 7.76 s | 302 MB | 7.06 s | 7.20 s | 491 MB |
+| 1,000,000 | `readRows` (this library) | 11.8 s | 11.9 s | 102 MB | 11.1 s | 11.0 s | 69 MB |
+| 1,000,000 | `exceljs` streaming reader | 62.5 s | 62.5 s | 125 MB | 65.3 s | 64.5 s | 106 MB |
 | 1,000,000 | `exceljs` `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
 | 1,000,000 | SheetJS `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
 
@@ -1792,7 +1792,7 @@ These readers keep a few small tables and one block of text. Each has a size and
 | CSS classes (HTML) | one entry for each class that has a number format |
 | Covered columns of a `rowspan` | 128 KiB, made when the first `rowspan` above 1 comes |
 | One block of input and the tag that is not complete at its end | 64 KiB, and a tag of up to 1 MiB |
-| Text that waits for a reference or a UTF-8 character at the end of a block | 32 characters at most |
+| Text that waits for a reference or a UTF-8 character at the end of a block | 33 characters at most |
 | Text of one cell | the text |
 | One row | the cells of the row |
 | Row queue | the rows that one block makes, and a pause when the rows hold 1,048,576 cell slots (8 MiB) |

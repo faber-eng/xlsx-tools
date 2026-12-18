@@ -104,7 +104,7 @@ function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: b
     const image = draft.image
     if (image !== undefined) {
         const alt = image.alt === undefined ? undefined : detach(capAltText(image.alt), large)
-        input.image = { source: new HtmlImageSource(image.src) as unknown as ImageSource, width: imageSide(image.width), height: imageSide(image.height), alt }
+        input.image = { source: new HtmlImageSource(detach(image.src, large)) as unknown as ImageSource, width: imageSide(image.width), height: imageSide(image.height), alt }
     }
     const list = attributes.get('data-list')
     if (list !== undefined) {
@@ -211,15 +211,6 @@ class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     }
 }
 
-/** The writer keeps its old rule: input that ends inside a comment, a script or a quoted value gives the rows before it. */
-function endTokenizer(tokenizer: HtmlTokenizer): void {
-    try {
-        tokenizer.end()
-    } catch (error) {
-        if (!(error instanceof XlsxReadError) || error.code !== 'BAD_XML') throw error
-    }
-}
-
 function writerError(error: unknown): unknown {
     if (!(error instanceof XlsxReadError)) return error
     if (error.code === 'LIMIT') return new WorkbookLimitError(error.message)
@@ -241,7 +232,7 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
         }
         const tokenizer = new HtmlTokenizer(builder, 'text', ROW_TAGS, 0, NO_TAG_LIMIT)
         tokenizer.write(html)
-        endTokenizer(tokenizer)
+        tokenizer.end()
         builder.tracker.finish(html.length)
     } catch (error) {
         throw writerError(error)

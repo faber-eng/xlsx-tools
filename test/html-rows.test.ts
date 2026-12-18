@@ -7,8 +7,8 @@ function values(html: string): unknown[][] {
     return parseHtmlTables(html).rows.map(row => row.cells.map(cell => cell.value))
 }
 
-test('a named reference outside the 143 of the reader stays as text, and a reference needs its semicolon', () => {
-    assert.deepEqual(values('<table><tr><td>&amp; &copy; &hearts; &alpha; &amp x</td></tr></table>'), [['& © &hearts; &alpha; &amp x']])
+test('the writer knows the same named references as the reader', () => {
+    assert.deepEqual(values('<table><tr><td>&amp; &copy; &hearts; &alpha; &amp x &nosuch;</td></tr></table>'), [['& © ♥ α & x &nosuch;']])
 })
 
 test('numeric references work as in the reader', () => {
@@ -42,9 +42,24 @@ test('a stray closing table tag does not end a fragment', () => {
     assert.deepEqual(values('<tr><td>a</td></tr></table><tr><td>b</td></tr>'), [['a'], ['b']])
 })
 
-test('input that ends inside a comment or a quoted attribute value gives the rows before it', () => {
-    assert.deepEqual(values('<table><tr><td>a</td></tr><tr><td>b<!-- x'), [['a'], ['b']])
-    assert.deepEqual(values('<table><tr><td>a</td></tr><tr><td title="x>b'), [['a'], []])
+test('input that ends inside a construct that has no end is an error, as in the reader', () => {
+    const tails = ['<!-- x', '<!DOCTYPE x', '<td title="x>b', '<script>var x', '<style>td {', '<textarea>x', '<title>x', '<xmp>x', '<iframe>x', '<noscript>x', '<noembed>x', '<noframes>x', '<plaintext>x']
+    for (const tail of tails) {
+        assert.throws(() => values(`<table><tr><td>a</td></tr><tr><td>b${tail}`), /ends inside/, tail)
+        assert.throws(() => values(`<table><tr><td>a</td></tr><tr><td>b${tail}`), (error: unknown) => error instanceof Error && !(error instanceof WorkbookLimitError), tail)
+    }
+})
+
+test('a closed raw text element is not an error, and its text is not cell text', () => {
+    assert.deepEqual(values('<table><tr><td>a<textarea>x</textarea><xmp>y</xmp><title>t</title></td></tr></table>'), [['a']])
+})
+
+test('a lone less-than sign at the end of a cell is text', () => {
+    assert.deepEqual(values('<table><tr><td>a<'), [['a<']])
+})
+
+test('names and numeric references decode without a semicolon, and more names decode', () => {
+    assert.deepEqual(values('<table><tr><td>&le; &hearts; &AMP; &amp x &#169 y &#x41</td></tr></table>'), [['≤ ♥ & & x © y A']])
 })
 
 test('a tag with more than 256 attributes is a LIMIT error', () => {

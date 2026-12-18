@@ -42,6 +42,21 @@ export function jsonValueText(value: CellValue, timeZone: DateTimeZone, row: num
 
 const FORMULA_STARTS = new Set(['=', '+', '-', '@', '\t', '\r'])
 
+const QUOTE = 34
+const CR = 13
+const LF = 10
+
+export function checkedDelimiter(delimiter: unknown): string {
+    if (typeof delimiter !== 'string' || delimiter.length !== 1) {
+        throw new ConvertError('BAD_OPTION', 'The delimiter must be one character')
+    }
+    const code = delimiter.charCodeAt(0)
+    if (code === QUOTE || code === CR || code === LF) {
+        throw new ConvertError('BAD_OPTION', 'The delimiter cannot be a quote, CR or LF')
+    }
+    return delimiter
+}
+
 export function neutralizeFormula(text: string): string {
     return text.length > 0 && FORMULA_STARTS.has(text[0]) ? `'${text}` : text
 }
@@ -66,15 +81,17 @@ export class CsvFieldWriter {
         return `"${text.replace(/"/g, '""')}"`
     }
 
-    field(value: CellValue): string {
-        if (value === null) return ''
+    field(value: CellValue | undefined | bigint): string {
+        if (value === null || value === undefined) return ''
         if (typeof value === 'string') return this.quoted(this.format.escapeFormulas ? neutralizeFormula(value) : value)
         if (typeof value === 'number') return this.quoted(String(value))
         if (typeof value === 'boolean') return this.quoted(value ? 'TRUE' : 'FALSE')
+        if (typeof value === 'bigint') return this.quoted(value.toString())
+        if (!(value instanceof Date)) throw new ConvertError('BAD_VALUE', 'A value must be a string, a number, a bigint, a boolean, a Date, null or undefined')
         return this.quoted(dateText(value, this.format.timeZone))
     }
 
-    row(values: readonly CellValue[]): string {
+    row(values: readonly (CellValue | undefined | bigint)[]): string {
         if (values.length === 0) return this.format.eol
         let line = ''
         for (let index = 0; index < values.length; index++) {

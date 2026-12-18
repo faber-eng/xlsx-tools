@@ -2,7 +2,7 @@ import { Writable } from 'stream'
 import { CellValue } from './cell-values'
 import { ConvertError } from './convert-error'
 import { TextOutput, assertDestination } from './text-output'
-import { CsvFieldWriter, jsonValueText } from './value-text'
+import { CsvFieldWriter, checkedDelimiter, jsonValueText } from './value-text'
 import { KeyedRow, OpenWorkbookOptions, ReadOptions, XlsxSource, XlsxWorkbook, keyedRows, openWorkbook, resolveSheetIndex } from './xlsx-reader'
 
 export interface XlsxToCsvOptions extends ReadOptions, OpenWorkbookOptions {
@@ -40,19 +40,8 @@ export interface ConvertSummary {
     sheet: string
 }
 
-const QUOTE = 34
-const CR = 13
-const LF = 10
-
 function csvFormat(options: XlsxToCsvOptions): { delimiter: string, eol: string } {
-    const delimiter = options.delimiter ?? ','
-    if (typeof delimiter !== 'string' || delimiter.length !== 1) {
-        throw new ConvertError('BAD_OPTION', 'The delimiter must be one character')
-    }
-    const code = delimiter.charCodeAt(0)
-    if (code === QUOTE || code === CR || code === LF) {
-        throw new ConvertError('BAD_OPTION', 'The delimiter cannot be a quote, CR or LF')
-    }
+    const delimiter = checkedDelimiter(options.delimiter ?? ',')
     const eol = options.eol ?? '\r\n'
     if (eol !== '\r\n' && eol !== '\n') throw new ConvertError('BAD_OPTION', 'The eol option must be "\\r\\n" or "\\n"')
     return { delimiter, eol }

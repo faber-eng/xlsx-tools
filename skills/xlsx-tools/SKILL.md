@@ -208,6 +208,22 @@ await xlsToXlsx('old.xls', 'new.xlsx')                                   // valu
 - `.xls` to `.xlsx`: `xlsToXlsx` copies the values of one sheet (`sheet`, `sheetName`, `header`, `sheetOverflow`). It copies no formulas, styles or other sheets. `xlsxToCsv` and `xlsxToJson` also read `.xls` files.
 - Command line: `xlsx-tools convert in.xlsx out.csv`, `xlsx-tools convert old.xls new.xlsx`, `xlsx-tools convert big.xlsx - --to ndjson`, `xlsx-tools sheets in.xlsx`. Exit codes: 0 done, 1 conversion error, 2 usage error.
 
+## Write CSV
+
+```ts
+import { createCsvWriter } from '@faber-eng/xlsx-tools'
+
+const writer = createCsvWriter('out.csv')                 // or a Writable. Options: delimiter, bom, escapeFormulas, lineEnding, dateTimeZone
+await writer.addRow(['ID', 'Name'])
+for (const customer of customers) await writer.addRow([customer.id, customer.name])
+const { rows, bytes } = await writer.end()
+```
+
+- `await` each call. Memory stays flat, and a slow output slows your loop.
+- Values: `string`, `number`, `bigint`, `boolean`, `Date`, `null`, `undefined`. The text is the same as in `xlsxToCsv`.
+- Defaults: UTF-8 byte order mark, CRLF, comma, `escapeFormulas: true`. A text that starts with `=`, `+`, `-`, `@`, a tab or a CR gets a `'`. Numbers are not changed.
+- A row has 16,384 fields at most (`ConvertError` `TOO_MANY_FIELDS`). A bad option is `BAD_OPTION`. After `end()`, `abort()` or an error, each call rejects, and a failed writer removes the partial file.
+
 ## Pictures
 
 ```ts

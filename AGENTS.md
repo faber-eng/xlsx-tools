@@ -81,6 +81,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/xlsx-read-error.ts` | `XlsxReadError` and its codes. |
 | `cli.ts` | The `xlsx-tools` command: `convert` and `sheets`. Built to `dist/cli.js`. |
 | `src/xlsx-to-text.ts` | `xlsxToCsv` and `xlsxToJson`. Row by row, with `TextOutput`. |
+| `src/csv-writer.ts` | `createCsvWriter`. One row at a time to a `ByteSink`, with the `CsvFieldWriter` of `value-text.ts`. A buffer of 64 KiB and `drain` waits. |
 | `src/csv-to-xlsx.ts` | `csvToXlsx`. Delimiter detection, typing and the sheet overflow. |
 | `src/json-to-xlsx.ts` | `jsonToXlsx`. Uses `writeObjects` and `JsonRecordScanner`. |
 | `src/csv-parser.ts` | The pull CSV parser with the field, record and column limits. |

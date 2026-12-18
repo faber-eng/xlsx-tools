@@ -9,6 +9,18 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.26.0 (2026-12-18)
+
+### Added
+
+- `createCsvWriter(output, options?)`: a streaming CSV writer. `output` is a file path or a `Writable`. The methods are `addRow(values)`, `addRows(rows)`, `end()` and `abort(error?)`. Each call waits for the output, so memory stays flat for any number of rows. `end()` gives `{ rows, bytes }`. After `end()`, after `abort()` and after an error, each call rejects, and the writer removes the partial file or destroys the stream.
+- The options of `createCsvWriter` are `delimiter` (`,`), `bom` (`true`), `escapeFormulas` (`true`), `lineEnding` (`'\r\n'`) and `dateTimeZone` (`'local'`). A value has the same text as in `xlsxToCsv`. Quoting follows RFC 4180. A row has 16,384 fields at most (`TOO_MANY_FIELDS`). A bad option is a `ConvertError` with the code `BAD_OPTION`, and a value of another type has the code `BAD_VALUE`.
+- The package exports the types `CsvWriter`, `CsvWriterOptions`, `CsvWriteResult` and `CsvValue`.
+
+### Fixed
+
+- The reader gave a wrong date for a date text with a year from 0 to 99, for example `0050-06-01`. `Date.UTC` shifts these years to 1900 to 1999, so the reader gave 1950. Now a date text before 1900-01-01 stays text. This applies to the text cells of `.xlsx` files and to the HTML and tab-separated files that the reader types. The writer and `csvToXlsx` already kept such text, so now this version and the Go version agree.
+
 ## 0.25.1 (2026-12-18)
 
 ### Changed

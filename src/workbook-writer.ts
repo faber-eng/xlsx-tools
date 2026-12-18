@@ -989,8 +989,8 @@ export class WorkbookStreamWriter {
         for (let media = 0; media < store.count; media++) {
             const type = store.typeOf(media)
             if (!types.includes(type)) types.push(type)
-            const entry = this.addEntry(`xl/media/${this.mediaName(media)}`, MEDIA_COMPRESSION_LEVEL, true)
             const length = store.lengthOf(media)
+            const entry = this.addEntry(`xl/media/${this.mediaName(media)}`, MEDIA_COMPRESSION_LEVEL, length > MEDIA_BLOCK_LENGTH)
             if (length === 0) entry.push(new Uint8Array(0), true)
             let offset = 0
             while (offset < length) {

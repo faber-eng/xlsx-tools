@@ -471,3 +471,23 @@ test('flushed waits for a drain that comes later', async () => {
     release?.()
     await withinSeconds(2, waiting)
 })
+
+test('images of one block or less do not open a zlib stream for each image', async () => {
+    const target = temporaryFile('images.xlsx')
+    const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
+    const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+    try {
+        const writer = createXlsxWriter(target, { maxImages: 5000 })
+        await writer.writeHeader('<tr><th>Id</th><th>Picture</th></tr>')
+        for (let start = 0; start < 2000; start += 500) {
+            const rows = []
+            for (let index = start; index < start + 500; index++) rows.push({ cells: [{ value: index }, { value: '', image: { source: Buffer.concat([picture, Buffer.from([index & 255, index >> 8])]) } }] })
+            await writer.writeRows(rows)
+        }
+        const result = await writer.end()
+        assert.equal(result.images, 2000)
+    } finally {
+        mock.restoreAll()
+    }
+    assert.ok(streams.mock.callCount() <= 3, `${streams.mock.callCount()} zlib streams for 2000 images`)
+})

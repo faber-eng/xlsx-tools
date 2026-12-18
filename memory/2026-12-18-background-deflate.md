@@ -4,7 +4,7 @@ Date: 2026-12-18. Version 0.27.0.
 
 ## Decision
 
-- `createXlsxWriter` and all functions that use it (the conversions, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx`, and `convert` and `convertToFile` with a file path) compress the sheets, the drawings and the media. Each zip entry has one `zlib.createDeflateRaw` stream. The class is `BackgroundZipDeflate` in `src/native-deflate.ts`. There is no public option. The internal option is `backgroundDeflate` of `WorkbookStreamWriter`.
+- `createXlsxWriter` and all functions that use it (the conversions, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx`, and `convert` and `convertToFile` with a file path) compress the sheets, the drawings and the media. Each zip entry has one `zlib.createDeflateRaw` stream, but a media entry of 64 KiB or less uses the sync class. The class is `BackgroundZipDeflate` in `src/native-deflate.ts`. There is no public option. The internal option is `backgroundDeflate` of `WorkbookStreamWriter`.
 - `createStreamProcessor` and `convert` to a buffer keep `NativeZipDeflate`, which calls `deflateRawSync` for each chunk. These paths use `SyncFileSink` or `BufferSink` and have no `await` for back pressure.
 - Small parts (`styles.xml`, the relationships, the charts, the workbook) always use the sync class. They have a few KB, and each of them is complete when `push` returns, so the zip writer can add the next entry.
 - `push` queues the chunk and returns. The entry gives only one chunk to zlib at a time. `queuedBytes` is the number of uncompressed bytes in the queue and in zlib. `idle()` resolves when zlib takes the last queued chunk. `drained(limit)` resolves when `queuedBytes` is at most `limit`. `finished()` resolves after the last compressed byte went to the zip. The writer waits for `finished()` before it adds the next entry. The zip writer refuses a new entry while an earlier entry is open.
@@ -35,6 +35,8 @@ The fix: `flushed()` asks `writable.writableNeedDrain` (Node.js 15.2 and later, 
 
 - The limit is 128 KiB, two chunks of 64 KiB: one in zlib and one that waits, while the writer builds the next. We tried 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB and 4 MiB on a table of 1,000,000 rows. With 128 KiB, the wall time was the lowest and the CPU time was not higher than the sync-flush version. With 256 KiB, the time was the same as the version before the limit. With 512 KiB and more, the export was slower, probably because the chunks left the CPU cache before zlib read them. With 64 KiB, `queueFull` was true after almost each chunk, and the writer waited for each row.
 - A limit of 1 MiB or more also means more external memory without a speed gain. Without the limit, a table with 64 cells of 32,767 characters in each row used much more RSS than the sync version. The queue held the XML of whole batches. With the limit, the RSS is not higher than the sync version. The tests `wide cells keep the queue of uncompressed XML bounded` and `a slow output with back pressure stays bounded and finishes` check this.
+
+- A zlib stream keeps native memory until it closes. One stream for each image made 100,000 images use about 3 times more RSS than 0.26.0. A picture of 64 KiB or less is one block, so the sync class compresses it with no stream.
 
 ## Do not
 

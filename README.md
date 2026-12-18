@@ -682,7 +682,7 @@ console.log(result.rows, result.bytes)
 - `escapeFormulas` is on by default. A text that starts with `=`, `+`, `-`, `@`, a tab or a CR gets a `'` at the start. Numbers, bigints, booleans and dates are not changed, so the number `-5` stays `-5`. Set `escapeFormulas: false` when the text does not come from users and you need the exact text.
 - A row has 16,384 fields at most. A longer row causes a `ConvertError` with the code `TOO_MANY_FIELDS`.
 - After `end()`, after `abort()` and after an error, each call rejects. After an error, the writer removes the partial file or destroys the output stream.
-- Call `abort(error)` when your own code fails. It removes the partial file, or destroys the output stream with the error.
+- Call `abort(error)` when your own code fails. It removes the partial file, or destroys the output stream with the error. After `end()`, `abort()` does nothing, so the complete file stays.
 
 ### Read files
 

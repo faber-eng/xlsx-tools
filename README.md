@@ -96,7 +96,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 
 | Feature | Write | Read | Key facts | Link |
 |---|---|---|---|---|
-| Streaming with flat memory | Yes | Yes | 1,000,000 rows, 1 CPU: write 13.1 s and 125 MB, read 12.1 s and 158 MB (Node.js 26). The tests write and read 1,000,000 rows with a 48 MB JavaScript heap. | [Performance](#performance) |
+| Streaming with flat memory | Yes | Yes | 1,000,000 rows, 1 CPU: write 12.0 s and 123 MB, read 11.6 s and 154 MB (Node.js 26). The tests write and read 1,000,000 rows with a 48 MB JavaScript heap. | [Performance](#performance) |
 | Cell types | Numbers, dates, true/false: declare them in the header, or give typed values | `string`, `number`, `boolean`, `Date`, `null` | Values are text by default. Dates before 1900-03-01 stay text. | [Numbers and dates](#numbers-and-dates) |
 | Styles from CSS | Yes | No | Background, color, font size and weight, alignment, borders, wrap. 65,490 different styles in each file. | [Styles](#styles) |
 | Merged cells | Yes, from `colspan` and `rowspan` | No | 1,048,576 in each sheet. A `rowspan` continues across batches. | [Merged cells](#merged-cells) |
@@ -1505,7 +1505,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 
 ## Performance
 
-All tables in this section come from one benchmark run of version 0.25.0:
+The tables come from two benchmark runs of version 0.27.0 on the same bench box. One run made the write tables, and one run made the read tables. The reader code is the same in both.
 
 | Item | Value |
 |---|---|
@@ -1514,7 +1514,7 @@ All tables in this section come from one benchmark run of version 0.25.0:
 | Runs | The median of 5 runs for each case |
 | Other libraries | SheetJS (`xlsx`) 0.20.3, `exceljs` 4.4.0, `xlsx-js-style` 1.2.0 |
 
-The run also used a container with 2 CPUs. The tables show only the results for 1 CPU. With 2 CPUs, the time of this library changes little. For example, Node.js writes 1,000,000 rows in 12.5 s, and the CPU time is 14.1 s.
+The runs also used a container with 2 CPUs. The tables show only the results for 1 CPU. With 2 CPUs, this library does not get faster, and it uses more CPU time. For example, Node.js writes 1,000,000 rows in 14.5 s, and the CPU time is 16.4 s. The `exceljs` streaming writer needs 14.3 s and 16.7 s for the same file.
 
 The columns:
 
@@ -1533,33 +1533,33 @@ Each row has 5 columns (a number, two texts, an amount and a status). This libra
 
 | Rows | Library | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| 100,000 | **@faber-eng/xlsx-tools** | 1.93 s | 2.01 s | 119 MB | 2.02 s | 2.04 s | 70 MB |
-| 100,000 | SheetJS `xlsx` | 4.46 s | 4.57 s | 340 MB | 4.69 s | 4.62 s | 380 MB |
-| 100,000 | `exceljs` streaming writer | 2.25 s | 2.32 s | 146 MB | 2.53 s | 2.50 s | 123 MB |
-| 1,000,000 | **@faber-eng/xlsx-tools** | 13.1 s | 13.2 s | 125 MB | 13.1 s | 13.0 s | 71 MB |
+| 100,000 | **@faber-eng/xlsx-tools** | 1.65 s | 1.71 s | 118 MB | 1.86 s | 1.89 s | 69 MB |
+| 100,000 | SheetJS `xlsx` | 4.13 s | 4.24 s | 340 MB | 3.79 s | 3.84 s | 380 MB |
+| 100,000 | `exceljs` streaming writer | 2.03 s | 2.10 s | 146 MB | 2.33 s | 2.35 s | 124 MB |
+| 1,000,000 | **@faber-eng/xlsx-tools** | 12.0 s | 12.0 s | 123 MB | 13.2 s | 13.2 s | 69 MB |
 | 1,000,000 | SheetJS `xlsx` | out of memory at 2 GB | | | out of memory at 2 GB | | |
-| 1,000,000 | `exceljs` streaming writer | 13.2 s | 13.3 s | 417 MB | 14.4 s | 14.4 s | 545 MB |
+| 1,000,000 | `exceljs` streaming writer | 12.0 s | 12.0 s | 417 MB | 14.0 s | 14.1 s | 545 MB |
 
 **With styles.** Each library writes a fill, a border and an alignment on each cell.
 
 | Rows | Library | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| 100,000 | **@faber-eng/xlsx-tools** | 2.31 s | 2.37 s | 118 MB | 2.34 s | 2.37 s | 71 MB |
-| 100,000 | `xlsx-js-style` (SheetJS with styles) | 7.38 s | 7.46 s | 317 MB | 5.47 s | 5.40 s | 424 MB |
-| 100,000 | `exceljs` streaming writer | 2.69 s | 2.76 s | 149 MB | 2.98 s | 3.01 s | 128 MB |
-| 1,000,000 | **@faber-eng/xlsx-tools** | 17.4 s | 17.4 s | 124 MB | 18.6 s | 18.6 s | 72 MB |
+| 100,000 | **@faber-eng/xlsx-tools** | 1.98 s | 2.03 s | 114 MB | 2.64 s | 2.61 s | 70 MB |
+| 100,000 | `xlsx-js-style` (SheetJS with styles) | 7.47 s | 7.55 s | 317 MB | 5.39 s | 5.45 s | 454 MB |
+| 100,000 | `exceljs` streaming writer | 2.81 s | 2.87 s | 150 MB | 3.01 s | 3.03 s | 127 MB |
+| 1,000,000 | **@faber-eng/xlsx-tools** | 15.5 s | 15.5 s | 125 MB | 17.6 s | 17.6 s | 71 MB |
 | 1,000,000 | `xlsx-js-style` (SheetJS with styles) | out of memory at 2 GB | | | out of memory at 2 GB | | |
-| 1,000,000 | `exceljs` streaming writer | 17.0 s | 17.1 s | 448 MB | 18.6 s | 18.5 s | 574 MB |
+| 1,000,000 | `exceljs` streaming writer | 17.1 s | 17.2 s | 457 MB | 17.5 s | 17.6 s | 572 MB |
 
-For 1,000,000 rows, this library and the `exceljs` streaming writer use about the same time and CPU time. With Node.js and no styles, the CPU time is 13.2 s against 13.3 s. The difference is in the memory: the peak RSS is 125 MB against 417 MB. With Bun it is 71 MB against 545 MB.
+For 1,000,000 rows, this library and the `exceljs` streaming writer use about the same time and CPU time. With Node.js and no styles, the CPU time is 12.0 s against 12.0 s. The difference is in the memory: the peak RSS is 123 MB against 417 MB. With Bun it is 69 MB against 545 MB.
 
 ### Compression and the event loop
 
 By default, `createXlsxWriter` compresses each chunk of the sheet on the main thread. A chunk of 64 KiB takes about 5 ms, and the event loop cannot do other work in that time. This is the best choice for scripts and for a process that runs one export at a time. It also uses the least CPU time.
 
-Set `backgroundCompression: true` to compress in a zlib stream. The work then runs in the thread pool of libuv. The event loop stays free for other work, for example the requests of a server. Use it for a server where many exports run in one process. Use it when the delay of the event loop is important. On Node.js, the delay of the event loop is about 4 times lower with 4 exports at the same time. The p99 is 36 ms, and 153 ms with the default. The option has costs:
+Set `backgroundCompression: true` to compress in a zlib stream. The work then runs in the thread pool of libuv. The event loop stays free for other work, for example the requests of a server. Use it for a server where many exports run in one process. Use it when the delay of the event loop is important. On Node.js, the delay of the event loop is about 4 times lower with 4 exports at the same time. The p99 is 36 ms, and 158 ms with the default. The option has costs:
 
-- The CPU time is higher when the process has 2 or more CPUs. On the bench box with 2 CPUs, it was 33% to 42% more than the default. With 1 CPU, there was no extra cost.
+- The CPU time is higher when the process has 2 or more CPUs. With 2 CPUs, it was 33% to 42% more than the default. With 1 CPU, there was no extra cost.
 - On Bun, there is no gain.
 - The file is about 6% smaller, because the stream has no flush after each chunk. The bytes of the file are different.
 
@@ -1581,12 +1581,12 @@ Input with shared strings:
 
 | Rows | Runner | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| 100,000 | `readRows` (this library) | 1.72 s | 1.80 s | 95 MB | 1.54 s | 1.57 s | 78 MB |
-| 100,000 | `exceljs` streaming reader | 7.15 s | 7.27 s | 153 MB | 6.30 s | 6.24 s | 157 MB |
-| 100,000 | `exceljs` `readFile` | 9.21 s | 9.11 s | 369 MB | 7.56 s | 7.63 s | 469 MB |
-| 100,000 | SheetJS `readFile` | 7.30 s | 7.40 s | 270 MB | 5.96 s | 6.03 s | 433 MB |
-| 1,000,000 | `readRows` (this library) | 12.1 s | 12.1 s | 158 MB | 10.0 s | 9.91 s | 184 MB |
-| 1,000,000 | `exceljs` streaming reader | 61.0 s | 61.3 s | 411 MB | 49.5 s | 49.3 s | 613 MB |
+| 100,000 | `readRows` (this library) | 1.60 s | 1.67 s | 91 MB | 1.32 s | 1.35 s | 74 MB |
+| 100,000 | `exceljs` streaming reader | 6.36 s | 6.43 s | 152 MB | 5.83 s | 5.73 s | 157 MB |
+| 100,000 | `exceljs` `readFile` | 8.46 s | 8.55 s | 365 MB | 6.75 s | 6.81 s | 472 MB |
+| 100,000 | SheetJS `readFile` | 6.87 s | 6.97 s | 275 MB | 5.66 s | 5.71 s | 434 MB |
+| 1,000,000 | `readRows` (this library) | 11.6 s | 11.6 s | 154 MB | 8.00 s | 8.03 s | 177 MB |
+| 1,000,000 | `exceljs` streaming reader | 51.4 s | 51.5 s | 411 MB | 43.2 s | 43.3 s | 628 MB |
 | 1,000,000 | `exceljs` `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
 | 1,000,000 | SheetJS `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
 
@@ -1594,12 +1594,12 @@ Input without shared strings:
 
 | Rows | Runner | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| 100,000 | `readRows` (this library) | 1.81 s | 1.88 s | 86 MB | 1.59 s | 1.62 s | 67 MB |
-| 100,000 | `exceljs` streaming reader | 7.35 s | 7.40 s | 119 MB | 7.04 s | 7.08 s | 106 MB |
-| 100,000 | `exceljs` `readFile` | 8.51 s | 8.61 s | 393 MB | 7.36 s | 7.41 s | 457 MB |
-| 100,000 | SheetJS `readFile` | 7.70 s | 7.76 s | 302 MB | 7.06 s | 7.20 s | 491 MB |
-| 1,000,000 | `readRows` (this library) | 11.8 s | 11.9 s | 102 MB | 11.1 s | 11.0 s | 69 MB |
-| 1,000,000 | `exceljs` streaming reader | 62.5 s | 62.5 s | 125 MB | 65.3 s | 64.5 s | 106 MB |
+| 100,000 | `readRows` (this library) | 1.62 s | 1.68 s | 83 MB | 1.34 s | 1.37 s | 65 MB |
+| 100,000 | `exceljs` streaming reader | 7.46 s | 7.58 s | 119 MB | 6.67 s | 6.68 s | 105 MB |
+| 100,000 | `exceljs` `readFile` | 8.35 s | 8.45 s | 402 MB | 6.56 s | 6.65 s | 455 MB |
+| 100,000 | SheetJS `readFile` | 7.33 s | 7.33 s | 301 MB | 6.41 s | 6.48 s | 493 MB |
+| 1,000,000 | `readRows` (this library) | 12.3 s | 12.3 s | 99 MB | 9.99 s | 10.0 s | 67 MB |
+| 1,000,000 | `exceljs` streaming reader | 62.0 s | 61.8 s | 122 MB | 56.8 s | 56.8 s | 105 MB |
 | 1,000,000 | `exceljs` `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
 | 1,000,000 | SheetJS `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
 
@@ -1611,20 +1611,20 @@ An `.xls` sheet has 65,536 rows, so the large case has 16 sheets (1,048,576 rows
 
 | Input | Runner | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| 1 sheet | `openWorkbook` and `rows` (this library) | 0.75 s | 0.81 s | 82 MB | 0.48 s | 0.51 s | 62 MB |
-| 1 sheet | SheetJS `readFile` | 4.12 s | 4.25 s | 336 MB | 2.72 s | 2.76 s | 226 MB |
-| 1 sheet | SheetJS with `dense: true` | 2.52 s | 2.62 s | 308 MB | 1.85 s | 1.88 s | 198 MB |
-| 16 sheets | `openWorkbook` and `rows` (this library) | 2.90 s | 2.95 s | 100 MB | 2.10 s | 2.16 s | 73 MB |
-| 16 sheets | SheetJS `readFile` | out of memory at 2 GB | | | 48.1 s | 48.2 s | 1,665 MB |
-| 16 sheets | SheetJS with `dense: true` | out of memory at 2 GB | | | 33.7 s | 33.6 s | 1,636 MB |
+| 1 sheet | `openWorkbook` and `rows` (this library) | 0.47 s | 0.54 s | 80 MB | 0.40 s | 0.45 s | 62 MB |
+| 1 sheet | SheetJS `readFile` | 3.95 s | 4.01 s | 337 MB | 2.78 s | 2.82 s | 228 MB |
+| 1 sheet | SheetJS with `dense: true` | 2.51 s | 2.61 s | 309 MB | 1.74 s | 1.79 s | 192 MB |
+| 16 sheets | `openWorkbook` and `rows` (this library) | 2.99 s | 3.05 s | 99 MB | 2.05 s | 2.07 s | 69 MB |
+| 16 sheets | SheetJS `readFile` | out of memory at 2 GB | | | 45.4 s | 45.3 s | 1,358 MB |
+| 16 sheets | SheetJS with `dense: true` | out of memory at 2 GB | | | 33.5 s | 33.7 s | 1,576 MB |
 
 An `.xls` file with shared strings (one sheet of 65,536 rows):
 
 | Runner | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|
-| `openWorkbook` and `rows` (this library) | 0.60 s | 0.66 s | 87 MB | 0.58 s | 0.56 s | 73 MB |
-| SheetJS `readFile` | 6.45 s | 6.55 s | 348 MB | 3.00 s | 3.07 s | 248 MB |
-| SheetJS with `dense: true` | 4.72 s | 4.91 s | 328 MB | 2.04 s | 2.08 s | 225 MB |
+| `openWorkbook` and `rows` (this library) | 0.47 s | 0.55 s | 86 MB | 0.59 s | 0.62 s | 70 MB |
+| SheetJS `readFile` | 5.86 s | 5.95 s | 349 MB | 3.16 s | 3.20 s | 248 MB |
+| SheetJS with `dense: true` | 4.50 s | 4.60 s | 325 MB | 2.06 s | 2.10 s | 226 MB |
 
 #### Read speed of HTML and SpreadsheetML
 
@@ -1632,10 +1632,10 @@ The input has 1,048,576 rows of 10 cells (text, numbers, a date and a boolean).
 
 | Format | Runner | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| HTML | `readRows` (this library) | 20.9 s | 20.9 s | 98 MB | 17.9 s | 17.9 s | 71 MB |
+| HTML | `readRows` (this library) | 20.4 s | 20.4 s | 97 MB | 17.8 s | 17.5 s | 71 MB |
 | HTML | SheetJS `readFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
-| HTML | SheetJS with `dense: true` | out of memory at 2 GB | | | timed out at 600 s | | |
-| SpreadsheetML | `readRows` (this library) | 24.4 s | 24.4 s | 98 MB | 20.3 s | 20.3 s | 67 MB |
+| HTML | SheetJS with `dense: true` | out of memory at 2 GB | | | out of memory at 2 GB | | |
+| SpreadsheetML | `readRows` (this library) | 23.4 s | 23.3 s | 97 MB | 19.2 s | 19.0 s | 69 MB |
 | SpreadsheetML | SheetJS `readFile` | string length error | | | out of memory at 2 GB | | |
 | SpreadsheetML | SheetJS with `dense: true` | string length error | | | timed out at 600 s | | |
 
@@ -1647,12 +1647,12 @@ The reader gives the formula text and the result of each formula cell with `form
 
 | Rows | Action | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| 100,000 | Write | 3.16 s | 3.25 s | 122 MB | 2.65 s | 2.69 s | 74 MB |
-| 100,000 | Read, plain formulas | 2.05 s | 2.03 s | 86 MB | 1.60 s | 1.63 s | 70 MB |
-| 100,000 | Read, shared formulas | 2.12 s | 2.17 s | 90 MB | 1.81 s | 1.84 s | 69 MB |
-| 1,000,000 | Write | 26.1 s | 26.1 s | 124 MB | 21.0 s | 21.0 s | 76 MB |
-| 1,000,000 | Read, plain formulas | 14.2 s | 14.3 s | 100 MB | 10.4 s | 10.4 s | 70 MB |
-| 1,000,000 | Read, shared formulas | 15.3 s | 15.4 s | 108 MB | 12.0 s | 12.0 s | 69 MB |
+| 100,000 | Write | 2.67 s | 2.74 s | 118 MB | 2.95 s | 2.96 s | 70 MB |
+| 100,000 | Read, plain formulas | 1.69 s | 1.79 s | 82 MB | 1.48 s | 1.49 s | 67 MB |
+| 100,000 | Read, shared formulas | 1.84 s | 1.89 s | 86 MB | 1.75 s | 1.77 s | 67 MB |
+| 1,000,000 | Write | 25.4 s | 25.3 s | 125 MB | 22.6 s | 22.6 s | 70 MB |
+| 1,000,000 | Read, plain formulas | 13.4 s | 13.4 s | 98 MB | 11.1 s | 11.1 s | 67 MB |
+| 1,000,000 | Read, shared formulas | 14.0 s | 14.1 s | 104 MB | 13.2 s | 13.3 s | 67 MB |
 
 ### Convert speed
 
@@ -1660,18 +1660,18 @@ The input has 5 columns. The script is [`bench/compare/convert.js`](https://gith
 
 | Conversion | Rows | Library | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|---|
-| `.xlsx` to CSV | 100,000 | **@faber-eng/xlsx-tools** | 1.98 s | 2.04 s | 103 MB | 1.86 s | 1.90 s | 71 MB |
-| `.xlsx` to CSV | 100,000 | SheetJS `readFile` and `sheet_to_csv` | 7.45 s | 7.57 s | 302 MB | 6.41 s | 6.46 s | 468 MB |
-| `.xlsx` to CSV | 1,000,000 | **@faber-eng/xlsx-tools** | 15.8 s | 15.9 s | 108 MB | 13.6 s | 13.6 s | 75 MB |
-| `.xlsx` to CSV | 1,000,000 | SheetJS `readFile` and `sheet_to_csv` | 129.9 s | 127.8 s | 1,568 MB | out of memory at 2 GB | | |
-| CSV to `.xlsx` | 100,000 | **@faber-eng/xlsx-tools** | 1.97 s | 2.07 s | 113 MB | 1.68 s | 1.69 s | 72 MB |
-| CSV to `.xlsx` | 100,000 | SheetJS `readFile` and `writeFile` | 5.95 s | 6.14 s | 366 MB | 4.73 s | 4.79 s | 439 MB |
-| CSV to `.xlsx` | 1,000,000 | **@faber-eng/xlsx-tools** | 14.2 s | 14.2 s | 116 MB | 13.2 s | 13.3 s | 72 MB |
+| `.xlsx` to CSV | 100,000 | **@faber-eng/xlsx-tools** | 1.94 s | 2.03 s | 101 MB | 2.12 s | 2.15 s | 69 MB |
+| `.xlsx` to CSV | 100,000 | SheetJS `readFile` and `sheet_to_csv` | 6.92 s | 7.07 s | 304 MB | 6.82 s | 6.88 s | 503 MB |
+| `.xlsx` to CSV | 1,000,000 | **@faber-eng/xlsx-tools** | 14.8 s | 14.9 s | 107 MB | 15.2 s | 15.2 s | 71 MB |
+| `.xlsx` to CSV | 1,000,000 | SheetJS `readFile` and `sheet_to_csv` | 105.6 s | 105.8 s | 1,563 MB | out of memory at 2 GB | | |
+| CSV to `.xlsx` | 100,000 | **@faber-eng/xlsx-tools** | 1.80 s | 1.87 s | 112 MB | 1.93 s | 1.96 s | 71 MB |
+| CSV to `.xlsx` | 100,000 | SheetJS `readFile` and `writeFile` | 5.54 s | 5.71 s | 368 MB | 5.11 s | 5.17 s | 440 MB |
+| CSV to `.xlsx` | 1,000,000 | **@faber-eng/xlsx-tools** | 13.2 s | 13.3 s | 117 MB | 13.7 s | 13.7 s | 70 MB |
 | CSV to `.xlsx` | 1,000,000 | SheetJS `readFile` and `writeFile` | out of memory at 2 GB | | | out of memory at 2 GB | | |
-| `.xlsx` to NDJSON | 100,000 | **@faber-eng/xlsx-tools** | 2.19 s | 2.25 s | 103 MB | 1.90 s | 1.93 s | 71 MB |
-| `.xlsx` to NDJSON | 1,000,000 | **@faber-eng/xlsx-tools** | 17.5 s | 18.2 s | 107 MB | 16.1 s | 16.1 s | 72 MB |
-| NDJSON to `.xlsx` | 100,000 | **@faber-eng/xlsx-tools** | 2.23 s | 2.30 s | 111 MB | 2.04 s | 2.08 s | 71 MB |
-| NDJSON to `.xlsx` | 1,000,000 | **@faber-eng/xlsx-tools** | 17.0 s | 17.1 s | 113 MB | 15.1 s | 15.1 s | 71 MB |
+| `.xlsx` to NDJSON | 100,000 | **@faber-eng/xlsx-tools** | 2.21 s | 2.28 s | 102 MB | 2.07 s | 2.10 s | 69 MB |
+| `.xlsx` to NDJSON | 1,000,000 | **@faber-eng/xlsx-tools** | 15.9 s | 15.9 s | 106 MB | 16.9 s | 17.0 s | 70 MB |
+| NDJSON to `.xlsx` | 100,000 | **@faber-eng/xlsx-tools** | 2.04 s | 2.11 s | 112 MB | 2.03 s | 2.06 s | 70 MB |
+| NDJSON to `.xlsx` | 1,000,000 | **@faber-eng/xlsx-tools** | 15.0 s | 15.1 s | 114 MB | 16.6 s | 16.5 s | 69 MB |
 
 The memory test ([`test/convert-memory.test.ts`](https://github.com/faber-eng/xlsx-tools/blob/main/test/convert-memory.test.ts)) converts 200,000 rows in each of the 4 directions with `--max-old-space-size=48`, with a fast and with a slow destination. The heap after a full garbage collection stays between 6 and 8 MB from the first sample to the last. In the test with a slow destination, the destination stops for 400 ms, and the source produces at most 500 more rows in this time.
 
@@ -1681,10 +1681,10 @@ The memory test ([`test/convert-memory.test.ts`](https://github.com/faber-eng/xl
 
 | Rows | File | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| 100,000 | Without pictures | 0.74 s | 1.01 s | 134 MB | 0.82 s | 1.02 s | 128 MB |
-| 100,000 | With pictures | 5.53 s | 6.06 s | 166 MB | 3.14 s | 3.33 s | 145 MB |
-| 1,000,000 | Without pictures | 5.83 s | 5.96 s | 149 MB | 5.24 s | 5.47 s | 153 MB |
-| 1,000,000 | With pictures | 20.1 s | 20.2 s | 183 MB | 13.9 s | 14.1 s | 179 MB |
+| 100,000 | Without pictures | 0.81 s | 1.00 s | 142 MB | 0.96 s | 1.11 s | 126 MB |
+| 100,000 | With pictures | 4.92 s | 5.16 s | 164 MB | 3.67 s | 3.91 s | 141 MB |
+| 1,000,000 | Without pictures | 5.49 s | 5.73 s | 150 MB | 5.26 s | 5.43 s | 154 MB |
+| 1,000,000 | With pictures | 18.5 s | 18.7 s | 184 MB | 15.3 s | 14.8 s | 176 MB |
 
 The memory test writes 200,000 rows with 20,000 pictures with a heap limit of 48 MB.
 
@@ -1692,10 +1692,10 @@ The memory test writes 200,000 rows with 20,000 pictures with a heap limit of 48
 
 | Rows | File | Node.js time | CPU | Peak RSS | Bun time | CPU | Peak RSS |
 |---|---|---|---|---|---|---|---|
-| 100,000 | Without charts | 1.31 s | 1.54 s | 111 MB | 1.05 s | 1.22 s | 71 MB |
-| 100,000 | With 4 charts | 1.08 s | 1.33 s | 112 MB | 1.06 s | 1.23 s | 72 MB |
-| 1,000,000 | Without charts | 9.07 s | 9.29 s | 120 MB | 8.66 s | 8.86 s | 72 MB |
-| 1,000,000 | With 4 charts | 8.98 s | 9.26 s | 123 MB | 8.99 s | 9.21 s | 71 MB |
+| 100,000 | Without charts | 1.12 s | 1.26 s | 112 MB | 1.25 s | 1.40 s | 68 MB |
+| 100,000 | With 4 charts | 1.02 s | 1.19 s | 114 MB | 1.26 s | 1.38 s | 68 MB |
+| 1,000,000 | Without charts | 8.28 s | 8.46 s | 123 MB | 9.35 s | 9.48 s | 68 MB |
+| 1,000,000 | With 4 charts | 8.28 s | 8.46 s | 119 MB | 9.27 s | 9.43 s | 68 MB |
 
 The charts add no time and no memory that the run can measure. A test with 1,000,000 rows and 4 charts runs with a 48 MB heap.
 

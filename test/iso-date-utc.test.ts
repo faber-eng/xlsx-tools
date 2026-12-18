@@ -80,3 +80,28 @@ test('a conversion refuses the sheetState option', async () => {
     const output = new CollectingWritable()
     await assert.rejects(csvToXlsx(Buffer.from('a\n1\n'), output, { sheetState: 'hidden' } as never), { code: 'BAD_OPTION' })
 })
+
+test('the reader keeps ISO years 0 to 99 and dates before 1900, and the writer keeps them as text', () => {
+    assert.equal(parseIsoDate('0050-06-01', 'utc')?.toISOString(), '0050-06-01T00:00:00.000Z')
+    assert.equal(parseIsoDate('0050-06-01T00:00:00Z', 'utc')?.toISOString(), '0050-06-01T00:00:00.000Z')
+    assert.equal(parseIsoDate('0099-12-31T10:00:00Z', 'utc')?.toISOString(), '0099-12-31T10:00:00.000Z')
+    assert.equal(parseIsoDate('1899-12-31T23:59:59Z', 'utc')?.toISOString(), '1899-12-31T23:59:59.000Z')
+    assert.equal(parseIsoDate('1899-12-31T23:00:00-01:00', 'utc')?.toISOString(), '1900-01-01T00:00:00.000Z')
+    assert.equal(parseIsoDate('0004-02-29', 'utc')?.toISOString(), '0004-02-29T00:00:00.000Z')
+    assert.equal(parseIsoDate('0003-02-29', 'utc'), undefined)
+    assert.equal(parseIsoDate('2026-12-05T25:00:00', 'utc')?.toISOString(), '2026-12-06T01:00:00.000Z')
+    const local = parseIsoDate('0050-06-01T10:30:00', 'local') as Date
+    assert.deepEqual([local.getFullYear(), local.getMonth(), local.getDate(), local.getHours(), local.getMinutes()], [50, 5, 1, 10, 30])
+    for (const text of ['0050-06-01', '0099-12-31T10:00:00Z', '1899-12-31', '1900-01-01']) {
+        assert.equal(parseDateText(text), undefined, text)
+    }
+    assert.notEqual(parseDateText('1900-03-01'), undefined)
+})
+
+test('csvToXlsx and the reader keep a date text before 1900 as text', async () => {
+    const sink = new CollectingWritable()
+    await csvToXlsx(Buffer.from('v\n0050-06-01\n0099-12-31T10:00:00Z\n1899-12-31\n'), sink)
+    const values: unknown[] = []
+    for await (const row of readRows(sink.bytes, { dateTimeZone: 'utc' })) values.push(row.values[0])
+    assert.deepEqual(values, ['v', '0050-06-01', '0099-12-31T10:00:00Z', '1899-12-31'])
+})

@@ -13,6 +13,7 @@ Write, read and convert Excel files in Node.js and Bun, with flat memory for any
 | Write | Makes `.xlsx` files from HTML tables, rows or objects. It writes one row batch at a time with flat memory. | `createXlsxWriter`, `convert` |
 | Read | Reads `.xlsx`, `.xls`, and the HTML, XML and text files with an `.xls` name, also in Shift_JIS, GBK, Big5, EUC-KR, ISO-8859-2, ISO-8859-15, KOI8-R and other encodings. It gives one row at a time. | `readRows`, `readObjects`, `openWorkbook` |
 | Convert | Streams a workbook file to CSV, JSON or NDJSON. Streams CSV or JSON to `.xlsx`. Copies one sheet of any workbook file to `.xlsx`. | `xlsxToCsv`, `xlsxToJson`, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx` |
+| Write CSV | Streams rows to a CSV file or a `Writable` with flat memory. It follows RFC 4180, writes the UTF-8 byte order mark and guards against CSV injection. | `createCsvWriter` |
 | Command line | Converts files and lists the sheets of a file in a terminal. You write no code. | `xlsx-tools convert`, `xlsx-tools sheets` |
 
 ## Supported formats
@@ -659,6 +660,30 @@ The file has no cached chart values. Excel, LibreOffice and Google Sheets read t
 - A chart is one more zip entry. See [Limits](#limits).
 - This version has no percent stacked, area, scatter or doughnut charts. It has no second axis, axis limits, trend lines, 3D, colors for single points, charts on their own sheet or cached values.
 
+### Write a CSV file
+
+`createCsvWriter` writes rows to a CSV file or to a `Writable`, for example an HTTP response. It writes each row at once, so memory stays flat for any number of rows.
+
+```ts
+import { createCsvWriter } from '@faber-eng/xlsx-tools'
+
+const writer = createCsvWriter('customers.csv')
+await writer.addRow(['ID', 'Name', 'Joined'])
+for (const customer of customers) {
+    await writer.addRow([customer.id, customer.name, customer.joined])
+}
+const result = await writer.end()
+console.log(result.rows, result.bytes)
+```
+
+- `await` each call. The promise waits for the output when the output is slow. Without `await`, your rows wait in memory.
+- A value can be a string, a number, a bigint, a boolean, a `Date`, `null` or `undefined`. The text of a value is the same as in `xlsxToCsv`. See [From .xlsx to CSV](#from-xlsx-to-csv). `null` and `undefined` are empty fields. `NaN` and `Infinity` are the text `NaN` and `Infinity`. An invalid `Date` is an empty field. Any other value causes a `ConvertError` with the code `BAD_VALUE`.
+- A field has quotes when it contains the delimiter, `"`, CR or LF, or has a space at the start or at the end. A `"` becomes `""`.
+- `escapeFormulas` is on by default. A text that starts with `=`, `+`, `-`, `@`, a tab or a CR gets a `'` at the start. Numbers, bigints, booleans and dates are not changed, so the number `-5` stays `-5`. Set `escapeFormulas: false` when the text does not come from users and you need the exact text.
+- A row has 16,384 fields at most. A longer row causes a `ConvertError` with the code `TOO_MANY_FIELDS`.
+- After `end()`, after `abort()` and after an error, each call rejects. After an error, the writer removes the partial file or destroys the output stream.
+- Call `abort(error)` when your own code fails. It removes the partial file, or destroys the output stream with the error. After `end()`, `abort()` does nothing, so the complete file stays.
+
 ### Read files
 
 The reader streams an `.xlsx` file, an `.xls` file, an HTML table file, a SpreadsheetML 2003 file or a tab-separated text file. It gives one row at a time. Memory does not grow with the number of rows.
@@ -1033,6 +1058,7 @@ The options and the exit codes are in [Command line options](#command-line-optio
 | `readRows`, `readObjects`, `openWorkbook` | Function | Read a workbook file row by row. | [Read files](#read-files) |
 | `ReadStream`, `ToArrayOptions` | Type | The result of `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()`. It is async-iterable and has `toArray({ maxRows })`. | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | `xlsxToCsv`, `xlsxToJson`, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx` | Function | Convert files with streams. | [Convert files](#convert-files) |
+| `createCsvWriter` | Function | Makes a writer for one CSV file. It writes rows in parts. | [createCsvWriter](#createcsvwriteroutput-options) |
 | `XlsxReadError`, `ConvertError`, `ImageError`, `ChartError`, `SheetRowLimitError`, `WorkbookLimitError` | Class | The errors of the library. | [Errors](#errors) |
 | `EXCEL_MAX_ROWS` | Constant | 1,048,576, the number of rows in one sheet. | [Limits](#limits) |
 | `XlsxTools` (default export), `TableToXlsx` | Class | The class with the functions for small tables. `TableToXlsx` is the old name. | [Other ways to import](#other-ways-to-import) |
@@ -1209,6 +1235,32 @@ await XlsxTools.convert(html, 'report.xlsx')
 | `offsetX`, `offsetY` | The distance from the top left corner of the cell, in pixels. For `addImage` only. |
 | `alt` | The alternative text of the picture. |
 
+### `createCsvWriter(output, options?)`
+
+```ts
+createCsvWriter(output: string | Writable, options?: CsvWriterOptions): CsvWriter
+```
+
+`output` is a file path or a `Writable`. The writer opens the output at once.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `delimiter` | `,` | One character. It cannot be `"`, CR or LF. A bad value is a `ConvertError` with the code `BAD_OPTION`. |
+| `bom` | `true` | Writes the UTF-8 byte order mark first, so that Excel opens the file as UTF-8. |
+| `escapeFormulas` | `true` | Puts a `'` before a text that starts with `=`, `+`, `-`, `@`, a tab or a CR. Numbers are not changed. |
+| `lineEnding` | `'\r\n'` | `'\r\n'` (RFC 4180) or `'\n'`. Any other value is a `ConvertError` with the code `BAD_OPTION`. |
+| `dateTimeZone` | `'local'` | `'local'` or `'utc'`. The time zone that gives the date and the time of a `Date`. |
+
+The methods:
+
+| Method | What it does |
+|---|---|
+| `addRow(values)` | Writes one row. The values are `string`, `number`, `bigint`, `boolean`, `Date`, `null` or `undefined`. |
+| `addRows(rows)` | Writes the rows of an array, in order. |
+| `end()` | Completes the file. Returns `{ rows, bytes }`. `bytes` counts the byte order mark. |
+| `abort(error?)` | Stops the export. Removes the partial file, or destroys the stream with `error`. |
+| `rowCount` | The number of rows that the writer wrote so far. |
+
 ### Read options
 
 | Option | Default | Meaning |
@@ -1371,6 +1423,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | **Writer** | | | |
 | Rows in each sheet, with the header | 1,048,576 | `maxRows` (lower only) | `SheetRowLimitError` |
 | Columns in a row | 16,384 | fixed | A `colspan` stops at the last column. A cell after it causes an `Error`. |
+| Fields in a row of `createCsvWriter` | 16,384 | fixed | `ConvertError` `TOO_MANY_FIELDS` |
 | Text in a cell | 32,767 characters | fixed | The writer keeps the first 32,767 characters, also while it reads the HTML. |
 | Different cell styles in a file | 65,490 | fixed | `Error` |
 | Number format | 255 characters | fixed | `Error` |

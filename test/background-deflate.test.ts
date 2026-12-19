@@ -40,6 +40,7 @@ interface QueueWatch {
     stop: () => void
 }
 
+// arrayBuffers counts buffers that are freed but not collected, and a Bun run on Linux showed 322 MB there from earlier tests of the same process. So the sample follows a forced collection.
 // A mock of node:test keeps every argument, so these tests patch the method and restore it themselves.
 function watchQueue(): QueueWatch {
     const watch: QueueWatch = { largestQueue: 0, largestBuffers: 0, calls: 0, entries: [], stop: () => undefined }
@@ -322,13 +323,11 @@ test('the size limit of an entry stops the writer before more data is queued', a
 test('a slow output with back pressure stays bounded and finishes', async () => {
     let largest = 0
     let written = 0
-    let largestBuffers = 0
     const slow = new Writable({
         highWaterMark: 4096,
         write(chunk, _encoding, callback) {
             written += chunk.length
             largest = Math.max(largest, slow.writableLength)
-            largestBuffers = Math.max(largestBuffers, process.memoryUsage().arrayBuffers)
             setTimeout(callback, 1)
         }
     })
@@ -342,7 +341,7 @@ test('a slow output with back pressure stays bounded and finishes', async () => 
     assert.ok(written > 500000)
     assert.ok(largest < 8 * MEGABYTE, `the output queue reached ${largest} bytes`)
     assert.ok(watch.largestQueue <= 512 * 1024, `the queue reached ${watch.largestQueue} bytes`)
-    assert.ok(largestBuffers < 48 * MEGABYTE, `external buffers reached ${largestBuffers} bytes`)
+    assert.ok(watch.largestBuffers < 48 * MEGABYTE, `external buffers reached ${watch.largestBuffers} bytes`)
     assert.ok(process.memoryUsage().heapUsed - before < 64 * MEGABYTE)
 })
 

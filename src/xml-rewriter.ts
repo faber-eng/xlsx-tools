@@ -4,7 +4,7 @@ import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlScanner } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const XML_OUTPUT_BUFFER_CHARS = 65536
-const MAX_HELD_CHARS = 4 * MAX_XML_TOKEN_CHARS
+export const MAX_HELD_CHARS = 4 * MAX_XML_TOKEN_CHARS
 
 const SLASH = 47
 const SPACE = 32
@@ -305,7 +305,7 @@ export class XmlRewriter {
     private maxChars = MAX_XML_TOKEN_CHARS
     readonly events: { wantsText: boolean, pauseRequested: boolean, open(name: string, attributes: XmlAttributes): void, text(text: string): void, close(name: string): void }
 
-    constructor(private readonly handler: XmlRewriteHandler, partName: string) {
+    constructor(private readonly handler: XmlRewriteHandler, partName: string, private readonly maxHeldChars = MAX_HELD_CHARS) {
         const self = this
         this.events = {
             wantsText: handler.wantsText === true,
@@ -320,6 +320,10 @@ export class XmlRewriter {
 
     get paused(): boolean {
         return this.scanner.paused
+    }
+
+    get windowLength(): number {
+        return this.window.length
     }
 
     get outputLength(): number {
@@ -359,9 +363,16 @@ export class XmlRewriter {
         } else if (this.heldTag === undefined) {
             this.copyTo(this.holdOffset >= 0 ? this.holdOffset : this.scanner.pendingStart)
         }
+        if (this.heldTag !== undefined) this.checkHeldLength(this.window.length)
         this.window = this.window.substring(this.cursor)
         this.windowStart += this.cursor
         this.cursor = 0
+    }
+
+    private checkHeldLength(windowEnd: number): void {
+        if (windowEnd - this.cursor > this.maxHeldChars) {
+            throw new XlsxReadError('LIMIT', `The XML has more than ${this.maxHeldChars} characters after a held tag`)
+        }
     }
 
     private copyTo(offset: number): void {
@@ -399,6 +410,7 @@ export class XmlRewriter {
             this.dropDepth++
             return
         }
+        if (this.heldTag !== undefined) this.checkHeldLength(this.scanner.tokenStart - this.windowStart)
         const edit = this.edit
         edit.reset(true)
         this.handler.open?.(name, attributes, edit)
@@ -489,6 +501,7 @@ export class XmlRewriter {
             if (this.dropDepth === 0) this.endDrop(name)
             return
         }
+        if (this.heldTag !== undefined) this.checkHeldLength(this.scanner.tokenStart - this.windowStart)
         const edit = this.edit
         edit.reset(false)
         this.handler.close?.(name, edit)
@@ -570,9 +583,10 @@ export async function rewriteXml(
     chunks: AsyncIterable<Uint8Array>,
     handler: XmlRewriteHandler,
     partName: string,
-    write: (bytes: Uint8Array) => void | Promise<void>
+    write: (bytes: Uint8Array) => void | Promise<void>,
+    maxHeldChars = MAX_HELD_CHARS
 ): Promise<void> {
-    const rewriter = new XmlRewriter(handler, partName)
+    const rewriter = new XmlRewriter(handler, partName, maxHeldChars)
     const decoder = new StringDecoder('utf8')
     const flush = async (force: boolean): Promise<void> => {
         if (rewriter.outputLength >= XML_OUTPUT_BUFFER_CHARS || (force && rewriter.outputLength > 0)) {

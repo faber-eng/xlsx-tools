@@ -78,7 +78,8 @@ const CASES: { kind: HostileKind, label: string, firstRow: number, rowsInFile: n
     { kind: 'rowsAbove', label: '500,000 rows above the area stream through', firstRow: 500001, rowsInFile: 500000 + filledRows + 1, maxLiveMB: 12 },
     { kind: 'parts', label: '19,996 parts copy as raw bytes', firstRow: 5, rowsInFile: filledRows, maxLiveMB: 30 },
     { kind: 'names', label: '100,000 defined names stream through the workbook rewrite', firstRow: 5, rowsInFile: filledRows, maxLiveMB: 12 },
-    { kind: 'masters', label: '60,000 open shared formula masters unshare', firstRow: 60001, rowsInFile: 60000 + filledRows + 60000, maxLiveMB: 42 }
+    { kind: 'masters', label: '60,000 open shared formula masters unshare', firstRow: 60001, rowsInFile: 60000 + filledRows + 60000, maxLiveMB: 42 },
+    { kind: 'smallComments', label: '100,000 formula cells with a comment and a processing instruction before the formula', firstRow: 100001, rowsInFile: 100000 + filledRows, maxLiveMB: 12 }
 ]
 
 for (const item of CASES) {
@@ -99,6 +100,17 @@ test(`a template row of 16,384 cells with long formulas is a LIMIT error with a 
     assert.equal(result.error.name, 'XlsxReadError')
     assert.equal(result.error.code, 'LIMIT')
     assert.ok(result.error.message.includes('area row has more than 1048576 characters'), result.error.message)
+    assert.ok(result.peakHeapMB < 30, `peak heap ${result.peakHeapMB} MB`)
+    assert.deepEqual(temporary, [])
+})
+
+test(`30 MB of comments after a held cell tag is a LIMIT error with a ${heapLimitMB} MB heap limit`, () => {
+    assert.equal(HOSTILE_SIZES.heldComments, 30 * 1048576)
+    const { result, temporary } = runChild('heldComments')
+    assert.ok(result.error, 'no error')
+    assert.equal(result.error.name, 'XlsxReadError')
+    assert.equal(result.error.code, 'LIMIT')
+    assert.ok(result.error.message.includes('more than 4194304 characters after a held tag'), result.error.message)
     assert.ok(result.peakHeapMB < 30, `peak heap ${result.peakHeapMB} MB`)
     assert.deepEqual(temporary, [])
 })

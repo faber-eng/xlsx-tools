@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { CT, MAIN_NS, REL_NS } from './build-template'
 
-export type HostileKind = 'strings' | 'rowsAbove' | 'parts' | 'names' | 'masters' | 'wideRow'
+export type HostileKind = 'strings' | 'rowsAbove' | 'parts' | 'names' | 'masters' | 'wideRow' | 'heldComments' | 'smallComments'
 
 export const HOSTILE_SIZES: Record<HostileKind, number> = {
     strings: 1000000,
@@ -10,7 +10,9 @@ export const HOSTILE_SIZES: Record<HostileKind, number> = {
     parts: 19990,
     names: 100000,
     masters: 60000,
-    wideRow: 16384
+    wideRow: 16384,
+    heldComments: 30 * 1048576,
+    smallComments: 100000
 }
 
 interface Part {
@@ -147,6 +149,31 @@ function* mastersSheet(masterCount: number): Iterable<string> {
     yield SHEET_TAIL
 }
 
+function* heldCommentsSheet(commentChars: number): Iterable<string> {
+    const comment = '<!--' + 'x'.repeat(1000) + '-->'
+    yield SHEET_HEAD
+    yield '<row r="1"><c r="B1" t="str">'
+    for (let written = 0; written < commentChars; written += comment.length * 100) yield comment.repeat(100)
+    yield '<f>A5</f><v>old</v></c></row>'
+    yield areaRow(5)
+    yield SHEET_TAIL
+}
+
+function* smallCommentsSheet(rowCount: number): Iterable<string> {
+    yield SHEET_HEAD
+    let text = ''
+    for (let row = 1; row <= rowCount; row++) {
+        text += `<row r="${row}"><c r="B${row}" t="str"><!--note ${row}--><?p x?> <f>A${row}</f><v>old</v></c></row>`
+        if (row % 1000 === 0) {
+            yield text
+            text = ''
+        }
+    }
+    yield text
+    yield areaRow(rowCount + 1)
+    yield SHEET_TAIL
+}
+
 function columnLetters(column: number): string {
     let name = ''
     for (let number = column; number > 0; number = Math.floor((number - 1) / 26)) name = String.fromCharCode(65 + ((number - 1) % 26)) + name
@@ -170,6 +197,8 @@ function partsOf(kind: HostileKind, size: number): Part[] {
         case 'names': return basePackage({ names: () => names(size), sheet: smallSheet })
         case 'masters': return basePackage({ sheet: () => mastersSheet(size) })
         case 'wideRow': return basePackage({ sheet: wideRowSheet })
+        case 'heldComments': return basePackage({ sheet: () => heldCommentsSheet(size) })
+        case 'smallComments': return basePackage({ sheet: () => smallCommentsSheet(size) })
     }
 }
 

@@ -285,6 +285,17 @@ const xmlMutators: Record<string, Mutator> = {
             return rng.below(2) === 0 ? insertAt(text, at, variant) : insertAt(text, at + match[0].length, variant)
         })
     },
+    'xml-comments-after-typed-cell': (entries, rng) => {
+        const entry = pickEntry(entries, rng, 'sheet') ?? pickAnyEntry(entries, rng)
+        mutateText(entry, text => {
+            const matches = Array.from(text.matchAll(/<c\b[^>]*\bt="[A-Za-z]+"[^>]*[^/]>/g))
+            if (matches.length === 0) return text
+            const match = rng.pick(matches)
+            const size = rng.below(4) === 0 ? 5000 + rng.below(30000) : 1 + rng.below(40)
+            const unit = rng.pick(['<!--c-->', '<?p x?>', '<![CDATA[ ]]>', ' ', '\n', 'text'])
+            return insertAt(text, (match.index as number) + match[0].length, unit.repeat(size))
+        })
+    },
     'xml-empty-element': (entries, rng) => {
         const name = rng.pick(EMPTY_ELEMENTS)
         const entry = (name === 'definedNames' ? pickEntry(entries, rng, 'workbook') : pickEntry(entries, rng, 'sheet')) ?? pickAnyEntry(entries, rng)

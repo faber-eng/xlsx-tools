@@ -372,9 +372,15 @@ function findPrefix(
     const bang = index - 1
     if (quotedEnd === bang) {
         let flags = PREFIX_PRESENT | PREFIX_QUOTED
-        if (text.charCodeAt(quotedStart + 1) === OPEN_BRACKET) flags |= PREFIX_EXTERNAL
-        const colon = text.indexOf(':', quotedStart + 1)
-        if (colon !== -1 && colon < bang) flags |= PREFIX_THREE_D
+        let hasColon = false
+        let hasBracket = false
+        for (let position = quotedStart + 1; position < bang; position++) {
+            const code = text.charCodeAt(position)
+            if (code === COLON) hasColon = true
+            else if (code === OPEN_BRACKET) hasBracket = true
+        }
+        if (hasBracket) flags |= PREFIX_EXTERNAL
+        else if (hasColon) flags |= PREFIX_THREE_D
         prefixFound.start = quotedStart
         prefixFound.end = bang
         prefixFound.flags = flags
@@ -389,6 +395,10 @@ function findPrefix(
     } else if (start > 0 && text.charCodeAt(start - 1) === COLON && word2End === start - 1) {
         start = word2Start
         flags |= PREFIX_THREE_D
+        if (bracketEnd === start) {
+            start = bracketStart
+            flags |= PREFIX_EXTERNAL
+        }
     }
     prefixFound.start = start
     prefixFound.end = bang
@@ -536,6 +546,26 @@ function prefixTargetsSheet(text: string, prefixes: Int32Array, reference: numbe
     return name.toLowerCase() === plan.targetName
 }
 
+/** True when the single cell at `at` is the first end of `Sheet!A1:Sheet!A5`: a colon, then a cell with the same sheet name. */
+function isLongRange(text: string, references: Int32Array, prefixes: Int32Array, at: number, total: number): boolean {
+    const next = at + STRIDE
+    if (next >= total || references[next] !== KIND_CELL || (references[next + 5] & (RANGE_START | RANGE_END)) !== 0) return false
+    const firstEnd = references[at + 2]
+    const index = at / STRIDE
+    const nextIndex = next / STRIDE
+    const flags = prefixes[index * PREFIX_STRIDE + 2]
+    if ((flags & PREFIX_PRESENT) === 0 || flags !== prefixes[nextIndex * PREFIX_STRIDE + 2] || text.charCodeAt(firstEnd) !== COLON) return false
+    const secondPrefixStart = prefixes[nextIndex * PREFIX_STRIDE]
+    if (secondPrefixStart !== firstEnd + 1) return false
+    const firstStart = prefixes[index * PREFIX_STRIDE]
+    const length = prefixes[index * PREFIX_STRIDE + 1] - firstStart
+    if (prefixes[nextIndex * PREFIX_STRIDE + 1] - secondPrefixStart !== length) return false
+    for (let offset = 0; offset < length; offset++) {
+        if (text.charCodeAt(firstStart + offset) !== text.charCodeAt(secondPrefixStart + offset)) return false
+    }
+    return true
+}
+
 /**
  * Applies the rule of an insert of rows to the references of a formula (rule T of the template design). `compiled` must come from
  * `compileFormula(text, true)`. A reference counts when it has no sheet name and `ownerIsTarget` is true, or when its sheet name is the target
@@ -566,7 +596,8 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
             continue
         }
         const start = references[at + 1]
-        if (!isRange) {
+        const longForm = !isRange && kind === KIND_CELL && isLongRange(text, references, prefixes, at, total)
+        if (!isRange && !longForm) {
             const row = references[at + 4]
             const moved = row + cumulative[plan.countBefore(row)]
             if (moved === row) continue
@@ -579,6 +610,7 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
         const firstColumn = references[at + 3]
         const firstRow = references[at + 4]
         at += STRIDE
+        const joiner = text.substring(firstEnd, references[at + 1])
         const end = references[at + 2]
         const secondRow = references[at + 4]
         const low = firstRow <= secondRow ? firstRow : secondRow
@@ -596,7 +628,7 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
             const newSecond = firstRow <= secondRow ? newHigh : newLow
             const firstText = newFirst === firstRow ? text.substring(start, firstEnd) : formatReference(kind, firstColumn, newFirst, flags)
             const secondText = newSecond === secondRow ? text.substring(references[at + 1], end) : formatReference(kind, references[at + 3], newSecond, references[at + 5])
-            replacement = firstText + ':' + secondText
+            replacement = firstText + joiner + secondText
         }
         output += text.substring(last, start) + replacement
         last = end

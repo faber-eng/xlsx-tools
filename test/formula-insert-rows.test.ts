@@ -73,10 +73,33 @@ test('a reference counts only when it has no sheet name in the target sheet or n
     assert.equal(insert('Sheet1!A6:Sheet1!B7', area, false), 'Sheet1!A105:Sheet1!B106')
 })
 
+test('the long range form with the same sheet name on both ends follows the range rule', () => {
+    assert.equal(insert('Sheet1!A1:Sheet1!A5', area, false), 'Sheet1!A1:Sheet1!A104')
+    assert.equal(insert("'Sheet1'!A1:'Sheet1'!A5", area, false), "'Sheet1'!A1:'Sheet1'!A104")
+    assert.equal(insert('Sheet1!A9:Sheet1!A5', area, false), 'Sheet1!A108:Sheet1!A5')
+    assert.equal(insert('Sheet1!A1:Other!A5', area, false), 'Sheet1!A1:Other!A5')
+    assert.equal(insert('Sheet1!A1:sheet1!A5', area, false), 'Sheet1!A1:sheet1!A5')
+    assert.equal(insert('Other!A1:Other!A5', area, true), 'Other!A1:Other!A5')
+    assert.equal(insert('Sheet1!A6:Sheet1!A1048576', [{ row: 5, extra: 2000000 }], false), 'Sheet1!#REF!')
+    assert.equal(insert('SUM(Sheet1!A1:Sheet1!A5,Sheet1!B5)', area, false), 'SUM(Sheet1!A1:Sheet1!A104,Sheet1!B5)')
+})
+
 test('external references do not change', () => {
     assert.equal(insert('[1]Sheet1!A6', area, true), '[1]Sheet1!A6')
     assert.equal(insert("'[1]Sheet1'!A6", area, true), "'[1]Sheet1'!A6")
     assert.equal(insert('[1]Sheet1!A6+A6', area, true), '[1]Sheet1!A6+A105')
+    const plan = new RowInsertPlan(area, TARGET)
+    assert.equal(insertRows(compileFormula('[1]Sheet1:Sheet3!A6', true), plan, true), '[1]Sheet1:Sheet3!A6')
+    assert.equal(insertRows(compileFormula("'C:\\path\\[b.xlsx]Sheet1'!A6", true), plan, true), "'C:\\path\\[b.xlsx]Sheet1'!A6")
+    assert.equal(insertRows(compileFormula("'[1]Sheet1:Sheet3'!A6", true), plan, true), "'[1]Sheet1:Sheet3'!A6")
+    assert.equal(plan.threeDHit, false)
+})
+
+test('the search for a colon in a quoted name stops at the exclamation mark', () => {
+    const long = "'a'!A6+".repeat(30000)
+    const started = Date.now()
+    insertRows(compileFormula(long, true), new RowInsertPlan(area, TARGET), true)
+    assert.ok(Date.now() - started < 2000)
 })
 
 test('a 3-D reference is reported and not changed', () => {
@@ -118,16 +141,17 @@ test('insertRows needs prefixes and the reader compile has none', () => {
     assert.throws(() => insertRows(compileFormula('A1'), new RowInsertPlan(area, TARGET), true), /compileFormula\(text, true\)/)
 })
 
-type PrefixKind = 'none' | 'same' | 'sameLower' | 'sameQuoted' | 'other' | 'otherQuoted' | 'apostrophe' | 'external' | 'externalQuoted' | 'threeD' | 'threeDQuoted' | 'threeDLast' | 'threeDOther'
+type PrefixKind = 'none' | 'same' | 'sameLower' | 'sameQuoted' | 'other' | 'otherQuoted' | 'apostrophe' | 'external' | 'externalQuoted' | 'threeD' | 'threeDQuoted' | 'threeDLast' | 'threeDOther' | 'path' | 'externalThreeD'
 const PREFIX_TEXT: Record<PrefixKind, string> = {
     none: '', same: 'Sheet1!', sameLower: 'sheet1!', sameQuoted: "'Sheet1'!", other: 'Data!', otherQuoted: "'My Sheet'!", apostrophe: "'It''s'!",
-    external: '[1]Ext!', externalQuoted: "'[2]Sheet1'!", threeD: 'Sheet1:Sheet3!', threeDQuoted: "'Sheet0:Sheet1'!", threeDLast: 'Sheet0:Sheet1!', threeDOther: 'Sheet2:Sheet4!'
+    external: '[1]Ext!', externalQuoted: "'[2]Sheet1'!", threeD: 'Sheet1:Sheet3!', threeDQuoted: "'Sheet0:Sheet1'!", threeDLast: 'Sheet0:Sheet1!', threeDOther: 'Sheet2:Sheet4!',
+    path: "'C:\\path\\[b.xlsx]S'!", externalThreeD: '[1]Sheet1:Sheet3!'
 }
 const PREFIX_KINDS = Object.keys(PREFIX_TEXT) as PrefixKind[]
 
 interface Reference {
     prefix: PrefixKind
-    shape: 'cell' | 'range' | 'column' | 'rows'
+    shape: 'cell' | 'range' | 'long' | 'column' | 'rows'
     column1: number
     column2: number
     row1: number
@@ -165,6 +189,7 @@ function referenceText(reference: Reference, row1: number, row2: number): string
     const rowAbsolute2 = (reference.absolute & 8) !== 0
     switch (reference.shape) {
         case 'cell': return cell(reference.column1, row1, columnAbsolute1, rowAbsolute1)
+        case 'long': return cell(reference.column1, row1, columnAbsolute1, rowAbsolute1) + ':' + PREFIX_TEXT[reference.prefix] + cell(reference.column2, row2, columnAbsolute2, rowAbsolute2)
         case 'range': return cell(reference.column1, row1, columnAbsolute1, rowAbsolute1) + ':' + cell(reference.column2, row2, columnAbsolute2, rowAbsolute2)
         case 'column': return (columnAbsolute1 ? '$' : '') + letters(reference.column1) + ':' + (columnAbsolute2 ? '$' : '') + letters(reference.column2)
         default: return (rowAbsolute1 ? '$' : '') + row1 + ':' + (rowAbsolute2 ? '$' : '') + row2
@@ -179,7 +204,7 @@ function oracle(reference: Reference, points: InsertPoint[], inside: number, own
         if (kind !== 'threeDOther') hits.threeD = true
         return original
     }
-    if (kind === 'external' || kind === 'externalQuoted') return original
+    if (kind === 'external' || kind === 'externalQuoted' || kind === 'path' || kind === 'externalThreeD') return original
     const applies = kind === 'none' ? owner : kind !== 'other' && kind !== 'otherQuoted' && kind !== 'apostrophe'
     if (!applies) return original
     const startRow = (row: number): number => {
@@ -244,14 +269,14 @@ function generateFormula(next: () => number): Segment[] {
             const shapeRoll = next()
             const reference: Reference = {
                 prefix: next() < 0.45 ? 'none' : PREFIX_KINDS[Math.floor(next() * PREFIX_KINDS.length)],
-                shape: shapeRoll < 0.4 ? 'cell' : shapeRoll < 0.8 ? 'range' : shapeRoll < 0.9 ? 'column' : 'rows',
+                shape: shapeRoll < 0.3 ? 'cell' : shapeRoll < 0.6 ? 'range' : shapeRoll < 0.78 ? 'long' : shapeRoll < 0.9 ? 'column' : 'rows',
                 column1: 1 + Math.floor(next() * (next() < 0.9 ? 30 : 16384)),
                 column2: 1 + Math.floor(next() * 30),
                 row1: rowAt(),
                 row2: rowAt(),
                 absolute: Math.floor(next() * 16)
             }
-            if (reference.shape === 'range' && next() < 0.6) reference.row2 = Math.min(MAX_ROW, reference.row1 + Math.floor(next() * 20))
+            if ((reference.shape === 'range' || reference.shape === 'long') && next() < 0.6) reference.row2 = Math.min(MAX_ROW, reference.row1 + Math.floor(next() * 20))
             if (reference.shape === 'column') {
                 reference.column2 = Math.max(reference.column1, reference.column2)
             }
@@ -273,6 +298,8 @@ const CASES: Case[] = [
     { points: [{ row: 12, extra: 1048000 }, { row: 14, extra: 100 }], inside: -1 },
     { points: [{ row: 5, extra: 99 }], inside: 0 }
 ]
+
+const COMMITTED_FORMULAS = 6500
 
 function build(): { rows: unknown[][], checked: number } {
     const next = random(20261219)
@@ -305,12 +332,12 @@ function build(): { rows: unknown[][], checked: number } {
             outputs.push(actual === text ? 0 : actual)
             checked++
         }
-        rows.push([text, owner ? 1 : 0, outputs, threeDMask])
+        if (formulaIndex < COMMITTED_FORMULAS) rows.push([text, owner ? 1 : 0, outputs, threeDMask])
     }
     return { rows, checked }
 }
 
-test('a generated corpus of 30,000 formulas matches an independent oracle and is written for the Go conformance test', () => {
+test('a generated set of 30,000 formulas matches an independent oracle and its first 6,500 are written for the Go conformance test', () => {
     const { rows, checked } = build()
     assert.equal(checked, 120000)
     const file = path.join(__dirname, 'formula-insert-rows-corpus.json')

@@ -49,3 +49,5 @@ The fix: `flushed()` asks `writable.writableNeedDrain` (Node.js 15.2 and later, 
 - Do not add a new zip entry before `finished()` of the earlier entry.
 - Do not give the entry a buffer that you reuse, unless you wait for `idle()` first.
 - Do not call `writeRow` of a `WorkbookStreamWriter` with `backgroundDeflate` in a loop without a check of `queueFull`.
+
+The buffer tests measure growth after a forced collection, from a baseline that they take at the start. Before, the slow output test read `arrayBuffers` without a collection. A Bun run on Linux then showed 322 MB from the garbage of earlier tests (CI runs 50382019835 and 50519673888). The queue limits in that run passed.

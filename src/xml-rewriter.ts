@@ -40,6 +40,8 @@ export class XmlTagEdit {
     transform: ((text: string) => string) | undefined
     maxChars = MAX_XML_TOKEN_CHARS
     isOpen = true
+    holdTag = false
+    tagSource: (() => string) | undefined
 
     reset(isOpen: boolean): void {
         this.names.length = 0
@@ -51,6 +53,20 @@ export class XmlTagEdit {
         this.content = ''
         this.transform = undefined
         this.isOpen = isOpen
+        this.holdTag = false
+    }
+
+    /** The text of the tag that the scanner just read, as it is in the input. */
+    rawTag(): string {
+        return this.tagSource!()
+    }
+
+    /**
+     * Pauses the scanner before this tag. The output holds everything before the tag and not the tag, so the owner can write
+     * output at this place and then call `resume`. Do not combine it with another edit of the same tag.
+     */
+    pauseBefore(): void {
+        this.holdTag = true
     }
 
     /** Sets an attribute value. The value is plain text. The rewriter escapes it. The name is the local name of an old attribute, or the full name of a new one. */
@@ -229,6 +245,7 @@ export class XmlRewriter {
     private output = ''
     private dropDepth = 0
     private mode = MODE_NONE
+    private holdOffset = -1
     private selfClosing = false
     private deferredTag: string | undefined
     private deferredAfter = ''
@@ -249,6 +266,7 @@ export class XmlRewriter {
             close(name) { self.onClose(name) }
         }
         this.scanner = new XmlScanner(this.events, partName)
+        this.edit.tagSource = () => this.window.substring(this.scanner.tokenStart - this.windowStart, this.scanner.tokenEnd - this.windowStart)
     }
 
     get paused(): boolean {
@@ -266,6 +284,7 @@ export class XmlRewriter {
     }
 
     resume(): void {
+        this.holdOffset = -1
         this.events.pauseRequested = false
         this.scanner.resume()
         this.settle()
@@ -286,7 +305,7 @@ export class XmlRewriter {
 
     private settle(): void {
         const consumed = this.scanner.pendingStart - this.windowStart
-        if (this.dropDepth === 0) this.copyTo(this.scanner.pendingStart)
+        if (this.dropDepth === 0) this.copyTo(this.holdOffset >= 0 ? this.holdOffset : this.scanner.pendingStart)
         else if (consumed > this.cursor) this.cursor = consumed
         this.window = this.window.substring(this.cursor)
         this.windowStart += this.cursor
@@ -336,6 +355,12 @@ export class XmlRewriter {
         const tokenStart = scanner.tokenStart
         const tokenEnd = scanner.tokenEnd
         const hasAttributeEdit = edit.names.length > 0
+        if (edit.holdTag) {
+            this.copyTo(tokenStart)
+            this.holdOffset = tokenStart
+            this.events.pauseRequested = true
+            return
+        }
         if (!hasAttributeEdit && edit.before === '' && edit.after === '' && edit.mode === MODE_NONE) return
         this.copyTo(tokenStart)
         this.output += edit.before
@@ -390,9 +415,16 @@ export class XmlRewriter {
         const deferredAfter = this.deferredAfter
         this.deferredTag = undefined
         this.deferredAfter = ''
-        if (edit.before === '' && edit.after === '' && deferred === undefined) return
         const tokenStart = this.scanner.tokenStart
         const tokenEnd = this.scanner.tokenEnd
+        if (edit.holdTag) {
+            if (deferred !== undefined) this.output += deferred + deferredAfter
+            else this.copyTo(tokenStart)
+            this.holdOffset = tokenStart
+            this.events.pauseRequested = true
+            return
+        }
+        if (edit.before === '' && edit.after === '' && deferred === undefined) return
         if (deferred !== undefined) {
             if (edit.before === '') {
                 this.output += deferred + deferredAfter

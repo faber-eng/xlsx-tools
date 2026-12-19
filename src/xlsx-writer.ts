@@ -189,7 +189,7 @@ function pixelOffset(value: number | undefined, name: string): number {
     return value
 }
 
-function plainValue(value: unknown): CellValue {
+export function plainValue(value: unknown): CellValue {
     if (value === null || value === undefined) return null
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) return value
     if (typeof value === 'bigint') return value.toString()
@@ -197,7 +197,7 @@ function plainValue(value: unknown): CellValue {
     return JSON.stringify(value)
 }
 
-function objectCell(value: unknown, column: ObjectColumn): CellInput {
+export function objectCell(value: unknown, column: ObjectColumn): CellInput {
     const input: CellInput = { value: null, style: column.style }
     if (value instanceof FormulaValue) {
         input.value = value

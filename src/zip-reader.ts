@@ -201,6 +201,14 @@ export class ZipArchive {
 
     private constructor(readonly source: ByteSource, private readonly entries: Map<string, ZipEntry>) {}
 
+    /** A second view of the same zip directory with its own inflate budget. Writers that fill one template at the same time each use one. */
+    withInflateBudget(limit: number | undefined): ZipArchive {
+        const view = new ZipArchive(this.source, this.entries)
+        view.firstDuplicateName = this.firstDuplicateName
+        if (limit !== undefined) view.limitInflatedBytes(limit)
+        return view
+    }
+
     limitInflatedBytes(limit: number): void {
         this.inflateBudget = { limit, remaining: limit }
     }

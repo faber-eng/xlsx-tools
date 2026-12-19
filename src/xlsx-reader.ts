@@ -154,13 +154,13 @@ export interface XlsxWorkbook {
     close(): Promise<void>
 }
 
-interface Relationship {
+export interface Relationship {
     type: string
     target: string
     external: boolean
 }
 
-class WorkbookHandler implements XmlHandler {
+export class WorkbookHandler implements XmlHandler {
     wantsText = false
     date1904 = false
     readonly sheets: { name: string, state: SheetState, relationshipId: string }[] = []
@@ -186,7 +186,7 @@ class WorkbookHandler implements XmlHandler {
     close(_name: string): void {}
 }
 
-class RelationshipsHandler implements XmlHandler {
+export class RelationshipsHandler implements XmlHandler {
     wantsText = false
     readonly relationships = new Map<string, Relationship>()
 
@@ -208,7 +208,7 @@ class RelationshipsHandler implements XmlHandler {
     close(_name: string): void {}
 }
 
-function resolveTarget(baseDirectory: string, target: string): string {
+export function resolveTarget(baseDirectory: string, target: string): string {
     const parts: string[] = target.startsWith('/') ? [] : baseDirectory.length > 0 ? baseDirectory.split('/') : []
     const segments = target.split('/')
     for (let index = 0; index < segments.length; index++) {
@@ -220,17 +220,17 @@ function resolveTarget(baseDirectory: string, target: string): string {
     return parts.join('/')
 }
 
-function directoryOf(part: string): string {
+export function directoryOf(part: string): string {
     const slash = part.lastIndexOf('/')
     return slash === -1 ? '' : part.substring(0, slash)
 }
 
-function relationshipsPartOf(part: string): string {
+export function relationshipsPartOf(part: string): string {
     const slash = part.lastIndexOf('/')
     return `${part.substring(0, slash + 1)}_rels/${part.substring(slash + 1)}.rels`
 }
 
-function sheetTypeOf(relationshipType: string): SheetType {
+export function sheetTypeOf(relationshipType: string): SheetType {
     if (relationshipType.endsWith('/worksheet')) return 'worksheet'
     if (relationshipType.endsWith('/chartsheet')) return 'chartsheet'
     return 'other'
@@ -542,7 +542,7 @@ export function objectOf<V extends ReadCellValue = CellValue>(keys: string[], va
     return object
 }
 
-async function scanEntry(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, handler: XmlHandler): Promise<void> {
+export async function scanEntry(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, handler: XmlHandler): Promise<void> {
     const scanner = new XmlScanner(handler, entry.name)
     const decoder = new StringDecoder('utf8')
     const chunks = archive.chunks(entry, registry)

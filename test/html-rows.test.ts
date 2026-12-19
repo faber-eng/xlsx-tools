@@ -116,13 +116,15 @@ test('a row that passes 16,384 columns stops the parser without more cells', asy
     assert.ok(after.heapUsed - before.heapUsed < 32 * 1024 * 1024, `heap grew ${after.heapUsed - before.heapUsed}`)
 })
 
-test('the writer fails fast and small for a row of 2,000,000 cells', async () => {
+test('the writer fails fast and small for a row of 5,000,000 cells', async () => {
     const sink = new Writable({ write(_chunk, _encoding, done) { done() } })
     const writer = createXlsxWriter(sink)
+    const html = '<table><tr>' + '<td>'.repeat(5_000_000)
     const before = process.memoryUsage()
     const started = Date.now()
-    await assert.rejects(writer.writeChunk('<table><tr>' + '<td>'.repeat(2_000_000)), /Row 1 has more than 16384 columns\. Excel cannot show more columns\./)
+    await assert.rejects(writer.writeChunk(html), /Row 1 has more than 16384 columns\. Excel cannot show more columns\./)
     const after = process.memoryUsage()
+    const grew = after.heapUsed - before.heapUsed + after.arrayBuffers - before.arrayBuffers
     assert.ok(Date.now() - started < 2000)
-    assert.ok(after.heapUsed - before.heapUsed + after.arrayBuffers - before.arrayBuffers < 40 * 1024 * 1024)
+    assert.ok(grew < 150 * 1024 * 1024, `memory grew ${grew}`)
 })

@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## Unreleased
+
+### Fixed
+
+- The HTML input of the writer now stops reading a chunk when a row passes 16,384 cells. Version 0.27.1 kept its memory small but still read the rest of the chunk before the error. Now the error comes at once. The error and its message are the same.
+
 ## 0.27.1 (2026-12-19)
 
 ### Fixed

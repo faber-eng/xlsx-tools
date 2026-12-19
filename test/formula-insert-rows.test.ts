@@ -430,3 +430,31 @@ test('a formula that grows past the limit sets formulaTooLong', () => {
     insertRows(compileFormula('A1+'.repeat(3000) + 'A1', true), unchanged, true)
     assert.equal(unchanged.formulaTooLong, false)
 })
+
+function named(text: string, low: InsertPoint[], high: InsertPoint[], ownerIsTarget = true, inside = -1): { text: string, names: string[] } {
+    const names: string[] = []
+    const namer = {
+        high: new RowInsertPlan(high, TARGET),
+        name(sheet: string | undefined, absolute: string, rowRelative: boolean): string {
+            names.push(`${sheet ?? ''}|${absolute}|${rowRelative}`)
+            return `_n${names.length}`
+        }
+    }
+    return { text: insertRows(compileFormula(text, true), new RowInsertPlan(low, TARGET), ownerIsTarget, inside, namer), names }
+}
+
+test('the namer replaces the references whose place depends on the extra rows that are not known', () => {
+    const unknown = [{ row: 5, extra: 0 }]
+    const guess = [{ row: 5, extra: 1 }]
+    assert.deepEqual(named('SUM(D5:D5)+D9', unknown, guess), { text: 'SUM(_n1)+_n2', names: ['|$D$5:$D$5|true', '|$D$9|true'] })
+    assert.deepEqual(named("SUM('Sheet1'!$D$5:$D$8)*2", unknown, guess, false), { text: 'SUM(_n1)*2', names: ["'Sheet1'|$D$5:$D$8|false"] })
+    assert.deepEqual(named('Sheet1!A1:Sheet1!A9', unknown, guess, false), { text: '_n1', names: ['Sheet1|$A$1:$A$9|true'] })
+    assert.deepEqual(named('SUM(D1:D4)+Other!D9+D:D', unknown, guess), { text: 'SUM(D1:D4)+Other!D9+D:D', names: [] })
+    assert.deepEqual(named('SUM($D$5:D5)+$D$6', unknown, guess, true, 0), { text: 'SUM($D$5:D5)+_n1', names: ['|$D$6|false'] })
+})
+
+test('the namer keeps the changes that the known extra rows make', () => {
+    const known = [{ row: 5, extra: 3 }, { row: 9, extra: 0 }]
+    const guess = [{ row: 5, extra: 3 }, { row: 9, extra: 1 }]
+    assert.deepEqual(named('D6+D12', known, guess), { text: 'D9+_n1', names: ['|$D$12|true'] })
+})

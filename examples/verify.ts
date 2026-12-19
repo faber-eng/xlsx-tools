@@ -26,7 +26,8 @@ const checkedOutputs: Record<string, string[]> = {
     '24-workbook-to-json': ['24-orders.json', '24-orders.ndjson'],
     '25-json-to-xlsx': ['25-orders.xlsx', '25-events.xlsx', '25-errors.json'],
     '26-stop-export-on-timeout': ['26-stop-export.json', '26-orders.xlsx'],
-    '27-web-frameworks': ['27-orders.xlsx']
+    '27-web-frameworks': ['27-orders.xlsx'],
+    '28-fill-template': ['28-invoice.xlsx']
 }
 
 const update = process.argv.includes('--update')

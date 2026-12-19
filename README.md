@@ -231,6 +231,7 @@ The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) fo
 | [25-json-to-xlsx](https://github.com/faber-eng/xlsx-tools/tree/main/examples/25-json-to-xlsx) | Convert JSON and NDJSON to `.xlsx`, and handle the errors. |
 | [26-stop-export-on-timeout](https://github.com/faber-eng/xlsx-tools/tree/main/examples/26-stop-export-on-timeout) | Stop an export with an `AbortSignal` and leave no partial file. |
 | [27-web-frameworks](https://github.com/faber-eng/xlsx-tools/tree/main/examples/27-web-frameworks) | Send an `.xlsx` file from Node.js, Express, Fastify, Hono, Next.js and Bun. |
+| [28-fill-template](https://github.com/faber-eng/xlsx-tools/tree/main/examples/28-fill-template) | Fill an invoice template: single values, a row of lines, a total below and a total above the lines. |
 
 ## Guides
 

@@ -146,11 +146,12 @@ test('insertRows needs prefixes and the reader compile has none', () => {
     assert.throws(() => insertRows(compileFormula('A1'), new RowInsertPlan(area, TARGET), true), /compileFormula\(text, true\)/)
 })
 
-type PrefixKind = 'none' | 'same' | 'sameLower' | 'sameQuoted' | 'other' | 'otherQuoted' | 'apostrophe' | 'external' | 'externalQuoted' | 'threeD' | 'threeDQuoted' | 'threeDLast' | 'threeDOther' | 'path' | 'externalThreeD'
+type PrefixKind = 'none' | 'same' | 'sameLower' | 'sameQuoted' | 'other' | 'otherQuoted' | 'apostrophe' | 'external' | 'externalQuoted' | 'threeD' | 'threeDQuoted' | 'threeDLast' | 'threeDOther' | 'path' | 'externalThreeD' | 'dottedI' | 'finalSigma' | 'astral'
 const PREFIX_TEXT: Record<PrefixKind, string> = {
     none: '', same: 'Sheet1!', sameLower: 'sheet1!', sameQuoted: "'Sheet1'!", other: 'Data!', otherQuoted: "'My Sheet'!", apostrophe: "'It''s'!",
     external: '[1]Ext!', externalQuoted: "'[2]Sheet1'!", threeD: 'Sheet1:Sheet3!', threeDQuoted: "'Sheet0:Sheet1'!", threeDLast: 'Sheet0:Sheet1!', threeDOther: 'Sheet2:Sheet4!',
-    path: "'C:\\path\\[b.xlsx]S'!", externalThreeD: '[1]Sheet1:Sheet3!'
+    path: "'C:\\path\\[b.xlsx]S'!", externalThreeD: '[1]Sheet1:Sheet3!',
+    dottedI: '\u0130!', finalSigma: '\u038c\u03a3\u039f\u03a3!', astral: '\ud801\udc00!'
 }
 const PREFIX_KINDS = Object.keys(PREFIX_TEXT) as PrefixKind[]
 
@@ -210,7 +211,7 @@ function oracle(reference: Reference, points: InsertPoint[], inside: number, own
         return original
     }
     if (kind === 'external' || kind === 'externalQuoted' || kind === 'path' || kind === 'externalThreeD') return original
-    const applies = kind === 'none' ? owner : kind !== 'other' && kind !== 'otherQuoted' && kind !== 'apostrophe'
+    const applies = kind === 'none' ? owner : kind !== 'other' && kind !== 'otherQuoted' && kind !== 'apostrophe' && kind !== 'dottedI' && kind !== 'finalSigma' && kind !== 'astral'
     if (!applies) return original
     const startRow = (row: number): number => {
         let moved = row
@@ -389,6 +390,22 @@ test('a sheet name is compared without case, with quotes and doubled apostrophes
     assert.equal(insert('Sheet1x!A6', area, false), 'Sheet1x!A6')
     assert.equal(insert('Sheet!A6', area, false), 'Sheet!A6')
     assert.equal(insert("'\u00dcber'!A6", area, false, -1, '\u00fcber'), "'\u00dcber'!A105")
+})
+
+test('a sheet name whose lower case is not one unit is found, with the same fold on both sides', () => {
+    const names = ['\u0130', '\u0130stanbul', 'SATI\u015e \u0130ADE', '\u038c\u03a3\u039f\u03a3', '\ud801\udc00']
+    for (let index = 0; index < names.length; index++) {
+        const name = names[index]
+        const quoted = name.indexOf(' ') !== -1
+        const prefix = quoted ? `'${name}'!` : `${name}!`
+        assert.equal(insert(prefix + 'A6', area, false, -1, name), prefix + 'A105', name)
+        assert.equal(insert(prefix + 'A6:' + prefix + 'A9', area, false, -1, name), prefix + 'A105:' + prefix + 'A108', name)
+        assert.equal(insert(prefix + 'A6', area, false), prefix + 'A6', name)
+        const plan = new RowInsertPlan(area, name)
+        const threeD = quoted ? `SUM('${name}:Other'!A1)` : `SUM(${name}:Other!A1)`
+        insertRows(compileFormula(threeD, true), plan, false)
+        assert.equal(plan.threeDHit, true, name)
+    }
 })
 
 test('a reference after #REF! (a deleted sheet) is not on the target sheet', () => {

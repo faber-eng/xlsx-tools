@@ -494,7 +494,7 @@ export class RowInsertPlan {
     constructor(points: readonly InsertPoint[], targetName: string) {
         this.rows = new Int32Array(points.length)
         this.cumulative = new Float64Array(points.length + 1)
-        this.targetName = targetName.toLowerCase()
+        this.targetName = foldName(targetName)
         let previous = 0
         for (let index = 0; index < points.length; index++) {
             const point = points[index]
@@ -526,7 +526,7 @@ export class RowInsertPlan {
 
     includesTarget(first: string, last: string): boolean {
         if (this.threeDIncludesTarget !== undefined) return this.threeDIncludesTarget(first, last)
-        return first.toLowerCase() === this.targetName || last.toLowerCase() === this.targetName
+        return foldName(first) === this.targetName || foldName(last) === this.targetName
     }
 }
 
@@ -539,6 +539,13 @@ function lowerCode(code: number): number {
     if (code < 128) return code
     const lower = String.fromCharCode(code).toLowerCase()
     return lower.length === 1 ? lower.charCodeAt(0) : code
+}
+
+/** Folds one UTF-16 unit at a time, as `sheetNameEquals` does, so both sides of a comparison use one rule. */
+function foldName(name: string): string {
+    let folded = ''
+    for (let index = 0; index < name.length; index++) folded += String.fromCharCode(lowerCode(name.charCodeAt(index)))
+    return folded
 }
 
 /** Compares the sheet name in `text[start, end)` with a lower case name, without a copy. A quoted name has `''` for each `'`. */

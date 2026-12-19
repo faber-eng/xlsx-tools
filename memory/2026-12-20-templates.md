@@ -51,3 +51,16 @@ Fuzz these cases:
 - unsafe entry names
 - an attribute in the plain and the prefixed form together
 - empty elements at each place where the library inserts rows or names
+
+## Decisions of review round 1
+
+- Stale results: `SheetFill` drops the `<v>` of each cell that has an `<f>`, and the `t` attribute of the cell when it is `str`, `b`, `e` or `n`. The `<c>` tag is already out when the `<f>` comes. So the rewriter got `holdForChild`. It keeps the start tag back until the next start or end tag. Then `removeHeldAttribute` can change it.
+- The base scan records each sheet that has a formula (`formulaSheets`). The writer rewrites such a sheet on every fill, also with 0 or 1 rows, because the placeholder values change the data. A sheet without a formula stays a raw copy.
+- A chart reference that names a sheet with an area loses its cache, also when the range does not move. The test is a text search for the folded sheet name in the plain and the quoted form. It can drop a cache that was valid. This costs nothing, because Excel and LibreOffice read the cells.
+- Chart data: in `val`, `cat`, `xVal`, `yVal` and `bubbleSize`, a single cell on the row of an insert point counts as the range of that row (`insertRows` option `singleCellGrows`). The name of a series (`tx`), cell formulas and defined names keep the single cell rule. Excel saves a table with one data row as a series of one cell.
+- The writer opens the output in `ensureStarted`, after the plan resolved. A rule failure of the plan leaves an existing file untouched. For a `Writable`, a failure before the start still destroys it, as before.
+- `template.markers` copies the `{{key}}` cells. `key` is the full text, because this is the key of `values`. `area` is the text before the first dot. Only `createWriter` decides what is a single value.
+- `remainingRows` and `rowCount` use the plan as soon as the library knows it. `XlsxTemplate` keeps the resolved plans, so a writer made after `openTemplate` knows the plan at once.
+- `UNKNOWN_KEYS` is a new code for an object that has keys and no key of the area. `NO_KEYS` stays for an area without keys. A table area matches an object key to a column exactly first. Then it matches without regard to case, when exactly one spelling of that name is in the area. `KeyLookup` keeps the matched name for each column, so a row costs one property test for each column.
+- One fold of sheet names: `foldName` of `formula-references.ts` (one UTF-16 unit at a time). `sheetKey` is the same function.
+- `PlanSet.move` compiles a formula again only when an earlier sheet changed the text.

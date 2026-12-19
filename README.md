@@ -779,6 +779,7 @@ await writer.end()
 - With one area, `writer.writeObjects` works as before. With more areas, it fails with `BAD_AREA`. Use `writer.area(name)`.
 - Areas on two sheets work. Areas side by side in the same rows do not work (`BAD_AREA`).
 - `template.areas` lists the areas (name, sheet, row, keys) when the markers alone decide them. It is empty when the areas depend on `values`. It is also empty for a template with named areas and a plain `{{key}}` row. The plain row can be a single value.
+- `template.markers` lists each `{{key}}` cell as `{ key, area, sheet, cell }`, for example `{ key: 'items.price', area: 'items', sheet: 'Data', cell: 'C5' }`. `area` is the text before the first dot, or `null`. The list never depends on `values`, and it has 16,384 items at most. Use it when `areas` is empty.
 
 #### A total above the data
 
@@ -796,6 +797,8 @@ The library writes a hidden name in place of each reference that depends on the 
 - A formula below the area, and in other parts (charts, tables, other sheets, defined names), has no hidden name. The library writes it after the rows, with the final numbers.
 - The library uses the names `_fill_1`, `_fill_2` and so on. A template that has names like this gets higher numbers. A file can have 65,536 hidden names. Equal references share one name.
 - The library does not write the results of formulas. Excel and LibreOffice calculate all formulas when a person opens the file. Excel then asks to save the file when the person closes it.
+- The output has no old result of a formula. The library removes the stored result and the stored type of each formula cell. This is true for the sheet of the area and for each other sheet that has a formula. It does this on each fill. It also does this when you write 0 or 1 rows. A reader gets no value for a formula cell, and never the value that the template had. The library copies a sheet without a formula as it is.
+- In a cell formula or a defined name, a reference to one cell in the area row does not grow. Write `SUM(E5:E5)`. `SUM(E5)` does not grow.
 
 #### What the library moves
 
@@ -808,7 +811,7 @@ The area adds rows. The library edits only what these rows change:
 | Merged cells | They move. A merge in the area row repeats in each new row. |
 | Tables | The `ref` grows. The formulas of the columns follow. |
 | Conditional formats, data validations, filters, hyperlinks, row breaks | They move and grow with the area. |
-| Charts | The ranges grow. The library removes the cached values of a changed range. |
+| Charts | The ranges grow. In the data of a series (values, categories, x, y and bubble size), one cell in the area row grows too. Excel writes the series of a table with one data row as one cell. The name of a series does not grow. The library removes the cached values of each series that reads a sheet with an area. |
 | Pictures and charts below the area | They move down and keep their size. |
 | Everything else (themes, pictures, shared strings, other sheets) | The library copies the compressed bytes. It does not inflate them. |
 
@@ -1462,8 +1465,9 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 |---|---|
 | `areas` | The areas that the markers decide, as `{ name, sheet, row, firstColumn, lastColumn, keys }`. It is empty when the areas depend on `values`. |
 | `area` | The first item of `areas`, or `undefined`. |
-| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync, and it opens the output at once. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. |
-| `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED` and removes its output. |
+| `markers` | A copy of the list of the `{{key}}` cells, as `{ key, area, sheet, cell }`. |
+| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. The library opens the output file at the first write, after it checked the areas. A fill that fails a rule of the template leaves an existing file untouched. |
+| `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED` and removes its output. After `close()`, `end()` or `abort()`, each call of the writer fails with `CLOSED`. |
 
 The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers` and `dateTimeZone`.
 
@@ -1472,13 +1476,13 @@ The options of `createWriter` are `values` (the single values, by key), `maxRows
 | Member | What it does |
 |---|---|
 | `writeRows(rows)` | Writes `RowInput[]` into the only area. The cell at index `i` goes to column `firstColumn + i`. A `null` or `undefined` value keeps the cell of the template (its formula or constant). `colspan`, `rowspan` and `skipRows` work. A row with `header: true` throws. |
-| `writeObjects(objects)` | Writes objects into the only area. A key goes to the columns of its marker or table column. |
+| `writeObjects(objects)` | Writes objects into the only area. A key goes to the columns of its marker or table column. A table area also accepts a key that differs only in upper and lower case, when exactly one column has that name. An exact name has priority. The library ignores a key that no column has. But an object with keys and no key of the area fails with `UNKNOWN_KEYS`. |
 | `writeChunk(html)` | Writes `<tr>` and `<td>` rows into the only area, by position. |
 | `area(name)` | Gives an object with `writeRows`, `writeObjects` and `writeChunk` for one area. It throws `NO_AREA` for an unknown name. |
 | `areaNames` | The names of the areas, in the order of the sheets. |
 | `end()` | Completes the file. Gives `{ rows, sheet, firstRow, lastRow, movedRows, areas }`. The first four fields describe the first area. `areas` has `{ name, sheet, rows, firstRow, lastRow }` for each area. `movedRows` is the number of rows that moved down. |
 | `abort(error?)` | Stops the fill, and removes the output file. |
-| `rowCount`, `remainingRows` | The rows of the sheet up to the last row that you wrote, and the rows that the sheet can still hold. |
+| `rowCount`, `remainingRows` | The rows of the sheet up to the last row that you wrote, and the rows that the sheet can still hold. Before the first write, they use the template when the library already knows the areas (`openTemplate` finds them when the markers decide). Else `remainingRows` is `maxRows`. |
 
 If a call fails, the writer aborts and removes the output file.
 
@@ -1636,6 +1640,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `NO_AREA` | The template has no `{{key}}` cell that is not a single value. Or the table or the sheet that you named does not exist. Also an unknown area name in `writer.area(name)`. | Type `{{key}}` in each column of one row, or name the area with the option `area`. The message lists the tables or the areas. |
 | | `BAD_AREA` | Markers that are not in `values` are in more than one row. Markers of one area are in more than one row. Two areas share a row. A single value is in the row of an area. A merge crosses the area row. You called `writeRows`, `writeObjects` or `writeChunk` on a template with more than one area. | Give the single values in `values`. Write the area keys as `{{area.key}}`. Put each area in its own rows. Use `writer.area(name)`. |
 | | `NO_KEYS` | `writeObjects` on an area that has no keys (a cell area, or a row of text). | Put `{{key}}` in the cells of the area row, name a table, or use `writeRows`. |
+| | `UNKNOWN_KEYS` | An object for `writeObjects` has keys, and none of them is a key of the area. The message lists up to 10 keys of the object and up to 20 keys of the area. | Use the key names of the area. A table area also accepts a name that differs only in upper and lower case. |
 | | `UNSUPPORTED_FEATURE` | A feature that the library cannot move when it adds rows. Also a 3-D reference over an area sheet. Also a relative reference to a row below the area in the area row. See [Fill a template](#fill-a-template). | Do what the message says. Remove the feature, use one reference for each sheet, or use an absolute reference. |
 | | `MACROS` | The template is `.xlsm` or `.xltm`, or it has a `vbaProject.bin` part. | Save the template as `.xlsx` or `.xltx` without macros. |
 | | `ACTIVE_CONTENT` | The template has external links, OLE objects, form controls, data connections, macro sheets, web extensions or a relationship to another file. | Remove them. Or pass `allowActiveContent: true` when you trust the template. |

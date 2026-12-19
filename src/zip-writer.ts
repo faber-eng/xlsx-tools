@@ -355,3 +355,39 @@ export class ZipWriter {
         this.ondata(null, output)
     }
 }
+
+/**
+ * An entry whose bytes are already compressed (method 0 or 8). `push` passes the bytes on as they are and does not compute a CRC.
+ * The CRC-32 and the size of the uncompressed data come from the source zip. The entry checks the compressed size at the final push.
+ */
+export class RawZipEntry extends ZipEntryStream {
+    private pushed = 0
+
+    constructor(filename: string, method: number, crc: number, size: number, private readonly compressedSize: number) {
+        super(filename)
+        if (method !== 0 && method !== 8) throw new Error(`A raw zip entry needs method 0 or 8, not ${method}`)
+        this.compression = method
+        this.crc = crc
+        this.size = size
+    }
+
+    push(chunk: Uint8Array, final = false): void {
+        if (!this.ondata) throw new Error('Add the entry to a zip before you push data')
+        this.pushed += chunk.length
+        if (this.pushed > this.compressedSize || (final && this.pushed !== this.compressedSize)) {
+            throw new Error(`The raw zip entry "${this.filename}" got ${this.pushed} bytes, but it must have ${this.compressedSize}`)
+        }
+        this.process(chunk, final)
+    }
+}
+
+/** Adds a raw entry and copies its chunks. It waits for `flushed` after each chunk, so a slow output slows the read. */
+export async function copyRawEntry(zip: ZipWriter, entry: RawZipEntry, chunks: AsyncIterable<Uint8Array>, flushed: () => Promise<void>): Promise<void> {
+    zip.add(entry)
+    for await (const chunk of chunks) {
+        entry.push(chunk, false)
+        await flushed()
+    }
+    entry.push(new Uint8Array(0), true)
+    await flushed()
+}

@@ -3,7 +3,10 @@ import * as assert from 'node:assert/strict'
 import * as zlib from 'zlib'
 import { strFromU8, unzipSync } from 'fflate'
 import { crc32 } from '../src/crc32'
-import { BufferByteSource, StreamRegistry, ZipArchive } from '../src/zip-reader'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { BufferByteSource, FileByteSource, StreamRegistry, ZipArchive } from '../src/zip-reader'
 import { copyRawEntry, RawZipEntry, ZipWriter } from '../src/zip-writer'
 import { XlsxReadError } from '../src/xlsx-read-error'
 
@@ -17,9 +20,29 @@ interface RawSpec {
     compressedSize?: number
     headerOffset?: number
     zip64Offset?: boolean
+    localExtra?: number
+    descriptor?: boolean
 }
 
-function buildZip(specs: RawSpec[]): Buffer {
+function localBytes(spec: RawSpec): Buffer {
+    const data = spec.data ?? Buffer.from('hello')
+    const name = Buffer.from(spec.name)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(spec.flags ?? 0, 6)
+    local.writeUInt16LE(spec.method ?? 0, 8)
+    if (spec.descriptor !== true) {
+        local.writeUInt32LE(spec.crc ?? crc32(data), 14)
+        local.writeUInt32LE(spec.compressedSize ?? data.length, 18)
+        local.writeUInt32LE(spec.size ?? data.length, 22)
+    }
+    local.writeUInt16LE(name.length, 26)
+    local.writeUInt16LE(spec.localExtra ?? 0, 28)
+    return Buffer.concat([local, name, Buffer.alloc(spec.localExtra ?? 0, 7), data])
+}
+
+function buildZip(specs: RawSpec[], reverseDirectory = false): Buffer {
     const parts: Buffer[] = []
     const central: Buffer[] = []
     let offset = 0
@@ -27,18 +50,10 @@ function buildZip(specs: RawSpec[]): Buffer {
         const data = spec.data ?? Buffer.from('hello')
         const name = Buffer.from(spec.name)
         const method = spec.method ?? 0
-        const local = Buffer.alloc(30)
-        local.writeUInt32LE(0x04034b50, 0)
-        local.writeUInt16LE(20, 4)
-        local.writeUInt16LE(spec.flags ?? 0, 6)
-        local.writeUInt16LE(method, 8)
-        local.writeUInt32LE(spec.crc ?? crc32(data), 14)
-        local.writeUInt32LE(spec.compressedSize ?? data.length, 18)
-        local.writeUInt32LE(spec.size ?? data.length, 22)
-        local.writeUInt16LE(name.length, 26)
         const start = offset
-        parts.push(local, name, data)
-        offset += 30 + name.length + data.length
+        const bytes = localBytes(spec)
+        parts.push(bytes)
+        offset += bytes.length
         const record = Buffer.alloc(46)
         record.writeUInt32LE(0x02014b50, 0)
         record.writeUInt16LE(20, 4)
@@ -51,6 +66,12 @@ function buildZip(specs: RawSpec[]): Buffer {
         record.writeUInt16LE(name.length, 28)
         record.writeUInt32LE(spec.zip64Offset ? 0xffffffff : spec.headerOffset ?? start, 42)
         central.push(record, name)
+    }
+    if (reverseDirectory) {
+        const pairs: Buffer[][] = []
+        for (let index = 0; index < central.length; index += 2) pairs.unshift([central[index], central[index + 1]])
+        central.length = 0
+        for (const pair of pairs) central.push(pair[0], pair[1])
     }
     const directory = Buffer.concat(central)
     const end = Buffer.alloc(22)
@@ -190,4 +211,96 @@ test('RawZipEntry refuses a wrong compressed size and a bad method', () => {
     zip.add(entry)
     assert.throws(() => entry.push(new Uint8Array(2), true), /must have 3/)
     assert.throws(() => new RawZipEntry('b', 12, 0, 0, 0), /method 0 or 8/)
+})
+
+test('local name and extra lengths that differ from the central record give the right data start', async () => {
+    const archive = await open(buildZip([{ name: 'a', data: Buffer.from('first'), localExtra: 11 }, { name: 'b', data: Buffer.from('second'), localExtra: 3 }]))
+    await archive.validateForRawCopy()
+    const chunks: Buffer[] = []
+    for await (const block of archive.rawChunks(archive.find('b')!, registry())) chunks.push(block)
+    assert.equal(Buffer.concat(chunks).toString(), 'second')
+})
+
+test('validateForRawCopy refuses an entry whose header starts inside the data of another entry', async () => {
+    const inner = localBytes({ name: 'b', data: Buffer.from('hello') })
+    const outer = Buffer.concat([Buffer.alloc(10), inner])
+    const headerOffset = 30 + 1 + 10
+    await refuses(buildZip([{ name: 'a', data: outer }, { name: 'b', headerOffset }]), 'BAD_ZIP', /share bytes/)
+})
+
+test('validateForRawCopy accepts a directory that lists the entries out of order', async () => {
+    const specs: RawSpec[] = []
+    for (let index = 0; index < 20; index++) specs.push({ name: `p${index}`, data: Buffer.from(`data ${index}`) })
+    const archive = await open(buildZip(specs, true))
+    await archive.validateForRawCopy()
+    const chunks: Buffer[] = []
+    for await (const block of archive.rawChunks(archive.find('p3')!, registry())) chunks.push(block)
+    assert.equal(Buffer.concat(chunks).toString(), 'data 3')
+})
+
+test('an entry with the data descriptor flag and empty local sizes copies by the central sizes', async () => {
+    const archive = await open(buildZip([{ name: 'a', flags: 8, descriptor: true, data: Buffer.from('described') }]))
+    await archive.validateForRawCopy()
+    const chunks: Buffer[] = []
+    for await (const block of archive.rawChunks(archive.find('a')!, registry())) chunks.push(block)
+    assert.equal(Buffer.concat(chunks).toString(), 'described')
+})
+
+test('validateForRawCopy refuses a header offset past the end of the file', async () => {
+    await refuses(buildZip([{ name: 'a', headerOffset: 1000000 }]), 'BAD_ZIP', /after the end of the file/)
+})
+
+test('validateForRawCopy refuses data that ends past the end of the file', async () => {
+    await refuses(buildZip([{ name: 'a', compressedSize: 90, size: 90 }]), 'BAD_ZIP', /larger than the file/)
+})
+
+test('validateForRawCopy refuses a stored entry with two different sizes', async () => {
+    await refuses(buildZip([{ name: 'a', size: 9 }]), 'BAD_ZIP', /stored/)
+})
+
+test('validateForRawCopy refuses a local header with a bad signature', async () => {
+    const bytes = buildZip([{ name: 'a' }])
+    bytes[2] = 0
+    await refuses(bytes, 'BAD_ZIP', /invalid header/)
+})
+
+test('copyRawEntry throws the error of the zip when it does not accept the entry', async () => {
+    const archive = await open(buildZip([{ name: 'a' }, { name: 'b' }]))
+    const zip = new ZipWriter(() => {})
+    zip.add(new RawZipEntry('open', 0, 0, 0, 0))
+    const entry = archive.find('b')!
+    await assert.rejects(
+        copyRawEntry(zip, new RawZipEntry('b', entry.method, entry.crc, entry.size, entry.compressedSize), archive.rawChunks(entry, registry()), async () => {}),
+        /while the entry "open" is open/
+    )
+})
+
+test('RawZipEntry throws the named errors of the reader', () => {
+    assert.throws(() => new RawZipEntry('b', 12, 0, 0, 0), (error: unknown) => error instanceof XlsxReadError && error.code === 'UNSUPPORTED')
+    const entry = new RawZipEntry('a', 0, 0, 3, 3)
+    new ZipWriter(() => {}).add(entry)
+    assert.throws(() => entry.push(new Uint8Array(2), true), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_ZIP')
+})
+
+test('a template with 20,000 entries opens and validates from a file within 2 seconds', async () => {
+    const specs: RawSpec[] = []
+    for (let index = 0; index < 20000; index++) specs.push({ name: `xl/p${index}.xml`, data: Buffer.from(`part ${index}`) })
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zip-raw-'))
+    const file = path.join(directory, 'many.zip')
+    fs.writeFileSync(file, buildZip(specs))
+    try {
+        const started = Date.now()
+        const archive = await ZipArchive.open(await FileByteSource.open(file))
+        await archive.validateForRawCopy()
+        const elapsed = Date.now() - started
+        assert.ok(elapsed < 2000, `took ${elapsed} ms`)
+        const entry = archive.find('xl/p19999.xml')!
+        assert.equal(entry.dataStart! > 0, true)
+        const chunks: Buffer[] = []
+        for await (const block of archive.rawChunks(entry, registry())) chunks.push(block)
+        assert.equal(Buffer.concat(chunks).toString(), 'part 19999')
+        assert.equal(archive.entryList().length, 20000)
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true })
+    }
 })

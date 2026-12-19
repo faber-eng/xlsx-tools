@@ -11,7 +11,8 @@ import { collectGarbage } from './support/runtime'
 
 const ITERATIONS = Number(process.env.TEMPLATE_FUZZ_ITERATIONS ?? 2000)
 const MUTANT_TIME_LIMIT_MS = 2000
-const HEAP_GROWTH_LIMIT = 64 * 1024 * 1024
+const GC_INTERVAL = 10
+const HEAP_GROWTH_LIMIT = 32 * 1024 * 1024
 const savedDirectory = path.join(__dirname, 'fixtures', 'template-fuzz')
 
 class Prng {
@@ -578,15 +579,12 @@ test(`mutated templates end in XlsxReadError, TemplateError or a valid fill (${I
         assert.ok(elapsed < MUTANT_TIME_LIMIT_MS, `${label}: took ${elapsed} ms`)
         if (outcome.filled) filledCount++
         else if (outcome.expectedError !== undefined) errors.set(outcome.expectedError, (errors.get(outcome.expectedError) ?? 0) + 1)
-        if (iteration % 100 === 99) collectGarbage()
-        let growth = process.memoryUsage().heapUsed - baseline
-        if (growth >= HEAP_GROWTH_LIMIT) {
-            collectGarbage()
-            growth = process.memoryUsage().heapUsed - baseline
-        }
+        if (iteration % GC_INTERVAL !== GC_INTERVAL - 1) continue
+        collectGarbage()
+        const growth = process.memoryUsage().heapUsed - baseline
         peak = Math.max(peak, growth)
         if (growth >= HEAP_GROWTH_LIMIT) dumpMutant(label, mutant.bytes)
-        assert.ok(growth < HEAP_GROWTH_LIMIT, `${label}: heap grew by ${Math.round(growth / 1048576)} MB`)
+        assert.ok(growth < HEAP_GROWTH_LIMIT, `${label}: live heap grew by ${Math.round(growth / 1048576)} MB after a full garbage collection`)
     }
     if (process.env.TEMPLATE_FUZZ_REPORT) {
         console.log(`filled ${filledCount} of ${ITERATIONS}, peak heap growth ${(peak / 1048576).toFixed(1)} MB`)

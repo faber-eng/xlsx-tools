@@ -6,7 +6,7 @@ import { TemplateError } from './template-error'
 import {
     AttributeScan, ContentTypesScan, FormulaTextScan, HiddenNameScan, PlaceholderScan, StylesScan, TableScan, refuseCommentsBelow, scanPart
 } from './template-package-scan'
-import { HiddenNames, PlanSet, sheetKey } from './template-plan-set'
+import { HiddenNames, PlanSet, sheetKey, sheetMentionKeys } from './template-plan-set'
 import {
     AreaChoice, AreaSheetPlan, DEFAULT_AREA_NAME, DEFAULT_MAX_SOURCE_BYTES, DEFAULT_MAX_UNCOMPRESSED_BYTES, MAX_AREAS, MAX_LISTED_NAMES, MarkerCell,
     TemplateAreaPlan, TemplateBase, TemplatePlan, TemplateRowCell, TemplateSheetPlan
@@ -355,6 +355,7 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
 
     const markers: MarkerCell[] = []
     const crossSheet = new Set<number>()
+    const formulaSheets = new Set<number>()
     const budget = { used: 0 }
     for (let position = 0; position < worksheetIndexes.length; position++) {
         const index = worksheetIndexes[position]
@@ -364,6 +365,7 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
         const result = await scanWorksheet(archive, registry, sheets[index].part as string, scan)
         for (let item = 0; item < result.markers.length; item++) markers.push(result.markers[item])
         if (result.crossSheetFormula) crossSheet.add(index)
+        if (result.hasFormula) formulaSheets.add(index)
     }
 
     return {
@@ -372,7 +374,7 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
         sheets, stylesPart, contentTypeOverrides: contentTypes.overrides, placeholders: placeholders.found,
         calcChainPart: calcChainPart === undefined ? undefined : archive.find(calcChainPart)?.name,
         templateMainType: mainType.endsWith(TEMPLATE_TYPE_SUFFIX) && !mainType.endsWith(MAIN_TYPE_SUFFIX),
-        markers, crossSheet, firstHiddenName: hiddenNames.largest + 1, onlySheet, explicit
+        markers, crossSheet, formulaSheets, firstHiddenName: hiddenNames.largest + 1, onlySheet, explicit
     }
 }
 
@@ -487,6 +489,10 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
     const candidateParts = new Map<string, 'table' | 'chart' | 'drawing' | 'sheet'>()
     const partOwners = new Map<string, number>()
     const otherSheetParts = new Map<number, string>()
+    for (let index = 0; index < sheets.length; index++) {
+        const part = sheets[index].part
+        if (part !== undefined && base.formulaSheets.has(index) && !areasOfSheet.has(index)) affectedSheets.set(index, part)
+    }
     for (const [index, part] of affectedSheets) {
         candidateParts.set(part.toLowerCase(), 'sheet')
         otherSheetParts.set(index, part)
@@ -543,6 +549,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
     await scanPart(archive, base.workbookPart, registry, nameScan)
     const areaSheetNames = new Set<string>()
     for (let index = 0; index < areaSheets.length; index++) areaSheetNames.add(sheetKey(areaSheets[index].name))
+    const areaSheetKeys = sheetMentionKeys(areaSheets.map(sheet => sheet.name))
     for (const [part, type] of base.contentTypeOverrides) {
         if (type === TABLE_TYPE) {
             const entry = archive.find(part)
@@ -553,9 +560,9 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         } else if (type === CHART_TYPE || type === CHART_EX_TYPE) {
             const entry = archive.find(part)
             if (entry === undefined) continue
-            const scan = new FormulaTextScan(new Set(['f']), hypothetical, -1, entry.name)
+            const scan = new FormulaTextScan(new Set(['f']), hypothetical, -1, entry.name, areaSheetKeys)
             await scanPart(archive, entry.name, registry, scan)
-            if (!scan.affected) continue
+            if (!scan.affected && (!scan.mentions || type === CHART_EX_TYPE)) continue
             if (type === CHART_EX_TYPE) {
                 throw new TemplateError('UNSUPPORTED_FEATURE', `The chart ${entry.name} is a newer chart type (waterfall, histogram, funnel, map and others) that reads the sheet of an area. The library cannot move its ranges. Fix: remove the chart or use a column, bar, line or pie chart.`)
             }

@@ -50,6 +50,7 @@ export interface AreaRowScan {
 export interface SheetScanResult {
     markers: MarkerCell[]
     crossSheetFormula: boolean
+    hasFormula: boolean
     affected: boolean
     lastRow: number
     mergeCount: number
@@ -80,6 +81,7 @@ export class WorksheetScan implements XmlHandler {
     readonly result: SheetScanResult = {
         markers: [],
         crossSheetFormula: false,
+        hasFormula: false,
         affected: false,
         lastRow: 0,
         mergeCount: 0,
@@ -342,6 +344,7 @@ export class WorksheetScan implements XmlHandler {
 
     private openFormula(attributes: XmlAttributes): void {
         this.hasFormula = true
+        this.result.hasFormula = true
         this.formulaType = attributes.get('t')
         this.formulaRef = attributes.get('ref')
         const index = attributes.get('si')

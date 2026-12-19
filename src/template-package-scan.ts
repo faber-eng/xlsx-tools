@@ -4,7 +4,7 @@ import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
 import { MAX_NAME_FORMULA_CHARS, MAX_PLACEHOLDER_STRINGS, MAX_RAW_XF_CHARS, MAX_TEMPLATE_CELLXFS, PLACEHOLDER_PATTERN, RawXf } from './template-plan'
 import { TemplateError } from './template-error'
 import { parseCellPosition, cellPosition } from './template-refs'
-import { PlanSet } from './template-plan-set'
+import { PlanSet, mentionsSheet } from './template-plan-set'
 import { StreamRegistry, ZipArchive } from './zip-reader'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
@@ -192,10 +192,14 @@ export class TableScan implements XmlHandler {
 export class FormulaTextScan implements XmlHandler {
     wantsText = false
     affected = false
+    mentions = false
     private buffer = ''
     private active = false
 
-    constructor(private readonly names: ReadonlySet<string>, private readonly plans: PlanSet, private readonly owner: number, private readonly where: string) {}
+    constructor(
+        private readonly names: ReadonlySet<string>, private readonly plans: PlanSet, private readonly owner: number, private readonly where: string,
+        private readonly sheetKeys: readonly string[] = []
+    ) {}
 
     open(name: string): void {
         if (!this.names.has(name)) return
@@ -217,6 +221,7 @@ export class FormulaTextScan implements XmlHandler {
         this.buffer = ''
         if (text.length > MAX_NAME_FORMULA_CHARS) throw new XlsxReadError('LIMIT', `A formula in ${this.where} is longer than ${MAX_NAME_FORMULA_CHARS} characters`)
         if (text.length === 0 || (text.indexOf('!') === -1 && this.owner < 0)) return
+        if (!this.mentions && mentionsSheet(text, this.sheetKeys)) this.mentions = true
         if (this.plans.move(text, this.owner, `part ${this.where}`) !== text) this.affected = true
     }
 }

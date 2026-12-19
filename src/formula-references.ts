@@ -553,8 +553,8 @@ function lowerCode(code: number): number {
     return lower.length === 1 ? lower.charCodeAt(0) : code
 }
 
-/** Folds one UTF-16 unit at a time, as `sheetNameEquals` does, so both sides of a comparison use one rule. */
-function foldName(name: string): string {
+/** Folds one UTF-16 unit at a time, as `sheetNameEquals` does, so every comparison of sheet names in the library uses one rule. */
+export function foldName(name: string): string {
     let folded = ''
     for (let index = 0; index < name.length; index++) folded += String.fromCharCode(lowerCode(name.charCodeAt(index)))
     return folded
@@ -643,8 +643,13 @@ function isLongRange(text: string, references: Int32Array, prefixes: Int32Array,
  *
  * A reference with `#REF!` before the `!` (a deleted sheet) never counts. A result over `MAX_FORMULA_CHARS` sets `plan.formulaTooLong`.
  * The caller must then fail with `LIMIT`, as the reader does for a shared formula that grows too much.
+ *
+ * With `singleCellGrows` (and no `namer`), a single cell on the row of an insert point counts as the range of that row: `C5` becomes `C5:C8` when the
+ * point adds 3 rows. Charts use it, because Excel writes the series of a one-row table as one cell.
  */
-export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, ownerIsTarget: boolean, insidePoint = -1, namer?: ReferenceNamer): string {
+export function insertRows(
+    compiled: CompiledFormula, plan: RowInsertPlan, ownerIsTarget: boolean, insidePoint = -1, namer?: ReferenceNamer, singleCellGrows = false
+): string {
     const prefixes = compiled.prefixes
     if (prefixes === undefined) throw new Error('insertRows needs a formula from compileFormula(text, true)')
     const references = compiled.references
@@ -674,6 +679,18 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
                 last = references[at + 2]
                 changed = true
                 continue
+            }
+            if (singleCellGrows && namer === undefined && kind === KIND_CELL) {
+                const through = plan.countThrough(row)
+                const grown = row + cumulative[through]
+                if (through > plan.countBefore(row) && grown !== moved) {
+                    const column = references[at + 3]
+                    const firstText = moved === row ? text.substring(start, references[at + 2]) : formatReference(kind, column, moved, flags)
+                    output += text.substring(last, start) + (grown > MAX_ROW || moved > MAX_ROW ? REF_ERROR : `${firstText}:${formatReference(kind, column, grown, flags)}`)
+                    last = references[at + 2]
+                    changed = true
+                    continue
+                }
             }
             if (moved === row) continue
             output += text.substring(last, start) + (moved > MAX_ROW ? REF_ERROR : formatReference(kind, references[at + 3], moved, flags))

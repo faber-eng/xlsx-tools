@@ -1,11 +1,28 @@
-import { MAX_FORMULA_CHARS, ReferenceNamer, RowInsertPlan, compileFormula, insertRows } from './formula-references'
+import { CompiledFormula, MAX_FORMULA_CHARS, ReferenceNamer, RowInsertPlan, compileFormula, foldName, insertRows } from './formula-references'
 import { TemplateError } from './template-error'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const MAX_HIDDEN_NAMES = 65536
 
-export function sheetKey(name: string): string {
-    return name.toLowerCase().split('\u03c2').join('\u03c3')
+export const sheetKey = foldName
+
+export function mentionsSheet(text: string, sheetKeys: readonly string[]): boolean {
+    if (text.indexOf('!') === -1) return false
+    const folded = foldName(text)
+    for (let index = 0; index < sheetKeys.length; index++) {
+        if (folded.indexOf(sheetKeys[index]) !== -1) return true
+    }
+    return false
+}
+
+/** The folded names of the sheets, in the plain and in the quoted form, for `mentionsSheet`. */
+export function sheetMentionKeys(names: readonly string[]): string[] {
+    const keys: string[] = []
+    for (let index = 0; index < names.length; index++) {
+        keys.push(foldName(names[index]))
+        if (names[index].indexOf("'") !== -1) keys.push(foldName(names[index].split("'").join("''")))
+    }
+    return keys
 }
 
 export function quoteSheetName(name: string): string {
@@ -145,15 +162,17 @@ export class PlanSet {
     /**
      * Applies rule T to the references of a formula. `owner` is the index of the sheet that holds the formula, or -1. `inside` is the area whose
      * template row holds the formula, or -1. With `template` true, a reference that needs a hidden name must have absolute rows.
+     * With `singleCellGrows` true, a single cell on the row of an area counts as the range of that row (chart series).
      * With `rule` true, the formula is in a conditional format or a validation: Excel moves its relative references for each cell of the range,
      * so a reference that needs a hidden name must be absolute in the row and in the column.
      * It checks and clears the flags of each plan after each formula, so one formula never gets the blame for another.
      */
-    move(text: string, owner: number, where: string, inside = -1, template = false, rule = false): string {
+    move(text: string, owner: number, where: string, inside = -1, template = false, rule = false, singleCellGrows = false): string {
         if (text.length === 0 || this.bySheet.size === 0) return text
         const entries = this.build()
         const unknown = !this.allKnown
         let result = text
+        let compiled: CompiledFormula | undefined
         for (let index = 0; index < entries.length; index++) {
             const entry = entries[index]
             const ownerIsTarget = owner === entry.sheetIndex
@@ -167,7 +186,8 @@ export class PlanSet {
             let threeD = false
             let tooLong = false
             try {
-                moved = insertRows(compileFormula(result, true), plan, ownerIsTarget, insidePoint, namer)
+                if (compiled === undefined || compiled.text !== result) compiled = compileFormula(result, true)
+                moved = insertRows(compiled, plan, ownerIsTarget, insidePoint, namer, singleCellGrows)
                 threeD = plan.threeDHit
                 tooLong = plan.formulaTooLong
             } finally {

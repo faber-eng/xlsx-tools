@@ -96,7 +96,7 @@ test('full template: every reference kind moves, calcChain goes, caches drop', a
     assert.ok(files['xl/tables/table1.xml'].includes('<autoFilter ref="A4:C7"/>'))
     assert.ok(files['xl/charts/chart1.xml'].includes('Data!$C$5:$C$7'))
     assert.ok(!files['xl/charts/chart1.xml'].includes('<c:pt idx="0"><c:v>1</c:v>'))
-    assert.ok(files['xl/charts/chart1.xml'].includes('<c:numCache><c:ptCount val="1"/></c:numCache>'))
+    assert.ok(!files['xl/charts/chart1.xml'].includes('numCache'))
     assert.ok(files['xl/drawings/drawing1.xml'].includes('<xdr:row>9</xdr:row>'))
     assert.ok(files['xl/drawings/drawing1.xml'].includes('<xdr:row>3</xdr:row>'))
     assert.ok(files['xl/worksheets/sheet2.xml'].includes('<f>Data!C8*2</f>'))
@@ -111,12 +111,12 @@ test('full template: every reference kind moves, calcChain goes, caches drop', a
     assert.equal(rows.length, 7)
 })
 
-test('with zero extra rows the tables, charts and other sheets are copied unchanged', async () => {
+test('with zero extra rows the tables and drawings are copied unchanged', async () => {
     const source = fullTemplate()
     const out = await fill(source, [{ date: 1, item: 'a', qty: 1 }], { values: { customer: 'x' } }, FULL_OPEN)
     const before = await crcs(source)
     const after = await crcs(out.buffer)
-    for (const name of ['xl/tables/table1.xml', 'xl/charts/chart1.xml', 'xl/drawings/drawing1.xml', 'xl/worksheets/sheet2.xml']) assert.equal(after.get(name), before.get(name), name)
+    for (const name of ['xl/tables/table1.xml', 'xl/drawings/drawing1.xml']) assert.equal(after.get(name), before.get(name), name)
 })
 
 test('date values get a derived style when the template cell is not a date', async () => {

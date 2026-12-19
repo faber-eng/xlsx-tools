@@ -142,6 +142,8 @@ export interface TemplateBase {
     placeholders: ReadonlyMap<number, string>
     markers: MarkerCell[]
     crossSheet: Set<number>
+    /** The sheets that have a formula cell. The writer rewrites them on every fill, to drop the cached results. */
+    formulaSheets: Set<number>
     /** The first number for a hidden name that no defined name of the template uses. */
     firstHiddenName: number
     /** The sheet that the option `sheet` names. Only this sheet can hold an area. */

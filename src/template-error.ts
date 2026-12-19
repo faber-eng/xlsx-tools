@@ -2,6 +2,7 @@ export type TemplateErrorCode =
     | 'NO_AREA'
     | 'BAD_AREA'
     | 'NO_KEYS'
+    | 'UNKNOWN_KEYS'
     | 'UNSUPPORTED_FEATURE'
     | 'MACROS'
     | 'ACTIVE_CONTENT'

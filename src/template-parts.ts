@@ -1,5 +1,5 @@
 import { MAX_FORMULA_CHARS } from './formula-references'
-import { PlanSet } from './template-plan-set'
+import { PlanSet, mentionsSheet } from './template-plan-set'
 import { MAX_NAME_FORMULA_CHARS, RawXf, TemplatePlan } from './template-plan'
 import { XlsxReadError } from './xlsx-read-error'
 import { moveRangeList, movedRow } from './template-refs'
@@ -13,6 +13,7 @@ const CALC_PR_FOLLOWERS = new Set([
     'oleSize', 'customWorkbookViews', 'pivotCaches', 'smartTagPr', 'smartTagTypes', 'webPublishing', 'fileRecoveryPr', 'webPublishObjects', 'extLst'
 ])
 const CHART_CACHES = new Set(['numCache', 'strCache', 'multiLvlStrCache'])
+const SERIES_DATA = new Set(['val', 'cat', 'xVal', 'yVal', 'bubbleSize'])
 const CHART_REFERENCES = new Set(['numRef', 'strRef', 'multiLvlStrRef'])
 
 function formulaMover(set: PlanSet, owner: number, where: string, maxChars: number, onChange?: () => void): (text: string) => string {
@@ -174,16 +175,34 @@ export function tableFix(set: PlanSet, ownerSheet: number, where: string): XmlRe
     }
 }
 
-export function chartFix(set: PlanSet, where: string): XmlRewriteHandler {
+/**
+ * Moves the ranges of a chart. A reference that reads a sheet with an area loses its cached values, whether its range moves or not, because the
+ * rows of the area change. In the data of a series (`val`, `cat`, `xVal`, `yVal`, `bubbleSize`), a single cell on the area row grows with the area:
+ * Excel writes the series of a table with one data row as one cell.
+ */
+export function chartFix(set: PlanSet, where: string, areaSheetKeys: readonly string[]): XmlRewriteHandler {
     let dropCache = false
-    const move = formulaMover(set, -1, where, MAX_NAME_FORMULA_CHARS, () => { dropCache = true })
+    let inSeriesData = 0
     return {
         open(name: string, _attributes: XmlAttributes, edit: XmlTagEdit): void {
-            if (name === 'f') edit.transformContent(move, MAX_NAME_FORMULA_CHARS + 1)
-            else if (dropCache && CHART_CACHES.has(name)) edit.drop()
+            if (name === 'f') {
+                const grows = inSeriesData > 0
+                edit.transformContent(text => {
+                    if (text.length === 0) return text
+                    if (text.length > MAX_NAME_FORMULA_CHARS) throw new XlsxReadError('LIMIT', `A formula in ${where} is longer than ${MAX_NAME_FORMULA_CHARS} characters`)
+                    const moved = set.move(text, -1, `part ${where}`, -1, false, false, grows)
+                    if (moved !== text || mentionsSheet(text, areaSheetKeys)) dropCache = true
+                    return moved
+                }, MAX_NAME_FORMULA_CHARS + 1)
+            } else if (dropCache && CHART_CACHES.has(name)) {
+                edit.drop()
+            } else if (SERIES_DATA.has(name)) {
+                inSeriesData++
+            }
         },
         close(name: string): void {
             if (CHART_REFERENCES.has(name)) dropCache = false
+            else if (SERIES_DATA.has(name)) inSeriesData--
         }
     }
 }

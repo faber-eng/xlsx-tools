@@ -19,6 +19,7 @@ const RANGE_ATTRIBUTE_ELEMENTS = new Map<string, string>([
     ['autoFilter', 'ref'], ['sortState', 'ref'], ['sortCondition', 'ref'], ['conditionalFormatting', 'sqref'], ['dataValidation', 'sqref'],
     ['ignoredError', 'sqref'], ['protectedRange', 'sqref']
 ])
+const CACHED_VALUE_TYPES = new Set(['str', 'b', 'e', 'n'])
 const FORMULA_ELEMENTS = new Set(['f', 'formula', 'formula1', 'formula2'])
 
 export type WriteText = (text: string) => Promise<void>
@@ -89,6 +90,7 @@ export class SheetFill implements XmlRewriteHandler {
     private rowShift = 0
     private movedRows = false
     private cellColumn = 0
+    private inFormulaCell = false
     private readonly shared: SharedFormulaTable
     private lastRow = 0
     private inSparkline = false
@@ -133,6 +135,9 @@ export class SheetFill implements XmlRewriteHandler {
                 case 'row': this.openRow(attributes, edit); return
                 case 'c': this.openCell(attributes, edit); return
                 case 'f': this.openCellFormula(attributes, edit); return
+                case 'v':
+                    if (this.inFormulaCell) edit.drop()
+                    return
             }
             return
         }
@@ -219,6 +224,7 @@ export class SheetFill implements XmlRewriteHandler {
         const reference = attributes.get('r')
         if (reference !== undefined && parseCellPosition(reference)) this.cellColumn = cellPosition.column
         else this.cellColumn++
+        this.inFormulaCell = false
         const markers = this.options.markers
         if (markers !== undefined) {
             const marker = markers.get(this.row * 16385 + this.cellColumn)
@@ -229,11 +235,14 @@ export class SheetFill implements XmlRewriteHandler {
             }
         }
         if (this.rowShift !== 0 && reference !== undefined) edit.setAttribute('r', `${columnName(this.cellColumn - 1)}${this.row + this.rowShift}`)
+        if (CACHED_VALUE_TYPES.has(attributes.get('t') ?? '')) edit.holdForChild()
     }
 
     private openCellFormula(attributes: XmlAttributes, edit: XmlTagEdit): void {
         const type = attributes.get('t')
         if (type === 'dataTable') return
+        this.inFormulaCell = true
+        edit.removeHeldAttribute('t')
         const row = this.row
         const column = this.cellColumn
         const index = type === 'shared' ? Number(attributes.get('si') ?? -1) : -1

@@ -424,3 +424,41 @@ test('a self-closing tag with an attribute edit still waits for its close, with 
         assert.equal(output, '<w><e a="2"><in/></e><mid/><n/></w>', `size ${size}`)
     }
 })
+
+const HELD_XML = '<r><c r="A1" t="str" s="1"> <f>x</f><v>1</v></c><c r="B1" t="str"><v>keep</v></c><c r="C1" t="b"/><c r="D1" t="e"></c></r>'
+
+function heldHandler(): XmlRewriteHandler {
+    let inFormula = false
+    return {
+        open(name, attributes, edit) {
+            if (name === 'c') {
+                inFormula = false
+                if (attributes.get('t') !== undefined) edit.holdForChild()
+            } else if (name === 'f') {
+                inFormula = true
+                edit.removeHeldAttribute('t')
+            } else if (name === 'v' && inFormula) {
+                edit.drop()
+            }
+        }
+    }
+}
+
+test('holdForChild lets the next tag remove an attribute of the held tag, for every block size', async () => {
+    const expected = '<r><c r="A1" s="1"> <f>x</f></c><c r="B1" t="str"><v>keep</v></c><c r="C1" t="b"/><c r="D1" t="e"></c></r>'
+    for (const size of [1, 2, 3, 5, 7, 16, 1 << 20]) assert.equal(await run(HELD_XML, heldHandler(), size), expected, `size ${size}`)
+})
+
+test('holdForChild with edits of the same tag keeps the attribute edits and the text between the tags', async () => {
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) {
+            if (name === 'c') {
+                edit.setAttribute('r', 'Z9')
+                edit.holdForChild()
+            } else if (name === 'f') {
+                edit.removeHeldAttribute('t')
+            }
+        }
+    }
+    for (const size of [1, 4, 1 << 20]) assert.equal(await run('<r><c r="A1" t="str">\n  <f>x</f></c></r>', handler, size), '<r><c r="Z9">\n  <f>x</f></c></r>', `size ${size}`)
+})

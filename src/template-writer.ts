@@ -7,8 +7,8 @@ import { HtmlInput } from './html-template'
 import { MergeList, MAX_MERGES_PER_SHEET } from './merge-list'
 import { ImageValue } from './object-values'
 import { TemplateError } from './template-error'
-import { OpenTemplateOptions, analyzeAreas, areaSignature, buildTemplateBase, checkActiveContent, deriveAreas, singleMarkers } from './template-open'
-import { HiddenNames, PlanArea, PlanSet } from './template-plan-set'
+import { OpenTemplateOptions, analyzeAreas, splitAreaKey, areaSignature, buildTemplateBase, checkActiveContent, deriveAreas, singleMarkers } from './template-open'
+import { HiddenNames, PlanArea, PlanSet, sheetMentionKeys } from './template-plan-set'
 import { EntryOutput, TemplateOutput } from './template-output'
 import { derivedXfXml, chartFix, contentTypesFix, drawingFix, stylesFix, tableFix, workbookFix, workbookRelationshipsFix } from './template-parts'
 import { AreaChoice, AreaSheetPlan, DEFAULT_AREA_NAME, DEFAULT_MAX_UNCOMPRESSED_BYTES, MAX_TEMPLATE_CELLXFS, DEFAULT_MAX_SOURCE_BYTES, MarkerCell, TemplateAreaPlan, TemplateBase, TemplatePlan, TemplateRowCell } from './template-plan'
@@ -27,6 +27,8 @@ import { columnName } from './xml'
 const KEEP = '\u0001keep\u0001'
 const DATE_FORMAT = 'yyyy-mm-dd'
 const DATETIME_FORMAT = 'yyyy-mm-dd hh:mm:ss'
+const MAX_LISTED_KEYS = 10
+const MAX_LISTED_AREA_KEYS = 20
 const ROWS_BETWEEN_FLUSHES = 256
 const BATCH_CELLS = 65536
 const MERGE_PIECE_CHARS = 65536
@@ -51,6 +53,17 @@ export interface TemplateAreaInfo {
     firstColumn: number
     lastColumn: number
     keys: string[]
+}
+
+/** A `{{key}}` cell of the template. The list of markers never depends on the values. */
+export interface TemplateMarkerInfo {
+    /** The text between the braces, for example `customer` or `items.price`. This is the key to give in `values`. */
+    key: string
+    /** The part of the key before the first dot (for `items.price`, `items`), or `null` for a key without a dot. Only `createWriter` decides whether the cell is a single value or a cell of an area. */
+    area: string | null
+    sheet: string
+    /** The cell in A1 style, for example `B2`. */
+    cell: string
 }
 
 export interface TemplateAreaResult {
@@ -144,7 +157,6 @@ function isKeep(cell: GridCell | undefined): boolean {
     return cell === undefined || (cell.formula === undefined && (cell.value === '' || cell.value === KEEP))
 }
 
-/** The rows of one area. Each area keeps its own layout, merges and row count, so that several areas can share one writer. */
 /** A plain `{{key}}` row next to named areas can be a single value. The values of `createWriter` decide it, so the check waits for them. */
 function hasPlainAreaNextToNamedAreas(choices: readonly AreaChoice[]): boolean {
     let plain = false
@@ -157,12 +169,58 @@ function hasPlainAreaNextToNamedAreas(choices: readonly AreaChoice[]): boolean {
     return plain && named
 }
 
+/** The rows of one area. Each area keeps its own layout, merges and row count, so that several areas can share one writer. */
+/**
+ * Finds the property of a row object for each column key. An exact name comes first. A table area also accepts a name that differs only in case
+ * when one column of the area has that name. The lookup remembers the name that matched, so a row costs one property test for each column.
+ */
+class KeyLookup {
+    private readonly unique: boolean[]
+    private readonly remembered: (string | undefined)[]
+
+    constructor(keys: readonly (string | undefined)[], private readonly caseFree: boolean, width: number) {
+        this.unique = new Array(width).fill(false)
+        this.remembered = new Array(width)
+        if (!caseFree) return
+        const spellings = new Map<string, Set<string>>()
+        for (let column = 0; column < width; column++) {
+            const key = keys[column]
+            if (key === undefined) continue
+            const lower = key.toLowerCase()
+            const set = spellings.get(lower)
+            if (set === undefined) spellings.set(lower, new Set([key]))
+            else set.add(key)
+        }
+        for (let column = 0; column < width; column++) {
+            const key = keys[column]
+            if (key !== undefined) this.unique[column] = (spellings.get(key.toLowerCase()) as Set<string>).size === 1
+        }
+    }
+
+    sourceKey(object: Record<string, unknown>, key: string, column: number): string | undefined {
+        if (Object.prototype.hasOwnProperty.call(object, key)) return key
+        if (!this.caseFree || !this.unique[column]) return undefined
+        const last = this.remembered[column]
+        if (last !== undefined && Object.prototype.hasOwnProperty.call(object, last)) return last
+        const lower = key.toLowerCase()
+        const names = Object.keys(object)
+        for (let index = 0; index < names.length; index++) {
+            if (names[index].toLowerCase() === lower) {
+                this.remembered[column] = names[index]
+                return names[index]
+            }
+        }
+        return undefined
+    }
+}
+
 class AreaFill {
     readonly layout: TableLayout
     readonly merges = new MergeList()
     private readonly prefix: string
     private readonly suffix: string
     private readonly columnKeys: (string | undefined)[]
+    private readonly keyLookup: KeyLookup
     private readonly formulas: (CompiledFormula | undefined)[]
     private readonly width: number
     readonly rowOffset: number
@@ -183,6 +241,7 @@ class AreaFill {
                 if (cell.column >= plan.firstColumn && cell.column <= plan.lastColumn) this.columnKeys[cell.column - plan.firstColumn] = key
             }
         }
+        this.keyLookup = new KeyLookup(this.columnKeys, plan.kind === 'table', this.width)
         this.formulas = new Array(plan.cells.length)
         for (let position = 0; position < plan.cells.length; position++) {
             const cell = plan.cells[position]
@@ -290,6 +349,7 @@ class AreaFill {
             throw new TemplateError('NO_KEYS', 'The area has no keys, so writeObjects cannot find the columns. Fix: put {{key}} in the cells of the area row, name a table, or use writeRows.')
         }
         const keys = this.columnKeys
+        const lookup = this.keyLookup
         const batch = Math.max(1, Math.min(ROWS_BETWEEN_FLUSHES, Math.floor(BATCH_CELLS / Math.max(1, this.width))))
         for (let start = 0; start < objects.length; start += batch) {
             const end = Math.min(start + batch, objects.length)
@@ -297,15 +357,30 @@ class AreaFill {
             for (let index = start; index < end; index++) {
                 const object = objects[index]
                 const cells: CellInput[] = new Array(this.width)
+                let matched = false
                 for (let column = 0; column < this.width; column++) {
                     const key = keys[column]
-                    const value = key === undefined || !Object.prototype.hasOwnProperty.call(object, key) ? undefined : object[key]
+                    const source = key === undefined ? undefined : lookup.sourceKey(object, key, column)
+                    if (source !== undefined) matched = true
+                    const value = source === undefined ? undefined : object[source]
                     cells[column] = value === undefined || value === null ? { value: null } : objectCell(value, { key: key as string })
                 }
+                if (!matched) this.checkKnownKeys(object)
                 rows[index - start] = { cells }
             }
             await this.addRows(rows)
         }
+    }
+
+    private checkKnownKeys(object: Record<string, unknown>): void {
+        const objectKeys = Object.keys(object)
+        if (objectKeys.length === 0) return
+        const shown = objectKeys.slice(0, MAX_LISTED_KEYS).join(', ')
+        const areaKeys = this.plan.keys.slice(0, MAX_LISTED_AREA_KEYS).join(', ')
+        throw new TemplateError('UNKNOWN_KEYS',
+            `The object has the keys ${shown}${objectKeys.length > MAX_LISTED_KEYS ? ` and ${objectKeys.length - MAX_LISTED_KEYS} more` : ''}, and none of them is a key of the area "${this.plan.name}". ` +
+            `The keys of the area are ${areaKeys}${this.plan.keys.length > MAX_LISTED_AREA_KEYS ? ` and ${this.plan.keys.length - MAX_LISTED_AREA_KEYS} more` : ''}. ` +
+            'Fix: use the key names of the area' + (this.plan.kind === 'table' ? ' (a table area also accepts a name that differs only in upper and lower case, when one column has it)' : '') + '.')
     }
 
     finish(): void {
@@ -338,7 +413,9 @@ class FillWriter implements TemplateWriter {
     styles!: StyleDeriver
     planSet!: PlanSet
     private plan!: TemplatePlan
-    private readonly output: TemplateOutput
+    private startedOutput: TemplateOutput | undefined
+    private knownPlan: TemplatePlan | undefined
+    private closeReason: Error | undefined
     private archive!: ZipArchive
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
     private fills: (AreaFill | undefined)[] = []
@@ -357,39 +434,45 @@ class FillWriter implements TemplateWriter {
     private written = 0
 
     constructor(
-        private readonly template: XlsxTemplate, private readonly planPromise: Promise<TemplatePlan>, private readonly names: string[], sink: ByteSink,
-        private readonly options: TemplateWriterOptions
+        private readonly template: XlsxTemplate, private readonly planPromise: Promise<TemplatePlan>, private readonly names: string[], private readonly target: string | Writable,
+        private readonly options: TemplateWriterOptions, resolvedPlan: TemplatePlan | undefined
     ) {
+        this.knownPlan = resolvedPlan
         this.typing = { detectNumbers: options.detectNumbers, dateTimeZone: options.dateTimeZone }
-        this.output = new TemplateOutput(sink, options.backgroundCompression === true)
         this.maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
         this.log = options.logger ?? (() => {})
         this.values = options.values ?? {}
-        this.planPromise.catch(() => {})
+        this.planPromise.then(plan => { this.knownPlan = plan }, () => {})
         for (let index = 0; index < names.length; index++) this.handles.push(new AreaHandle(this, index))
     }
 
     get rowCount(): number {
-        if (this.plan === undefined) return 0
+        const plan = this.plan ?? this.knownPlan
+        if (plan === undefined) return 0
         const index = Math.max(this.current, 0)
         const fill = this.fills[index]
-        return this.plan.areas[index].row - 1 + (fill === undefined ? 0 : fill.rowOffset + fill.rowCount)
+        return plan.areas[index].row - 1 + (fill === undefined ? 0 : fill.rowOffset + fill.rowCount)
     }
 
     get remainingRows(): number {
-        if (this.plan === undefined) return this.maxRows
+        const plan = this.plan ?? this.knownPlan
+        if (plan === undefined) return this.maxRows
         const index = Math.max(this.current, 0)
-        const area = this.plan.areas[index]
-        const sheet = this.areaSheetOf(area.sheetIndex)
+        const area = plan.areas[index]
+        const sheet = this.areaSheetOf(area.sheetIndex, plan)
         return this.maxRows - this.rowCount - (sheet.lastRow - area.row)
+    }
+
+    private get output(): TemplateOutput {
+        return this.startedOutput as TemplateOutput
     }
 
     get pendingLength(): number {
         return this.sheetOut?.pendingLength ?? 0
     }
 
-    private areaSheetOf(sheetIndex: number): AreaSheetPlan {
-        for (let index = 0; index < this.plan.areaSheets.length; index++) if (this.plan.areaSheets[index].sheetIndex === sheetIndex) return this.plan.areaSheets[index]
+    private areaSheetOf(sheetIndex: number, plan: TemplatePlan = this.plan): AreaSheetPlan {
+        for (let index = 0; index < plan.areaSheets.length; index++) if (plan.areaSheets[index].sheetIndex === sheetIndex) return plan.areaSheets[index]
         throw new Error('The sheet has no area')
     }
 
@@ -542,17 +625,25 @@ class FillWriter implements TemplateWriter {
     async abort(error?: Error): Promise<void> {
         if (this.state !== 'open') return
         this.state = 'aborted'
+        this.closeReason = error
         if (error) this.log(`Fill stopped: ${error.message}`)
         this.registry.closed = true
         for (const stream of Array.from(this.registry.streams)) stream.destroy()
         this.template.release(this)
-        await this.output.abort(error)
+        if (this.startedOutput !== undefined) await this.startedOutput.abort(error)
+        else if (typeof this.target !== 'string') await new WritableSink(this.target).abort(error)
         if (this.run !== undefined) await this.run.close().catch(() => {})
+    }
+
+    private closedError(): Error {
+        const reason = this.closeReason
+        if (reason instanceof XlsxReadError && reason.code === 'CLOSED') return reason
+        return new XlsxReadError('CLOSED', reason === undefined ? 'The writer is closed' : `The writer is closed: ${reason.message}`, reason)
     }
 
     private guard<T>(operation: () => Promise<T>): Promise<T> {
         const result = this.queue.then(async () => {
-            if (this.state !== 'open') throw new Error('The writer is closed')
+            if (this.state !== 'open') throw this.closedError()
             try {
                 return await operation()
             } catch (error) {
@@ -588,7 +679,10 @@ class FillWriter implements TemplateWriter {
         if (this.started) return
         this.started = true
         const plan = await this.planPromise
+        if (this.state !== 'open') throw this.closedError()
         this.plan = plan
+        const sink = typeof this.target === 'string' ? new FileStreamSink(this.target) : new WritableSink(this.target)
+        this.startedOutput = new TemplateOutput(sink, this.options.backgroundCompression === true)
         this.styles = new StyleDeriver(plan)
         this.archive = plan.archive.withInflateBudget(plan.maxUncompressedBytes)
         const references: PlanArea[] = []
@@ -760,6 +854,7 @@ class FillWriter implements TemplateWriter {
             if (this.styles.xfs.length > 0) await rewrite(plan.styles.part, stylesFix(this.styles.formats, this.styles.xfs, plan.styles.hasNumberFormats))
             else await copy(plan.styles.part)
         }
+        const areaSheetKeys = sheetMentionKeys(plan.areaSheets.map(sheet => sheet.name))
         const forced = new Set<string>()
         for (const sheetIndex of plan.markerSheets.keys()) {
             const part = plan.sheets[sheetIndex].part
@@ -770,12 +865,12 @@ class FillWriter implements TemplateWriter {
             if (entry === undefined) continue
             const name = entry.name
             const isForced = forced.delete(key)
-            if (!anyExtra && !isForced) {
+            if (!anyExtra && !isForced && kind !== 'sheet' && kind !== 'chart') {
                 await copy(name)
                 continue
             }
             if (kind === 'table') await rewrite(name, tableFix(set, plan.partOwners.get(key) ?? -1, name))
-            else if (kind === 'chart') await rewrite(name, chartFix(set, name))
+            else if (kind === 'chart') await rewrite(name, chartFix(set, name, areaSheetKeys))
             else if (kind === 'drawing') await rewrite(name, drawingFix(set, plan.partOwners.get(key) as number))
             else await this.rewriteSheet(name, rewrite)
         }
@@ -800,6 +895,7 @@ export class XlsxTemplate {
     private readonly writers = new Set<FillWriter>()
     private readonly plans = new Map<string, Promise<TemplatePlan>>()
     private defaultPlan: TemplatePlan | undefined
+    private readonly resolved = new Map<string, TemplatePlan>()
     private closed = false
 
     constructor(private readonly base: TemplateBase, private readonly opened: OpenedSource, private readonly registry: StreamRegistry) {}
@@ -824,6 +920,21 @@ export class XlsxTemplate {
         return plan.areas.map(area => ({ name: area.name, sheet: area.sheetName, row: area.row, firstColumn: area.firstColumn, lastColumn: area.lastColumn, keys: area.keys.slice() }))
     }
 
+    /**
+     * Every `{{key}}` cell of the template (16,384 at most), in sheet order. It does not depend on the values, so it is the list to use when
+     * `areas` is empty because the areas depend on the values.
+     */
+    get markers(): TemplateMarkerInfo[] {
+        const list: TemplateMarkerInfo[] = []
+        const markers = this.base.markers
+        for (let index = 0; index < markers.length; index++) {
+            const marker = markers[index]
+            const split = splitAreaKey(marker.key)
+            list.push({ key: marker.key, area: split === undefined ? null : split.name, sheet: this.base.sheets[marker.sheetIndex].name, cell: `${columnName(marker.column - 1)}${marker.row}` })
+        }
+        return list
+    }
+
     /** The first area of `areas`. */
     get area(): TemplateAreaInfo | undefined {
         return this.areas[0]
@@ -833,10 +944,14 @@ export class XlsxTemplate {
         const signature = areaSignature(choices)
         let promise = this.plans.get(signature)
         if (promise === undefined) {
-            if (this.plans.size >= MAX_CACHED_PLANS) this.plans.delete(this.plans.keys().next().value as string)
+            if (this.plans.size >= MAX_CACHED_PLANS) {
+                const oldest = this.plans.keys().next().value as string
+                this.plans.delete(oldest)
+                this.resolved.delete(oldest)
+            }
             promise = analyzeAreas(this.base, choices)
             this.plans.set(signature, promise)
-            promise.catch(() => this.plans.delete(signature))
+            promise.then(plan => { if (this.plans.get(signature) === promise) this.resolved.set(signature, plan) }, () => this.plans.delete(signature))
         }
         return promise
     }
@@ -856,8 +971,7 @@ export class XlsxTemplate {
             }
         }
         const planPromise = this.planFor(choices)
-        const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)
-        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), sink, options)
+        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), output, options, this.resolved.get(areaSignature(choices)))
         this.writers.add(writer)
         return writer
     }

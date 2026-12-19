@@ -5,6 +5,7 @@ import { outputPath } from '../shared/output-path'
 type Grid = ReadCellValue[][]
 
 const SHEET_NAME = 'Quote'
+const READ_LIMITS = { maxSourceBytes: 10_000_000, maxUncompressedBytes: 50_000_000, maxCells: 1_000_000, maxTextChars: 20_000_000 }
 const ALLOWED_FUNCTIONS = new Set(['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'COUNTA', 'ROUND', 'IF', 'AND', 'OR', 'NOT', 'ABS'])
 const SAFE_CHARACTERS = /^[A-Za-z0-9_.$:!+\-*/^(),<>=&% ]*$/
 const FUNCTION_NAME = /([A-Za-z_][A-Za-z0-9_.]*)\s*\(/g
@@ -38,7 +39,7 @@ function cellName(rowNumber: number, column: number): string {
 
 async function readGrid(file: string): Promise<Grid> {
     const grid: Grid = []
-    for await (const row of readRows(file, { formulas: true, blankRows: true })) grid.push(row.values)
+    for await (const row of readRows(file, { formulas: true, blankRows: true, ...READ_LIMITS })) grid.push(row.values)
     return grid
 }
 

@@ -27,7 +27,6 @@ async function tryConvert(label: string, source: string | Buffer, options: JsonT
 async function main(): Promise<void> {
     const fromArray = await jsonToXlsx(path.join(__dirname, 'input', 'orders.json'), outputPath('25-orders.xlsx'), {
         sheetName: 'Orders',
-        dateTimeZone: 'utc',
         objectColumns: orderColumns
     })
     console.log(`orders.json: ${fromArray.rows} rows`)
@@ -36,7 +35,6 @@ async function main(): Promise<void> {
     const fromLines = await jsonToXlsx(eventsFile, outputPath('25-events.xlsx'), {
         format: 'ndjson',
         sheetName: 'Events',
-        dateTimeZone: 'utc',
         extraKeys: 'ignore',
         types: true
     })

@@ -23,6 +23,7 @@ Input: `input/template.xlsx` is a quote with line totals, a tax column and a tot
 ## Rules
 
 - Check each formula of a file that you do not trust, before you write it again. This example shows an allowlist. It is not a complete defence. Make the list as short as your data allows, and test it with your own files.
+- Set limits when you read a file that you do not trust. The program sets `maxSourceBytes`, `maxUncompressedBytes`, `maxCells` and `maxTextChars`. Without limits, a small file can use a large amount of memory.
 - The program copies the first sheet only. Other sheets, defined names, styles and merged cells are not copied.
 - The conversions `xlsxToCsv`, `xlsxToJson` and `xlsToXlsx` never read formulas, so they are safe for such files.
 - A CSV file from data that you do not trust can start a formula in a spreadsheet program. Set `escapeFormulas: true` in `xlsxToCsv`. The default of that option is false.

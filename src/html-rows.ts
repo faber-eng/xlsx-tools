@@ -216,8 +216,11 @@ class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
         const cells = row.cells
         row.cells = []
         this.emit({ cells, header: row.onlyHeaderCells })
+        throw ROW_OVERFLOW
     }
 }
+
+const ROW_OVERFLOW = Symbol('row overflow')
 
 function writerError(error: unknown): unknown {
     if (!(error instanceof XlsxReadError)) return error
@@ -243,7 +246,7 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
         tokenizer.end()
         builder.tracker.finish(html.length)
     } catch (error) {
-        throw writerError(error)
+        if (error !== ROW_OVERFLOW) throw writerError(error)
     }
     return { rows, tableCount: builder.tableCount }
 }

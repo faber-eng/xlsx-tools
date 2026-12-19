@@ -1,0 +1,148 @@
+{
+  "sheets": [
+    {
+      "name": "Orders",
+      "state": "visible",
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "Orders, December 2026"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            "Order",
+            "Customer",
+            "Ordered at",
+            "Line"
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            null,
+            null,
+            null,
+            "Product",
+            "Quantity",
+            "Unit price"
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            "SO-1001",
+            "Nusa Trading",
+            "2026-12-01",
+            "Laptop",
+            2,
+            1299.5
+          ]
+        },
+        {
+          "number": 5,
+          "values": [
+            null,
+            null,
+            null,
+            "Dock",
+            2,
+            149
+          ]
+        },
+        {
+          "number": 6,
+          "values": [
+            null,
+            null,
+            null,
+            "Monitor",
+            4,
+            299
+          ]
+        },
+        {
+          "number": 7,
+          "values": [
+            "SO-1002",
+            "Kopi Hijau",
+            "2026-12-02",
+            "Keyboard",
+            10,
+            45
+          ]
+        },
+        {
+          "number": 8,
+          "values": [
+            null,
+            null,
+            null,
+            "Mouse",
+            10,
+            19.9
+          ]
+        },
+        {
+          "number": 9,
+          "values": [
+            "SO-1003",
+            "Laut Biru",
+            "2026-12-04",
+            "Monitor",
+            1,
+            299
+          ]
+        },
+        {
+          "number": 10,
+          "values": [
+            null,
+            null,
+            null,
+            "Cable",
+            5,
+            7.5
+          ]
+        },
+        {
+          "number": 11,
+          "values": [
+            null,
+            null,
+            null,
+            "Dock",
+            1,
+            149
+          ]
+        },
+        {
+          "number": 12,
+          "values": [
+            "SO-1004",
+            "Sinar Mas Kecil",
+            "2026-12-07",
+            "Laptop",
+            1,
+            1299.5
+          ]
+        },
+        {
+          "number": 13,
+          "values": [
+            null,
+            null,
+            null,
+            "Mouse",
+            1,
+            19.9
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

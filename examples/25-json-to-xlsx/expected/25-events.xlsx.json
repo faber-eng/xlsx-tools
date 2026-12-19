@@ -1,0 +1,48 @@
+{
+  "sheets": [
+    {
+      "name": "Events",
+      "state": "visible",
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "id",
+            "type",
+            "at",
+            "ok"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            1,
+            "login",
+            "2026-11-03T08:00:00.000Z",
+            true
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            2,
+            "export",
+            "2026-11-03T08:05:30.000Z",
+            true
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            3,
+            "logout",
+            "2026-11-03T09:10:00.000Z",
+            false
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

@@ -1,0 +1,12 @@
+{
+  "events without extraKeys": {
+    "code": "UNKNOWN_KEY",
+    "record": 2,
+    "message": "Object 2 has the key \"rows\", which the first object does not have. Set objectColumns, or set extraKeys to 'ignore'."
+  },
+  "nested 70 levels": {
+    "code": "TOO_DEEP",
+    "record": 1,
+    "message": "Record 1 has more than 64 levels of nesting"
+  }
+}

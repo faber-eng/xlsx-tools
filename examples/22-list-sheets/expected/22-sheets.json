@@ -1,0 +1,58 @@
+{
+  "sheets": [
+    {
+      "index": 0,
+      "name": "Orders",
+      "state": "visible"
+    },
+    {
+      "index": 1,
+      "name": "Customers",
+      "state": "visible"
+    },
+    {
+      "index": 2,
+      "name": "Archive",
+      "state": "hidden"
+    }
+  ],
+  "byName": [
+    {
+      "number": 1,
+      "values": [
+        "Customer",
+        "City"
+      ]
+    },
+    {
+      "number": 2,
+      "values": [
+        "Acme",
+        "Surabaya"
+      ]
+    },
+    {
+      "number": 3,
+      "values": [
+        "Borealis",
+        "Bandung"
+      ]
+    }
+  ],
+  "byIndex": [
+    {
+      "number": 1,
+      "values": [
+        "Order",
+        "Reason"
+      ]
+    },
+    {
+      "number": 2,
+      "values": [
+        900,
+        "Cancelled"
+      ]
+    }
+  ]
+}

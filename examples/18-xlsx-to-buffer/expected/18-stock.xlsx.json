@@ -1,0 +1,48 @@
+{
+  "sheets": [
+    {
+      "name": "Sheet1",
+      "state": "visible",
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "SKU",
+            "Name",
+            "Units",
+            "Price"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            "A-100",
+            "Laptop",
+            4,
+            1299.5
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            "B-200",
+            "Monitor",
+            10,
+            299.05
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            "C-300",
+            "Dock",
+            7,
+            149.11
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

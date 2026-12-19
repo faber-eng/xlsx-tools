@@ -38,6 +38,21 @@ The examples import from `../../index`. In your application, import from `@faber
 | [10-convert-csv](10-convert-csv/README.md) | Convert between `.xlsx`, CSV and JSON with flat memory. |
 | [11-images](11-images/README.md) | Pictures in cells and a logo on a sheet. |
 | [12-charts](12-charts/README.md) | Column, line and pie charts, also on a summary sheet. |
+| [13-merged-header-and-groups](13-merged-header-and-groups/README.md) | A title row, a header with merged cells and groups of order lines. |
+| [14-sales-charts](14-sales-charts/README.md) | A column chart and a pie chart on a summary sheet. |
+| [15-product-catalog-pictures](15-product-catalog-pictures/README.md) | A photo in each row of a catalog and a logo on the sheet. |
+| [16-order-form-with-lists](16-order-form-with-lists/README.md) | Dropdown lists, links, a total formula, a frozen header and a filter. |
+| [17-split-across-sheets](17-split-across-sheets/README.md) | Rows that continue on a new sheet at the row limit. |
+| [18-xlsx-to-buffer](18-xlsx-to-buffer/README.md) | An `.xlsx` file in a `Buffer`, for e-mail and function responses. |
+| [19-import-objects](19-import-objects/README.md) | Read a sheet as objects, check each row and insert in batches. |
+| [20-read-bank-export](20-read-bank-export/README.md) | Read an `.xls` export that is HTML, SpreadsheetML or text with tabs. |
+| [21-convert-old-xls](21-convert-old-xls/README.md) | Read a binary `.xls` file and convert it to `.xlsx`. |
+| [22-list-sheets](22-list-sheets/README.md) | List the sheets, with the state of each sheet. Read a sheet by name or index. |
+| [23-formulas-round-trip](23-formulas-round-trip/README.md) | Read formulas, write them again, and remove unsafe formulas. |
+| [24-workbook-to-json](24-workbook-to-json/README.md) | Convert a sheet to JSON or NDJSON, also in an HTTP response. |
+| [25-json-to-xlsx](25-json-to-xlsx/README.md) | Convert JSON and NDJSON to `.xlsx`, and handle the errors. |
+| [26-stop-export-on-timeout](26-stop-export-on-timeout/README.md) | Stop an export with an `AbortSignal` and leave no partial file. |
+| [27-web-frameworks](27-web-frameworks/README.md) | Send an `.xlsx` file from Node.js, Express, Fastify, Hono, Next.js and Bun. |
 
 ## The sample data
 
@@ -98,3 +113,13 @@ npm run examples:check
 ```
 
 This command does a type check of all examples.
+
+```sh
+npm run examples:verify
+```
+
+This command runs the examples 13 to 27. It compares each output with the files in the folder `expected/` of the example. For an `.xlsx` file, it compares the cell values, not the bytes of the zip file. For a text file, it compares the exact bytes. On a difference, the command shows the example, the file and the first difference, and it stops with exit code 1.
+
+Run `npm run examples:verify -- --update` to write the `expected/` files again. Do this only after you check that the new output is correct.
+
+The input files of an example are in its folder `input/`. The script `make-input.ts` of an example makes them with this library.

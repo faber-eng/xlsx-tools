@@ -30,6 +30,9 @@ jobs:
       - run: npm run examples:check
       - name: Run each example and read its file back
         run: node scripts/ci/run-examples.js
+      - name: Compare the example output with the expected files
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        run: npm run examples:verify
       - name: CLI smoke test
         run: node scripts/ci/cli-smoke.js
 

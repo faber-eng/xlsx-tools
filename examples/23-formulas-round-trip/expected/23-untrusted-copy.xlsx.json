@@ -1,0 +1,50 @@
+{
+  "sheets": [
+    {
+      "name": "Quote",
+      "state": "visible",
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "Item",
+            "Check"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            "Pump",
+            "ok"
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            "Valve",
+            "Open"
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            "Filter",
+            30
+          ]
+        },
+        {
+          "number": 5,
+          "values": [
+            "Total",
+            {
+              "formula": "COUNTA(A2:A4)",
+              "result": 3
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

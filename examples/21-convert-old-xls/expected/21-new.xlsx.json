@@ -1,0 +1,48 @@
+{
+  "sheets": [
+    {
+      "name": "Sales",
+      "state": "visible",
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "Date",
+            "Product",
+            "Units",
+            "Amount"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            "2026-11-03T00:00:00.000Z",
+            "Laptop",
+            4,
+            5198
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            "2026-11-07T00:00:00.000Z",
+            "Monitor",
+            10,
+            2990.5
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            "2026-11-12T00:00:00.000Z",
+            "Dock",
+            7,
+            1043.75
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

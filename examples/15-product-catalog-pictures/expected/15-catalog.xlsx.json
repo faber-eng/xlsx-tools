@@ -1,0 +1,45 @@
+{
+  "sheets": [
+    {
+      "name": "Catalog",
+      "state": "visible",
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "SKU",
+            "Name",
+            "Price",
+            "Photo"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            "CH-100",
+            "Office chair",
+            189.9
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            "DK-210",
+            "Standing desk",
+            429
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            "LM-305",
+            "Desk lamp",
+            39.5
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 4
+}

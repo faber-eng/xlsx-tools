@@ -216,6 +216,21 @@ The [`examples/`](https://github.com/faber-eng/xlsx-tools/tree/main/examples) fo
 | [10-convert-csv](https://github.com/faber-eng/xlsx-tools/tree/main/examples/10-convert-csv) | Convert between `.xlsx`, CSV and JSON. |
 | [11-images](https://github.com/faber-eng/xlsx-tools/tree/main/examples/11-images) | Pictures in cells and a logo on a sheet. |
 | [12-charts](https://github.com/faber-eng/xlsx-tools/tree/main/examples/12-charts) | Column, line and pie charts, also on a summary sheet. |
+| [13-merged-header-and-groups](https://github.com/faber-eng/xlsx-tools/tree/main/examples/13-merged-header-and-groups) | A title row, a header with merged cells and groups of order lines. |
+| [14-sales-charts](https://github.com/faber-eng/xlsx-tools/tree/main/examples/14-sales-charts) | A column chart and a pie chart on a summary sheet. |
+| [15-product-catalog-pictures](https://github.com/faber-eng/xlsx-tools/tree/main/examples/15-product-catalog-pictures) | A photo in each row of a catalog and a logo on the sheet. |
+| [16-order-form-with-lists](https://github.com/faber-eng/xlsx-tools/tree/main/examples/16-order-form-with-lists) | Dropdown lists, links, a total formula, a frozen header and a filter. |
+| [17-split-across-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/17-split-across-sheets) | Rows that continue on a new sheet at the row limit. |
+| [18-xlsx-to-buffer](https://github.com/faber-eng/xlsx-tools/tree/main/examples/18-xlsx-to-buffer) | An `.xlsx` file in a `Buffer`, for e-mail and function responses. |
+| [19-import-objects](https://github.com/faber-eng/xlsx-tools/tree/main/examples/19-import-objects) | Read a sheet as objects, check each row and insert in batches. |
+| [20-read-bank-export](https://github.com/faber-eng/xlsx-tools/tree/main/examples/20-read-bank-export) | Read an `.xls` export that is HTML, SpreadsheetML or text with tabs. |
+| [21-convert-old-xls](https://github.com/faber-eng/xlsx-tools/tree/main/examples/21-convert-old-xls) | Read a binary `.xls` file and convert it to `.xlsx`. |
+| [22-list-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/22-list-sheets) | List the sheets, with the state of each sheet. Read a sheet by name or index. |
+| [23-formulas-round-trip](https://github.com/faber-eng/xlsx-tools/tree/main/examples/23-formulas-round-trip) | Read formulas, write them again, and remove unsafe formulas. |
+| [24-workbook-to-json](https://github.com/faber-eng/xlsx-tools/tree/main/examples/24-workbook-to-json) | Convert a sheet to JSON or NDJSON, also in an HTTP response. |
+| [25-json-to-xlsx](https://github.com/faber-eng/xlsx-tools/tree/main/examples/25-json-to-xlsx) | Convert JSON and NDJSON to `.xlsx`, and handle the errors. |
+| [26-stop-export-on-timeout](https://github.com/faber-eng/xlsx-tools/tree/main/examples/26-stop-export-on-timeout) | Stop an export with an `AbortSignal` and leave no partial file. |
+| [27-web-frameworks](https://github.com/faber-eng/xlsx-tools/tree/main/examples/27-web-frameworks) | Send an `.xlsx` file from Node.js, Express, Fastify, Hono, Next.js and Bun. |
 
 ## Guides
 

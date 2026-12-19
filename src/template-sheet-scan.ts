@@ -55,9 +55,12 @@ export interface SheetScanResult {
     mergeCount: number
     farMerges: number[]
     farValidations: number[]
+    hyperlinkCount: number
+    hyperlinkRanges: number[] | undefined
     areas: AreaRowScan[]
 }
 
+const MAX_TRACKED_HYPERLINKS = 100000
 const KEY_CELL_TYPES = new Set(['s', 'inlineStr', 'str'])
 
 export function describeCell(sheetName: string, row: number, column: number): string {
@@ -82,6 +85,8 @@ export class WorksheetScan implements XmlHandler {
         mergeCount: 0,
         farMerges: [],
         farValidations: [],
+        hyperlinkCount: 0,
+        hyperlinkRanges: [],
         areas: []
     }
     private readonly shared: SharedFormulaTable
@@ -193,7 +198,10 @@ export class WorksheetScan implements XmlHandler {
                 break
             case 'sparkline': this.inSparkline = true; break
             case 'conditionalFormatting': this.ruleRange = ` (range ${attributes.get('sqref') ?? ''})`; break
-            case 'hyperlink': this.readHyperlink(attributes.get('location')); break
+            case 'hyperlink':
+                this.readHyperlink(attributes.get('location'))
+                if (this.detail) this.readHyperlinkRange(attributes.get('ref'))
+                break
             case 'sqref':
                 if (this.inSparkline && this.detail) this.startText('sparkline')
                 break
@@ -207,6 +215,19 @@ export class WorksheetScan implements XmlHandler {
                 if (this.detail) refuseFeature(options.sheetName, `a ${name} element`, 'Remove it, or put the area on another sheet.')
                 break
         }
+    }
+
+    private readHyperlinkRange(ref: string | undefined): void {
+        this.result.hyperlinkCount++
+        const ranges = this.result.hyperlinkRanges
+        if (ranges === undefined) return
+        const bounds = ref === undefined ? undefined : parseRangeText(ref)
+        if (bounds === undefined) return
+        if (ranges.length >= MAX_TRACKED_HYPERLINKS * 2) {
+            this.result.hyperlinkRanges = undefined
+            return
+        }
+        ranges.push(bounds.firstRow, bounds.lastRow)
     }
 
     private readHyperlink(location: string | undefined): void {

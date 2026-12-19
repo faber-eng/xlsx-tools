@@ -31,6 +31,8 @@ Date: 2026-12-20. Branch `feat/template-v1`.
 - `writeObjects` reads only own properties of an object, so `{{constructor}}` and `{{__proto__}}` do not read from the prototype.
 - `deriveAreas` checks `MAX_AREAS` before it compares the pairs of areas.
 - The fuzz test counts the live heap after a forced garbage collection every 10 mutants. The limit is 32 MB. The measured peak is 4.4 MB. A leak makes the number grow, and the timing of the garbage collector does not.
+- The count of `dataValidations` is exact, and the writer does not buffer the element. The scan records the first row of each validation that starts below the last used row. Only these can leave the sheet, so the writer knows how many remain before it writes the start tag. We did not test whether Excel ignores a wrong count.
+- The library drops `mergeCells`, `dataValidations` and `hyperlinks` when no child remains, and `conditionalFormatting` goes with its rules. The scan keeps the range of each hyperlink (100,000 at most, and past that the element stays). One case stays open: the sheet has no `mergeCells` element, the writer adds merges, and `hyperlinks` is the first element after the data. Then the element stays.
 
 ## Numbers
 

@@ -55,6 +55,9 @@ export interface SheetFillOptions {
     /** The first rows of the merges and of the validations that lie below the last row of the template. Only they can leave the sheet when rows move down. */
     farMerges: number[]
     farValidations: number[]
+    /** The number of hyperlinks, and the first and last row of each one that has a plain range. `undefined` when the list was too long to keep. */
+    hyperlinkCount: number
+    hyperlinkRanges: number[] | undefined
     /** The `{{key}}` cells of this sheet that need a value, by `row * 16385 + column` of the template. */
     markers: Map<number, MarkerCell> | undefined
     markerXml: (marker: MarkerCell, row: number) => string
@@ -263,6 +266,10 @@ export class SheetFill implements XmlRewriteHandler {
             edit.transformContent(text => text.length === 0 ? text : options.moveFormula(text, `rule or validation on the sheet "${options.sheetName}"${this.ruleRange}`, rule), MAX_FORMULA_CHARS + 1)
             return
         }
+        if (name === 'hyperlinks' && this.isAreaSheet && this.afterData && !this.needsNewMergeCells() && this.allHyperlinksGone()) {
+            edit.drop()
+            return
+        }
         if (name === 'hyperlink') {
             this.openHyperlink(attributes, edit)
             return
@@ -326,6 +333,10 @@ export class SheetFill implements XmlRewriteHandler {
         const options = this.options
         const kept = options.mergeCount - options.templateMergeCount
         const count = kept - this.droppedBelow(options.farMerges) + options.addedMergeCount()
+        if (count === 0) {
+            edit.drop()
+            return
+        }
         edit.setAttribute('count', String(count))
         if (edit.rawTag().endsWith('/>') && options.addedMergeCount() > 0) {
             throw new TemplateError('UNSUPPORTED_FEATURE', `The sheet "${options.sheetName}" has an empty mergeCells element. The library cannot add merges to it.`)
@@ -368,6 +379,18 @@ export class SheetFill implements XmlRewriteHandler {
         if (location === undefined || location.length === 0 || location.length > MAX_FORMULA_CHARS) return
         const movedLocation = this.options.moveFormula(location, `hyperlink on the sheet "${this.options.sheetName}"`)
         if (movedLocation !== location) edit.setAttribute('location', movedLocation)
+    }
+
+    private allHyperlinksGone(): boolean {
+        const ranges = this.options.hyperlinkRanges
+        if (ranges === undefined) return false
+        const plan = this.plan()
+        let gone = 0
+        for (let index = 0; index < ranges.length; index += 2) {
+            const first = ranges[index]
+            if (this.touchesAreaRow(first, ranges[index + 1]) || first + plan.cumulative[plan.countBefore(first)] > MAX_ROW) gone++
+        }
+        return gone === this.options.hyperlinkCount
     }
 
     private openValidations(attributes: XmlAttributes, edit: XmlTagEdit): void {

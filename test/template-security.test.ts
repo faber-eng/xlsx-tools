@@ -385,3 +385,24 @@ test('two writers fill one template at the same time and each gets its own hidde
     assert.deepEqual(twoRows.slice(1).map(row => row.values[0]), [10, 20, 30, 40])
     assert.deepEqual(oneRows.slice(1).map(row => row.values[0]), [1, 2])
 })
+
+test('an element that loses all its children is dropped: mergeCells, conditionalFormatting, dataValidations, hyperlinks', async () => {
+    const rows = `<row r="1">${inline('A1', 'x')}</row><row r="5">${inline('A5', '{{a}}')}</row>`
+    const tail = '<mergeCells count="1"><mergeCell ref="A1048576:B1048576"/></mergeCells>' +
+        '<conditionalFormatting sqref="B1048575"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>' +
+        '<dataValidations count="1"><dataValidation type="whole" sqref="B1048575"><formula1>0</formula1></dataValidation></dataValidations>' +
+        '<hyperlinks><hyperlink ref="A5" location="Data!A1"/><hyperlink ref="A1048576" location="Data!A1"/></hyperlinks>'
+    const out = await fill(oneSheet(rows, { tail }), [{ a: 1 }, { a: 2 }, { a: 3 }])
+    const after = tailOf(out.files)
+    for (const name of ['mergeCell', 'conditionalFormatting', 'dataValidation', 'hyperlink']) assert.ok(!after.includes(name), `${name} in ${after}`)
+    assert.equal(after, '</worksheet>')
+    assert.equal((await rowsOf(out.buffer)).length, 4)
+})
+
+test('hyperlinks that keep one hyperlink stay, and hyperlinks with an unreadable range stay', async () => {
+    const rows = `<row r="1">${inline('A1', 'x')}</row><row r="5">${inline('A5', '{{a}}')}</row>`
+    const kept = await fill(oneSheet(rows, { tail: '<hyperlinks><hyperlink ref="A5" location="Data!A1"/><hyperlink ref="A1" location="Data!A5"/></hyperlinks>' }), [{ a: 1 }, { a: 2 }])
+    assert.match(tailOf(kept.files), /<hyperlinks><hyperlink ref="A1" location="Data!A5"\/><\/hyperlinks>/)
+    const odd = await fill(oneSheet(rows, { tail: '<hyperlinks><hyperlink ref="A5" location="Data!A1"/><hyperlink ref="A:A" location="Data!A1"/></hyperlinks>' }), [{ a: 1 }, { a: 2 }])
+    assert.match(tailOf(odd.files), /<hyperlinks><hyperlink ref="A:A"/)
+})

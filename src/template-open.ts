@@ -534,7 +534,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         for (let index = 0; index < areaIndexes.length; index++) maxRow = Math.max(maxRow, areas[areaIndexes[index]].row)
         areaSheets.push({
             sheetIndex, name: sheet.name, part, areas: areaIndexes, lastRow: maxRow, mergeCount: result.mergeCount,
-            farMerges: result.farMerges, farValidations: result.farValidations, tables, drawing
+            farMerges: result.farMerges, farValidations: result.farValidations, hyperlinkCount: result.hyperlinkCount, hyperlinkRanges: result.hyperlinkRanges, tables, drawing
         })
     }
     areaSheets.sort((left, right) => left.sheetIndex - right.sheetIndex)

@@ -99,6 +99,8 @@ export interface AreaSheetPlan {
     /** The first rows of the merges and of the validations that start below every row of the template. Only these can leave the sheet when rows move down. */
     farMerges: number[]
     farValidations: number[]
+    hyperlinkCount: number
+    hyperlinkRanges: number[] | undefined
     tables: string[]
     drawing: string | undefined
 }

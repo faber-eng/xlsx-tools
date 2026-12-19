@@ -681,6 +681,8 @@ class FillWriter implements TemplateWriter {
             maxExpandedChars: plan.maxUncompressedBytes ?? DEFAULT_MAX_UNCOMPRESSED_BYTES,
             farMerges: areaSheet === undefined ? [] : areaSheet.farMerges,
             farValidations: areaSheet === undefined ? [] : areaSheet.farValidations,
+            hyperlinkCount: areaSheet === undefined ? 0 : areaSheet.hyperlinkCount,
+            hyperlinkRanges: areaSheet === undefined ? [] : areaSheet.hyperlinkRanges,
             markers: markerMap,
             markerXml: (marker, row) => this.markerXml(marker.key, marker.style, marker.column, row),
             mergeCount: areaSheet === undefined ? 0 : areaSheet.mergeCount,

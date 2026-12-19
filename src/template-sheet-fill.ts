@@ -220,7 +220,6 @@ export class SheetFill implements XmlRewriteHandler {
         plan.threeDHit = false
         const moved = movedFormula(text, plan, this.options.isTarget)
         if (plan.threeDHit) refuseThreeD(where)
-        if (moved.length > MAX_FORMULA_CHARS) checkFormulaLength(moved, MAX_FORMULA_CHARS, where)
         return moved
     }
 

@@ -3,7 +3,7 @@ import * as assert from 'node:assert/strict'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openTemplate, openWorkbook, TemplateError, XlsxReadError } from '../index'
 import { BufferByteSource, ZipArchive } from '../src/zip-reader'
 import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate, STYLES, FULL_SHEET1_HEAD } from './support/build-template'
@@ -277,6 +277,34 @@ test('writeChunk reads HTML rows', async () => {
     await writer.end()
     await template.close()
     assert.equal(at(await rowsOf(sink.buffer()), 5)[1], 'y')
+})
+
+test('a moved formula over the length limit is a LIMIT error', async () => {
+    const text = 'Data!C9+'.repeat(1023) + 'Data!C9'
+    const sheet2 = `<worksheet xmlns="${MAIN_NS}"><sheetData><row r="1"><c r="A1"><f>${text}</f></c></row></sheetData></worksheet>`
+    const rows = [{ date: 1, item: 'a', qty: 1 }, { date: 2, item: 'b', qty: 2 }, { date: 3, item: 'c', qty: 3 }]
+    await assert.rejects(fill(fullTemplate({ sheet2 }), rows, { values: { customer: 'x' } }, FULL_OPEN), (error: unknown) => error instanceof XlsxReadError && error.code === 'LIMIT')
+})
+
+test('a table area fills a sheet whose sheetData is empty, and refuses a self-closing one', async () => {
+    const tableTail = `</sheetData><tableParts count="1"><tablePart r:id="rId2"/></tableParts></worksheet>`
+    const rows = [{ date: 1, item: 'a', qty: 1 }, { date: 2, item: 'b', qty: 2 }]
+    const empty = fullTemplate({ sheet1Rows: '', sheet1Tail: tableTail, sheet1Rels: `<Relationship Id="rId2" Type="${REL_NS}/table" Target="../tables/table1.xml"/>` })
+    const out = await fill(empty, rows, { values: { customer: 'x' } }, { area: { table: 'Sales' } } as never)
+    assert.equal((await rowsOf(out.buffer)).length, 2)
+    const files = unzipSync(empty)
+    const sheet = strFromU8(files['xl/worksheets/sheet1.xml']).replace('<sheetData></sheetData>', '<sheetData/>')
+    assert.ok(sheet.includes('<sheetData/>'))
+    files['xl/worksheets/sheet1.xml'] = strToU8(sheet)
+    const selfClosing = Buffer.from(zipSync(files))
+    await assert.rejects(fill(selfClosing, rows, { values: { customer: 'x' } }, { area: { table: 'Sales' } } as never), (error: TemplateError) => error.code === 'NO_AREA')
+})
+
+test('an unsafe entry name in a template is BAD_ZIP', async () => {
+    for (const name of ['../evil.xml', '/abs.xml', 'xl\\bad.xml']) {
+        const source = fullTemplate({ extraParts: { [name]: '<x/>' } })
+        await assert.rejects(openTemplate(source, FULL_OPEN), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_ZIP', name)
+    }
 })
 
 test('unused helper constants stay referenced', () => {

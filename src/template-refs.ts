@@ -74,8 +74,9 @@ export function moveRangeList(text: string, plan: RowInsertPlan): string {
 /** Applies rule T to the references of one formula text. */
 export function movedFormula(text: string, plan: RowInsertPlan, ownerIsTarget: boolean, insidePoint = -1): string {
     if (plan.rows.length === 0 || text.length === 0) return text
+    plan.formulaTooLong = false
     const moved = insertRows(compileFormula(text, true), plan, ownerIsTarget, insidePoint)
-    if (moved.length > MAX_FORMULA_CHARS) throw new XlsxReadError('LIMIT', `A formula is longer than ${MAX_FORMULA_CHARS} characters after the rows moved`)
+    if (plan.formulaTooLong) throw new XlsxReadError('LIMIT', `A formula is longer than ${MAX_FORMULA_CHARS} characters after the rows moved`)
     return moved
 }
 

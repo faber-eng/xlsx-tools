@@ -205,6 +205,7 @@ export class ZipArchive {
     withInflateBudget(limit: number | undefined): ZipArchive {
         const view = new ZipArchive(this.source, this.entries)
         view.firstDuplicateName = this.firstDuplicateName
+        view.rawCopyValidated = this.rawCopyValidated
         if (limit !== undefined) view.limitInflatedBytes(limit)
         return view
     }

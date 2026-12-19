@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { rewriteXml, XmlRewriteHandler, XmlTagEdit, XML_OUTPUT_BUFFER_CHARS } from '../src/xml-rewriter'
+import { rewriteXml, XmlRewriter, XmlRewriteHandler, XmlTagEdit, XML_OUTPUT_BUFFER_CHARS } from '../src/xml-rewriter'
 import { XlsxReadError } from '../src/xlsx-read-error'
 
 async function* split(bytes: Buffer, size: number): AsyncGenerator<Uint8Array> {
@@ -338,4 +338,89 @@ test('an edit with the prefixed choice goes to the prefixed attribute first', as
     assert.equal(await run('<sheet id="rId2"/>', handler), '<sheet id="rId9"/>')
     assert.deepEqual(seen, ['rId1', 'rId1', 'rId2'])
     assert.equal(await run('<sheet id="rId2" r:id="rId1"/>', { open(name, _attributes, edit) { if (name === 'sheet') edit.removeAttribute('id', true) } }), '<sheet id="rId2"/>')
+})
+
+test('rawTag returns the tag text as it is in the input', async () => {
+    const tags: string[] = []
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) { if (name === 'c' || name === 'e') tags.push(edit.rawTag()) },
+        close(name, edit) { if (name === 'e') tags.push(edit.rawTag()) }
+    }
+    const xml = '<w><c  r="A1"\n s=\'2\'>t</c><e a="1"/><e></e></w>'
+    for (const size of [1, 3, 1 << 20]) {
+        tags.length = 0
+        assert.equal(await run(xml, handler, size), xml, `size ${size}`)
+        assert.deepEqual(tags, ['<c  r="A1"\n s=\'2\'>', '<e a="1"/>', '<e a="1"/>', '<e>', '</e>'], `size ${size}`)
+    }
+})
+
+test('rawTag is the unchanged text for a tag whose attribute is edited, and for a held-back self-closing tag', async () => {
+    const seen: string[] = []
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) {
+            if (name !== 's') return
+            seen.push(edit.rawTag())
+            edit.setAttribute('k', '2')
+            edit.insertAfter('<a/>')
+            seen.push(edit.rawTag())
+        },
+        close(name, edit) { if (name === 's') edit.insertBefore('<b/>') }
+    }
+    assert.equal(await run('<w><s k="1"/></w>', handler), '<w><s k="2"><a/><b/></s></w>')
+    assert.deepEqual(seen, ['<s k="1"/>', '<s k="1"/>'])
+})
+
+function pausedRun(xml: string, handler: XmlRewriteHandler, size: number, atPause: (rewriter: XmlRewriter) => string): string {
+    const rewriter = new XmlRewriter(handler, 'test.xml')
+    let output = ''
+    for (let at = 0; at < xml.length; at += size) {
+        rewriter.write(xml.substring(at, at + size))
+        while (rewriter.paused) {
+            output += rewriter.takeOutput() + atPause(rewriter)
+            rewriter.resume()
+        }
+    }
+    rewriter.end()
+    return output + rewriter.takeOutput()
+}
+
+test('pauseBefore pauses with the output up to the tag, and the tag follows after resume', () => {
+    const handler: XmlRewriteHandler = {
+        open(name, attributes, edit) { if (name === 'row' && attributes.get('r') === '2') edit.pauseBefore() }
+    }
+    const xml = '<w><row r="1"><c/></row><row r="2"><c/></row><row r="3"/></w>'
+    for (const size of [1, 2, 7, 1 << 20]) {
+        const seenAtPause: string[] = []
+        const output = pausedRun(xml, handler, size, rewriter => { seenAtPause.push(rewriter.outputLength.toString()); return '<mid/>' })
+        assert.equal(output, '<w><row r="1"><c/></row><mid/><row r="2"><c/></row><row r="3"/></w>', `size ${size}`)
+        assert.deepEqual(seenAtPause, ['0'], `size ${size}`)
+    }
+})
+
+test('pauseBefore on a self-closing tag and on an end tag keeps the tag after the written text', () => {
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) { if (name === 'e') edit.pauseBefore() },
+        close(name, edit) { if (name === 'sheetData') edit.pauseBefore() }
+    }
+    const xml = '<w><sheetData><e a="1"/><x/></sheetData></w>'
+    for (const size of [1, 4, 1 << 20]) {
+        let count = 0
+        const output = pausedRun(xml, handler, size, () => `<p${++count}/>`)
+        assert.equal(output, '<w><sheetData><p1/><e a="1"/><x/><p2/></sheetData></w>', `size ${size}`)
+    }
+})
+
+test('a self-closing tag with an attribute edit still waits for its close, with pauseBefore on the next tag', () => {
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) {
+            if (name === 'e') edit.setAttribute('a', '2')
+            if (name === 'n') edit.pauseBefore()
+        },
+        close(name, edit) { if (name === 'e') edit.insertBefore('<in/>') }
+    }
+    const xml = '<w><e a="1"/><n/></w>'
+    for (const size of [1, 5, 1 << 20]) {
+        const output = pausedRun(xml, handler, size, () => '<mid/>')
+        assert.equal(output, '<w><e a="2"><in/></e><mid/><n/></w>', `size ${size}`)
+    }
 })

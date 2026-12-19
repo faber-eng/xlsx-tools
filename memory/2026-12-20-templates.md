@@ -23,7 +23,7 @@ Date: 2026-12-20. Branch `feat/template-v1`.
 
 ## Known limit: the sheet name fold
 
-The library compares sheet names in formulas with a lower case fold. A spelling whose lower case is not one unit to one unit does not match another spelling. Examples: the formula `ΌΣΟΣ` against a sheet named `όσος` with a final sigma, and `i̇stanbul` against `İstanbul`. Excel files use the exact spelling of the sheet name, so this is rare. The result is that such a reference is not moved when the sheet has an area.
+The library compares sheet names in formulas one UTF-16 unit at a time, with the lower case of each unit. The Greek final sigma `ς` folds to `σ`, because Excel does this too (Excel resolves `ΌΣΟΣ!B6` to a sheet `όσος`, checked in the oracle). A spelling whose lower case is not one unit to one unit does not match another spelling. Example: `i̇stanbul` against `İstanbul`. Excel files use the exact spelling of the sheet name, so this is rare. The result is that such a reference does not move when the sheet has an area. Excel was not tested for this case.
 
 ## Later (fuzz phase)
 

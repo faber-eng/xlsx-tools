@@ -187,6 +187,23 @@ test('an area that gets no rows has one empty template row, and the other area s
     assert.deepEqual(out.result.areas.map(area => area.rows), [0, 2])
 })
 
+test('a template row formula of a later area with relative references to its own row is not refused', async () => {
+    const source = workbookOf([{
+        name: 'Data',
+        rows: `<row r="5">${inline('A5', '{{a.v}}')}</row><row r="6">${formulaCell('A6', 'SUM(A5:A5)')}</row>`
+            + `<row r="10">${inline('A10', '{{b.v}}')}${formulaCell('B10', 'A10*2')}${formulaCell('C10', 'A10/$A$11')}</row><row r="11">${formulaCell('A11', 'SUM(A10:A10)')}</row>`
+    }])
+    const out = await run(source, async writer => {
+        await writer.area('a').writeObjects([{ v: 1 }, { v: 2 }, { v: 3 }])
+        await writer.area('b').writeObjects([{ v: 4 }, { v: 5 }])
+    })
+    const sheet = out.files['xl/worksheets/sheet1.xml']
+    assert.ok(sheet.includes('<f>A12*2</f>'))
+    assert.ok(sheet.includes('<f>A13*2</f>'))
+    assert.ok(sheet.includes('<f>A13/_fill_1</f>'))
+    assert.ok(out.files['xl/workbook.xml'].includes(`<definedName name="_fill_1" hidden="1">'Data'!$A$14</definedName>`))
+})
+
 test('the writer of one area throws for a template with two areas, and for an unknown name', async () => {
     const template = await openTemplate(TWO_AREAS)
     const writer = template.createWriter(collect().stream)

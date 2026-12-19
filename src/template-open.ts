@@ -436,6 +436,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
 
     for (let index = 0; index < areas.length; index++) {
         const area = areas[index]
+        if (index > 0) dry.setExtra(index - 1, 0)
         for (let position = 0; position < area.cells.length; position++) {
             const cell = area.cells[position]
             if (cell.kind !== 'formula') continue

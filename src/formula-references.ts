@@ -547,6 +547,7 @@ function unquoteSheetName(text: string): string {
 function lowerCode(code: number): number {
     if (code >= 65 && code <= 90) return code + 32
     if (code < 128) return code
+    if (code === 0x3c2) return 0x3c3
     const lower = String.fromCharCode(code).toLowerCase()
     return lower.length === 1 ? lower.charCodeAt(0) : code
 }

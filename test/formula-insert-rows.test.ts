@@ -415,6 +415,12 @@ test('a reference after #REF! (a deleted sheet) is not on the target sheet', () 
     assert.equal(insert('#REF!A6', area, false), '#REF!A6')
 })
 
+test('a sheet name with a final sigma matches the spelling in capitals, as Excel does', () => {
+    assert.equal(insert('\u038c\u03a3\u039f\u03a3!A6', area, false, -1, '\u03cc\u03c3\u03bf\u03c2'), '\u038c\u03a3\u039f\u03a3!A105')
+    assert.equal(insert('\u03cc\u03c3\u03bf\u03c2!A6', area, false, -1, '\u038c\u03a3\u039f\u03a3'), '\u03cc\u03c3\u03bf\u03c2!A105')
+    assert.equal(insert('\u03cc\u03c3\u03bf\u03c3!A6', area, false, -1, '\u03cc\u03c3\u03bf\u03c2'), '\u03cc\u03c3\u03bf\u03c3!A105')
+})
+
 test('a formula that grows past the limit sets formulaTooLong', () => {
     const text = 'A9+'.repeat(2047) + 'A9'
     const plan = new RowInsertPlan([{ row: 5, extra: 1000000 }], TARGET)

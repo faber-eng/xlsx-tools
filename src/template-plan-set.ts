@@ -5,7 +5,7 @@ import { XlsxReadError } from './xlsx-read-error'
 export const MAX_HIDDEN_NAMES = 65536
 
 export function sheetKey(name: string): string {
-    return name.toLowerCase()
+    return name.toLowerCase().split('\u03c2').join('\u03c3')
 }
 
 export function quoteSheetName(name: string): string {

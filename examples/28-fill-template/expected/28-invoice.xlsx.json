@@ -445,5 +445,9 @@
     }
   ],
   "charts": 0,
-  "pictures": 0
+  "pictures": 0,
+  "definedNames": [
+    "_fill_1 hidden = 'Invoice'!$D$8:$D$30",
+    "_fill_2 hidden = 'Invoice'!$D$31"
+  ]
 }

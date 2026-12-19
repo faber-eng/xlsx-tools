@@ -106,5 +106,8 @@
     }
   ],
   "charts": 0,
-  "pictures": 0
+  "pictures": 0,
+  "definedNames": [
+    "_xlnm._FilterDatabase sheet 0 hidden = 'Orders'!$A$1:$E$7"
+  ]
 }

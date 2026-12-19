@@ -83,6 +83,11 @@ export class XmlScanner {
         return this.finish
     }
 
+    /** The offset of the first character that the scanner keeps as an incomplete token. Everything before it has gone through the handler. */
+    get pendingStart(): number {
+        return this.pendingOffset
+    }
+
     stop(): void {
         this.stopped = true
     }

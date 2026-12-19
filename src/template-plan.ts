@@ -31,18 +31,35 @@ export interface TemplateRowCell {
 }
 
 export interface MarkerCell {
+    sheetIndex: number
     row: number
     column: number
     key: string
     style: number
 }
 
-/** The template row of the area, and where it sits in the sheet. */
+export const DEFAULT_AREA_NAME = 'default'
+
+/** An area as the rules pick it, before the template row is read. `name` is `default` for a plain `{{key}}` row. */
+export interface AreaChoice {
+    name: string
+    sheetIndex: number
+    row: number
+    kind: 'markers' | 'table' | 'cell'
+    tablePart?: string
+    firstColumn?: number
+    lastColumn?: number
+    tableColumns?: string[]
+}
+export const MAX_AREAS = 64
+
+/** The template row of one area, and where it sits in the sheet. */
 export interface TemplateAreaPlan {
+    name: string
     sheetIndex: number
     sheetName: string
     sheetPart: string
-    /** M: the row of the area, from 1. */
+    /** M: the row of the area in the template, from 1. */
     row: number
     firstColumn: number
     lastColumn: number
@@ -55,12 +72,23 @@ export interface TemplateAreaPlan {
     keySlots: Map<string, number[]>
     /** The horizontal merges of the template row, as column pairs from 1. */
     merges: { first: number, last: number }[]
-    mergeCount: number
-    lastRow: number
-    rowElementsBelow: number
+    rowsBelow: number
     rowExists: boolean
     previousRow: number
     hasKeys: boolean
+}
+
+/** The facts about one sheet that has areas. */
+export interface AreaSheetPlan {
+    sheetIndex: number
+    name: string
+    part: string
+    /** Indexes in `TemplatePlan.areas`, in row order. */
+    areas: number[]
+    lastRow: number
+    mergeCount: number
+    tables: string[]
+    drawing: string | undefined
 }
 
 export interface RawXf {
@@ -84,7 +112,8 @@ export interface TemplateSheetPlan {
     state: string
 }
 
-export interface TemplatePlan {
+/** What the pre-pass finds without the values: the package, the sheets and every `{{key}}` cell. */
+export interface TemplateBase {
     archive: ZipArchive
     registry: StreamRegistry
     maxUncompressedBytes: number | undefined
@@ -92,14 +121,29 @@ export interface TemplatePlan {
     workbookRelationshipsPart: string
     contentTypesPart: string
     sheets: TemplateSheetPlan[]
-    area: TemplateAreaPlan
-    styles: TemplateStylesPlan | undefined
+    stylesPart: string | undefined
     calcChainPart: string | undefined
     templateMainType: boolean
+    contentTypeOverrides: Map<string, string>
+    placeholders: ReadonlyMap<number, string>
+    markers: MarkerCell[]
+    crossSheet: Set<number>
+    /** The first number for a hidden name that no defined name of the template uses. */
+    firstHiddenName: number
+    /** The sheet that the option `sheet` names. Only this sheet can hold an area. */
+    onlySheet: number | undefined
+    explicit: AreaChoice | undefined
+}
+
+export interface TemplatePlan extends TemplateBase {
+    areas: TemplateAreaPlan[]
+    areaSheets: AreaSheetPlan[]
+    styles: TemplateStylesPlan | undefined
+    /** The `{{key}}` cells that are not in an area, by sheet. */
     markerSheets: Map<number, MarkerCell[]>
     markerKeys: Set<string>
-    targetTables: string[]
-    targetDrawing: string | undefined
     candidateParts: Map<string, 'table' | 'chart' | 'drawing' | 'sheet'>
+    /** The sheet that owns a table or a drawing part, by lower case part name. */
+    partOwners: Map<string, number>
     otherSheetParts: Map<number, string>
 }

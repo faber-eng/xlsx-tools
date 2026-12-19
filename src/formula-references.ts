@@ -470,6 +470,16 @@ export function shiftFormula(compiled: CompiledFormula, rowOffset: number, colum
     return ownText(output + text.substring(last))
 }
 
+/**
+ * A callback for `insertRows` that gives a name to each reference whose new place depends on rows that are not known yet. `high` is the same plan
+ * with the unknown rows set to one extra row each. `name` gets the sheet name text before the `!` (or `undefined` when the reference has no sheet name),
+ * the absolute reference as it is in the template, and `rowRelative` (true when a row part has no `$`). It returns the text that replaces the reference.
+ */
+export interface ReferenceNamer {
+    high: RowInsertPlan
+    name(sheetText: string | undefined, absoluteReference: string, rowRelative: boolean): string
+}
+
 export interface InsertPoint {
     /** The row of the template row (M), from 1, in the rows of the template. */
     row: number
@@ -632,7 +642,7 @@ function isLongRange(text: string, references: Int32Array, prefixes: Int32Array,
  * A reference with `#REF!` before the `!` (a deleted sheet) never counts. A result over `MAX_FORMULA_CHARS` sets `plan.formulaTooLong`.
  * The caller must then fail with `LIMIT`, as the reader does for a shared formula that grows too much.
  */
-export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, ownerIsTarget: boolean, insidePoint = -1): string {
+export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, ownerIsTarget: boolean, insidePoint = -1, namer?: ReferenceNamer): string {
     const prefixes = compiled.prefixes
     if (prefixes === undefined) throw new Error('insertRows needs a formula from compileFormula(text, true)')
     const references = compiled.references
@@ -655,6 +665,14 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
         if (!isRange && !longForm) {
             const row = references[at + 4]
             const moved = row + cumulative[plan.countBefore(row)]
+            if (namer !== undefined && moved !== row + namer.high.cumulative[namer.high.countBefore(row)]) {
+                const absolute = formatReference(kind, references[at + 3], row, flags | COLUMN_ABSOLUTE | ROW_ABSOLUTE)
+                const replaceFrom = namedFrom(prefixes, at / STRIDE, start)
+                output += text.substring(last, replaceFrom) + namer.name(sheetTextOf(text, prefixes, at / STRIDE), absolute, (flags & ROW_ABSOLUTE) === 0)
+                last = references[at + 2]
+                changed = true
+                continue
+            }
             if (moved === row) continue
             output += text.substring(last, start) + (moved > MAX_ROW ? REF_ERROR : formatReference(kind, references[at + 3], moved, flags))
             last = references[at + 2]
@@ -664,6 +682,7 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
         const firstEnd = references[at + 2]
         const firstColumn = references[at + 3]
         const firstRow = references[at + 4]
+        const firstReferenceIndex = at / STRIDE
         at += STRIDE
         const joiner = text.substring(firstEnd, references[at + 1])
         const end = references[at + 2]
@@ -674,6 +693,24 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
         if (insidePoint >= 0 && through > 0 && insidePoint === through - 1 && plan.rows[insidePoint] === high) through--
         const newLow = low + cumulative[plan.countBefore(low)]
         const newHigh = high === MAX_ROW ? high : high + cumulative[through]
+        if (namer !== undefined) {
+            const other = namer.high
+            let otherThrough = other.countThrough(high)
+            if (insidePoint >= 0 && otherThrough > 0 && insidePoint === otherThrough - 1 && other.rows[insidePoint] === high) otherThrough--
+            const otherLow = low + other.cumulative[other.countBefore(low)]
+            const otherHigh = high === MAX_ROW ? high : high + other.cumulative[otherThrough]
+            if (otherLow !== newLow || otherHigh !== newHigh) {
+                const secondFlags = references[at + 5]
+                const absolute = formatReference(kind, firstColumn, firstRow, flags | COLUMN_ABSOLUTE | ROW_ABSOLUTE) + ':' +
+                    formatReference(kind, references[at + 3], secondRow, secondFlags | COLUMN_ABSOLUTE | ROW_ABSOLUTE)
+                const relative = (flags & ROW_ABSOLUTE) === 0 || (secondFlags & ROW_ABSOLUTE) === 0
+                const replaceFrom = namedFrom(prefixes, firstReferenceIndex, start)
+                output += text.substring(last, replaceFrom) + namer.name(sheetTextOf(text, prefixes, firstReferenceIndex), absolute, relative)
+                last = end
+                changed = true
+                continue
+            }
+        }
         if (newLow === low && newHigh === high) continue
         let replacement: string
         if (newLow > MAX_ROW || newHigh > MAX_ROW) {
@@ -693,6 +730,15 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
     const result = output + text.substring(last)
     if (result.length > MAX_FORMULA_CHARS) plan.formulaTooLong = true
     return ownText(result)
+}
+
+function namedFrom(prefixes: Int32Array, reference: number, start: number): number {
+    return (prefixes[reference * PREFIX_STRIDE + 2] & PREFIX_PRESENT) === 0 ? start : prefixes[reference * PREFIX_STRIDE]
+}
+
+function sheetTextOf(text: string, prefixes: Int32Array, reference: number): string | undefined {
+    if ((prefixes[reference * PREFIX_STRIDE + 2] & PREFIX_PRESENT) === 0) return undefined
+    return text.substring(prefixes[reference * PREFIX_STRIDE], prefixes[reference * PREFIX_STRIDE + 1])
 }
 
 function readPart(text: string, start: number, length: number, maxAbsolute: number): number {

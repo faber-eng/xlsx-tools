@@ -1,7 +1,7 @@
-import { MAX_FORMULA_CHARS, RowInsertPlan } from './formula-references'
+import { MAX_FORMULA_CHARS } from './formula-references'
+import { PlanSet } from './template-plan-set'
 import { MAX_NAME_FORMULA_CHARS, RawXf, TemplatePlan } from './template-plan'
-import { moveRangeList, movedFormula, movedRow } from './template-refs'
-import { refuseThreeD } from './template-sheet-scan'
+import { moveRangeList, movedRow } from './template-refs'
 import { XmlRewriteHandler, XmlTagEdit } from './xml-rewriter'
 import { XmlAttributes } from './xml-scanner'
 import { escapeXml } from './xml'
@@ -14,13 +14,11 @@ const CALC_PR_FOLLOWERS = new Set([
 const CHART_CACHES = new Set(['numCache', 'strCache', 'multiLvlStrCache'])
 const CHART_REFERENCES = new Set(['numRef', 'strRef', 'multiLvlStrRef'])
 
-function formulaMover(plan: RowInsertPlan, ownerIsTarget: boolean, where: string, maxChars: number, onChange?: () => void): (text: string) => string {
+function formulaMover(set: PlanSet, owner: number, where: string, maxChars: number, onChange?: () => void): (text: string) => string {
     return text => {
         if (text.length === 0) return text
         if (text.length > maxChars) throw new Error(`A formula in ${where} is longer than ${maxChars} characters`)
-        plan.threeDHit = false
-        const moved = movedFormula(text, plan, ownerIsTarget)
-        if (plan.threeDHit) refuseThreeD(`part ${where}`)
+        const moved = set.move(text, owner, `part ${where}`)
         if (moved !== text) onChange?.()
         return moved
     }
@@ -47,25 +45,47 @@ export function workbookRelationshipsFix(): XmlRewriteHandler {
     }
 }
 
-export function workbookFix(plan: RowInsertPlan, where: string): XmlRewriteHandler {
+export function workbookFix(set: PlanSet, where: string): XmlRewriteHandler {
     let calcSeen = false
-    const move = formulaMover(plan, false, where, MAX_NAME_FORMULA_CHARS)
+    let namesWritten = set.names.definitions.length === 0
+    const move = formulaMover(set, -1, where, MAX_NAME_FORMULA_CHARS)
+    const hiddenXml = (): string => {
+        let xml = ''
+        const definitions = set.names.definitions
+        for (let index = 0; index < definitions.length; index++) {
+            xml += `<definedName name="${definitions[index].name}" hidden="1">${escapeXml(set.move(definitions[index].reference, -1, 'a hidden name'))}</definedName>`
+        }
+        return xml
+    }
+    const writeNamesBefore = (edit: XmlTagEdit): void => {
+        if (namesWritten) return
+        namesWritten = true
+        edit.insertBefore(`<definedNames>${hiddenXml()}</definedNames>`)
+    }
     return {
         open(name: string, _attributes: XmlAttributes, edit: XmlTagEdit): void {
             if (name === 'definedName') {
                 edit.transformContent(move, MAX_NAME_FORMULA_CHARS + 1)
             } else if (name === 'calcPr') {
+                writeNamesBefore(edit)
                 calcSeen = true
                 edit.setAttribute('fullCalcOnLoad', '1')
             } else if (!calcSeen && CALC_PR_FOLLOWERS.has(name)) {
+                writeNamesBefore(edit)
                 calcSeen = true
                 edit.insertBefore('<calcPr fullCalcOnLoad="1"/>')
             }
         },
         close(name: string, edit: XmlTagEdit): void {
-            if (name === 'workbook' && !calcSeen) {
-                calcSeen = true
-                edit.insertBefore('<calcPr fullCalcOnLoad="1"/>')
+            if (name === 'definedNames' && !namesWritten) {
+                namesWritten = true
+                edit.insertBefore(hiddenXml())
+            } else if (name === 'workbook') {
+                writeNamesBefore(edit)
+                if (!calcSeen) {
+                    calcSeen = true
+                    edit.insertBefore('<calcPr fullCalcOnLoad="1"/>')
+                }
             }
         }
     }
@@ -122,11 +142,12 @@ export function stylesFix(formats: { id: number, code: string }[], derivedXfs: s
     }
 }
 
-export function tableFix(plan: RowInsertPlan, ownerIsTarget: boolean, where: string): XmlRewriteHandler {
-    const move = formulaMover(plan, ownerIsTarget, where, MAX_FORMULA_CHARS)
+export function tableFix(set: PlanSet, ownerSheet: number, where: string): XmlRewriteHandler {
+    const move = formulaMover(set, ownerSheet, where, MAX_FORMULA_CHARS)
+    const plan = ownerSheet >= 0 ? set.planOf(ownerSheet) : undefined
     return {
         open(name: string, attributes: XmlAttributes, edit: XmlTagEdit): void {
-            if (!ownerIsTarget) {
+            if (plan === undefined) {
                 if (name === 'calculatedColumnFormula' || name === 'totalsRowFormula') edit.transformContent(move, MAX_FORMULA_CHARS + 1)
                 return
             }
@@ -144,9 +165,9 @@ export function tableFix(plan: RowInsertPlan, ownerIsTarget: boolean, where: str
     }
 }
 
-export function chartFix(plan: RowInsertPlan, where: string): XmlRewriteHandler {
+export function chartFix(set: PlanSet, where: string): XmlRewriteHandler {
     let dropCache = false
-    const move = formulaMover(plan, false, where, MAX_NAME_FORMULA_CHARS, () => { dropCache = true })
+    const move = formulaMover(set, -1, where, MAX_NAME_FORMULA_CHARS, () => { dropCache = true })
     return {
         open(name: string, _attributes: XmlAttributes, edit: XmlTagEdit): void {
             if (name === 'f') edit.transformContent(move, MAX_NAME_FORMULA_CHARS + 1)
@@ -158,7 +179,8 @@ export function chartFix(plan: RowInsertPlan, where: string): XmlRewriteHandler 
     }
 }
 
-export function drawingFix(plan: RowInsertPlan, areaRow: number): XmlRewriteHandler {
+export function drawingFix(set: PlanSet, sheetIndex: number): XmlRewriteHandler {
+    const plan = set.planOf(sheetIndex)
     let inFrom = false
     let inTo = false
     let shift = 0
@@ -169,11 +191,11 @@ export function drawingFix(plan: RowInsertPlan, areaRow: number): XmlRewriteHand
                 case 'from': inFrom = true; break
                 case 'to': inTo = true; break
                 case 'row':
-                    if (!inFrom && !inTo) break
+                    if ((!inFrom && !inTo) || plan === undefined) break
                     edit.transformContent(text => {
                         const zeroBased = Number(text)
                         if (!Number.isInteger(zeroBased) || zeroBased < 0) return text
-                        if (inFrom) shift = zeroBased + 1 > areaRow ? movedRow(zeroBased + 1, plan) - (zeroBased + 1) : 0
+                        if (inFrom) shift = movedRow(zeroBased + 1, plan) - (zeroBased + 1)
                         return String(zeroBased + shift)
                     }, 16)
                     break

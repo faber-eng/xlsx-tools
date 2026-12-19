@@ -1,5 +1,4 @@
-import { MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, RowInsertPlan, compileFormula, insertRows } from './formula-references'
-import { XlsxReadError } from './xlsx-read-error'
+import { MAX_COLUMN, MAX_ROW, RowInsertPlan } from './formula-references'
 import { columnName } from './xml'
 
 export interface RangeBounds {
@@ -70,15 +69,6 @@ export function moveRangeList(text: string, plan: RowInsertPlan): string {
     return output
 }
 
-
-/** Applies rule T to the references of one formula text. */
-export function movedFormula(text: string, plan: RowInsertPlan, ownerIsTarget: boolean, insidePoint = -1): string {
-    if (plan.rows.length === 0 || text.length === 0) return text
-    plan.formulaTooLong = false
-    const moved = insertRows(compileFormula(text, true), plan, ownerIsTarget, insidePoint)
-    if (plan.formulaTooLong) throw new XlsxReadError('LIMIT', `A formula is longer than ${MAX_FORMULA_CHARS} characters after the rows moved`)
-    return moved
-}
 
 /** The column (from 1) and row (from 1) of a cell reference such as `B12`, or -1 in both when the text is not one. */
 export const cellPosition = { column: -1, row: -1 }

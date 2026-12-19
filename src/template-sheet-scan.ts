@@ -1,8 +1,8 @@
-import { MAX_FORMULA_CHARS, MAX_ROW, RowInsertPlan, checkFormulaLength } from './formula-references'
+import { MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength } from './formula-references'
 import { SharedFormulaTable } from './shared-formula-table'
 import { MAX_PLACEHOLDER_STRINGS, MAX_TEMPLATE_ROW_CHARS, MarkerCell, PLACEHOLDER_PATTERN } from './template-plan'
 import { TemplateError } from './template-error'
-import { cellPosition, movedFormula, parseCellPosition, parseRangeText } from './template-refs'
+import { cellPosition, parseCellPosition, parseRangeText } from './template-refs'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
 import { columnName } from './xml'
@@ -22,14 +22,26 @@ export interface RawTemplateCell {
 export interface SheetScanOptions {
     partName: string
     sheetName: string
+    sheetIndex: number
     /** The shared string index of each `{{key}}` text, with its key. */
     placeholders: ReadonlyMap<number, string> | undefined
     markerBudget: { used: number }
-    /** The plan with one extra row at the area row. Set for every scan that checks formulas. */
-    hypothetical: RowInsertPlan | undefined
-    isTarget: boolean
-    /** M, the area row. Set only for the scan of the target sheet that reads the template row. */
-    areaRow: number | undefined
+    /** Applies the rows of all areas to a formula that has a sheet name. It returns true when the formula changes. It refuses a 3-D reference. */
+    check: ((text: string, where: string) => boolean) | undefined
+    /** The area rows of this sheet in ascending order. Set only for the scan of a sheet that has areas and needs the template rows. */
+    areaRows: number[] | undefined
+}
+
+/** What the scan reads for one area row. */
+export interface AreaRowScan {
+    seen: boolean
+    /** The last row element before the area row, or 0. */
+    previousRow: number
+    /** The number of row elements below the area row. */
+    rowsBelow: number
+    cells: RawTemplateCell[]
+    chars: number
+    merges: { first: number, last: number }[]
 }
 
 export interface SheetScanResult {
@@ -37,13 +49,8 @@ export interface SheetScanResult {
     crossSheetFormula: boolean
     affected: boolean
     lastRow: number
-    rowElementsBelow: number
-    previousRow: number
-    templateCells: RawTemplateCell[]
-    templateRowSeen: boolean
-    templateRowChars: number
     mergeCount: number
-    templateMerges: { first: number, last: number }[]
+    areas: AreaRowScan[]
 }
 
 const KEY_CELL_TYPES = new Set(['s', 'inlineStr', 'str'])
@@ -52,28 +59,8 @@ export function describeCell(sheetName: string, row: number, column: number): st
     return `cell ${columnName(column - 1)}${row} on the sheet "${sheetName}"`
 }
 
-/**
- * The place where a formula that depends on the number of rows of the area is refused. A formula above the area, or in the area row,
- * has references that move with the row count, and the writer must write it before it knows that count.
- */
-export function refuseCountDependentFormula(location: string, where: 'above the area' | 'in the area row'): never {
-    if (where === 'above the area') {
-        throw new TemplateError('UNSUPPORTED_FEATURE',
-            `The ${location} has a formula that refers to the rows of the area or to rows below it, and the formula is above the area. The library writes it before it knows how many rows you write. ` +
-            'Fix: use a whole column such as SUM(D:D), a table reference such as SUM(Sales[Amount]), or move the formula below the area.')
-    }
-    throw new TemplateError('UNSUPPORTED_FEATURE',
-        `The ${location} has a formula in the area row that refers to a row below the area. The library writes the rows before it knows how many rows you write. ` +
-        'Fix: use a whole column such as SUM(D:D), or refer to the area row and the rows above it only.')
-}
-
 function refuseFeature(sheetName: string, what: string, fix: string): never {
     throw new TemplateError('UNSUPPORTED_FEATURE', `The sheet "${sheetName}" has ${what}. The library cannot move it when it adds rows. ${fix}`)
-}
-
-export function refuseThreeD(location: string): never {
-    throw new TemplateError('UNSUPPORTED_FEATURE',
-        `The ${location} has a 3-D reference (such as Sheet1:Sheet3!A1) that includes the sheet of the area. The library cannot move it when it adds rows. Fix: use one reference for each sheet.`)
 }
 
 /**
@@ -87,16 +74,16 @@ export class WorksheetScan implements XmlHandler {
         crossSheetFormula: false,
         affected: false,
         lastRow: 0,
-        rowElementsBelow: 0,
-        previousRow: 0,
-        templateCells: [],
-        templateRowSeen: false,
-        templateRowChars: 0,
         mergeCount: 0,
-        templateMerges: []
+        areas: []
     }
     private readonly shared = new SharedFormulaTable()
     private readonly detail: boolean
+    private readonly areaRows: number[]
+    private nextArea = 0
+    private current = -1
+    private rowsSeen = 0
+    private lastSeen = 0
     private inSheetData = false
     private inInline = false
     private phonetic = 0
@@ -117,7 +104,11 @@ export class WorksheetScan implements XmlHandler {
     private inSparkline = false
 
     constructor(private readonly options: SheetScanOptions) {
-        this.detail = options.isTarget && options.areaRow !== undefined
+        this.areaRows = options.areaRows ?? []
+        this.detail = options.areaRows !== undefined
+        for (let index = 0; index < this.areaRows.length; index++) {
+            this.result.areas.push({ seen: false, previousRow: 0, rowsBelow: 0, cells: [], chars: 0, merges: [] })
+        }
     }
 
     open(name: string, attributes: XmlAttributes): void {
@@ -150,7 +141,7 @@ export class WorksheetScan implements XmlHandler {
     close(name: string): void {
         if (this.inSheetData) {
             switch (name) {
-                case 'sheetData': this.inSheetData = false; break
+                case 'sheetData': this.inSheetData = false; this.finishRows(); break
                 case 'c': this.closeCell(); break
                 case 'v': this.endText('v'); break
                 case 't': this.endText('is'); break
@@ -192,7 +183,7 @@ export class WorksheetScan implements XmlHandler {
                 if (this.inSparkline && this.detail) this.startText('sparkline')
                 break
             case 'f': case 'formula': case 'formula1': case 'formula2':
-                if (options.hypothetical !== undefined) this.startText('tail')
+                this.startText('tail')
                 break
             case 'oleObjects': case 'controls':
                 if (this.detail) refuseFeature(options.sheetName, `an object (${name}) such as an OLE object or a form control`, 'Remove it, or put it on another sheet.')
@@ -205,16 +196,24 @@ export class WorksheetScan implements XmlHandler {
 
     private readMerge(ref: string | undefined): void {
         this.result.mergeCount++
-        const areaRow = this.options.areaRow
-        if (ref === undefined || areaRow === undefined || !this.detail) return
+        if (ref === undefined || !this.detail) return
         const bounds = parseRangeText(ref)
-        if (bounds === undefined || bounds.lastRow < areaRow || bounds.firstRow > areaRow) return
+        if (bounds === undefined) return
+        const rows = this.areaRows
+        let low = 0
+        let high = rows.length
+        while (low < high) {
+            const middle = (low + high) >>> 1
+            if (rows[middle] < bounds.firstRow) low = middle + 1
+            else high = middle
+        }
+        if (low >= rows.length || rows[low] > bounds.lastRow) return
         if (bounds.firstRow === bounds.lastRow) {
-            this.result.templateMerges.push({ first: bounds.firstColumn, last: bounds.lastColumn })
+            this.result.areas[low].merges.push({ first: bounds.firstColumn, last: bounds.lastColumn })
             return
         }
         throw new TemplateError('BAD_AREA',
-            `The merged cells ${ref} on the sheet "${this.options.sheetName}" cross the area row ${areaRow}. The library cannot repeat a merge over several rows. Fix: unmerge these cells, or merge cells inside one row only.`)
+            `The merged cells ${ref} on the sheet "${this.options.sheetName}" cross the area row ${rows[low]}. The library cannot repeat a merge over several rows. Fix: unmerge these cells, or merge cells inside one row only.`)
     }
 
     private openRow(attributes: XmlAttributes): void {
@@ -227,13 +226,33 @@ export class WorksheetScan implements XmlHandler {
         this.row = row
         this.column = 0
         if (row > this.result.lastRow) this.result.lastRow = row
-        const areaRow = this.options.areaRow
-        if (this.detail && areaRow !== undefined) {
-            if (row > areaRow) this.result.rowElementsBelow++
-            else if (row === areaRow) this.result.templateRowSeen = true
-            if (row < areaRow && row > this.result.previousRow) this.result.previousRow = row
+        this.current = -1
+        const rows = this.areaRows
+        while (this.nextArea < rows.length && rows[this.nextArea] <= row) {
+            const data = this.result.areas[this.nextArea]
+            data.previousRow = this.lastSeen
+            data.rowsBelow = this.rowsSeen
+            if (rows[this.nextArea] === row) {
+                data.seen = true
+                data.rowsBelow++
+                this.current = this.nextArea
+            }
+            this.nextArea++
         }
+        this.lastSeen = row
+        this.rowsSeen++
         this.shared.advance(row)
+    }
+
+    private finishRows(): void {
+        const rows = this.areaRows
+        while (this.nextArea < rows.length) {
+            const data = this.result.areas[this.nextArea]
+            data.previousRow = this.lastSeen
+            data.rowsBelow = this.rowsSeen
+            this.nextArea++
+        }
+        for (let index = 0; index < rows.length; index++) this.result.areas[index].rowsBelow = this.rowsSeen - this.result.areas[index].rowsBelow
     }
 
     private openCell(attributes: XmlAttributes): void {
@@ -250,7 +269,7 @@ export class WorksheetScan implements XmlHandler {
         this.formulaType = undefined
         this.formulaRef = undefined
         this.formulaIndex = -1
-        if (this.detail && this.row === this.options.areaRow && (attributes.get('vm') !== undefined || attributes.get('cm') !== undefined)) {
+        if (this.current >= 0 && (attributes.get('vm') !== undefined || attributes.get('cm') !== undefined)) {
             throw new TemplateError('UNSUPPORTED_FEATURE',
                 `The ${describeCell(this.options.sheetName, this.row, this.column)} has a rich value or a dynamic array (the attribute vm or cm). The library cannot repeat it. Fix: remove the value from the area row.`)
         }
@@ -279,13 +298,16 @@ export class WorksheetScan implements XmlHandler {
 
     private endTail(): void {
         const text = this.takeText('tail')
-        if (text !== undefined && text.length > 0) this.checkFormula(text, `sheet "${this.options.sheetName}" (a rule, a validation or a sparkline)`, 'tail')
+        if (text !== undefined && text.indexOf('!') !== -1) {
+            this.result.crossSheetFormula = true
+            this.checkFormula(text, `sheet "${this.options.sheetName}" (a rule, a validation or a sparkline)`)
+        }
     }
 
     private endSparkline(): void {
         const text = this.takeText('sparkline')
         if (text === undefined) return
-        const areaRow = this.options.areaRow as number
+        const areaRow = this.areaRows[0]
         const parts = text.split(/\s+/)
         for (let index = 0; index < parts.length; index++) {
             const bounds = parseRangeText(parts[index])
@@ -311,14 +333,15 @@ export class WorksheetScan implements XmlHandler {
             if (++options.markerBudget.used > MAX_PLACEHOLDER_STRINGS) {
                 throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_PLACEHOLDER_STRINGS} cells with a {{key}} text`)
             }
-            this.result.markers.push({ row, column, key: marker, style: this.cellStyle })
+            this.result.markers.push({ sheetIndex: options.sheetIndex, row, column, key: marker, style: this.cellStyle })
         }
-        if (this.detail && row === options.areaRow) {
-            this.result.templateRowChars += (text?.length ?? 0) + this.value.length + this.inlineText.length + (marker?.length ?? 0)
-            if (this.result.templateRowChars > MAX_TEMPLATE_ROW_CHARS) {
+        if (this.current >= 0) {
+            const data = this.result.areas[this.current]
+            data.chars += (text?.length ?? 0) + this.value.length + this.inlineText.length + (marker?.length ?? 0)
+            if (data.chars > MAX_TEMPLATE_ROW_CHARS) {
                 throw new XlsxReadError('LIMIT', `The area row has more than ${MAX_TEMPLATE_ROW_CHARS} characters of formulas, constants and keys`)
             }
-            this.result.templateCells.push({
+            data.cells.push({
                 column,
                 style: this.cellStyle,
                 type: this.cellType,
@@ -360,28 +383,14 @@ export class WorksheetScan implements XmlHandler {
     }
 
     private checkFormulaOfCell(text: string, row: number, column: number): void {
-        const crossSheet = text.indexOf('!') !== -1
-        if (crossSheet) this.result.crossSheetFormula = true
-        const areaRow = this.options.areaRow
-        const where = describeCell(this.options.sheetName, row, column)
-        if (this.detail && areaRow !== undefined) {
-            if (row < areaRow) this.checkFormula(text, where, 'head')
-            else if (row === areaRow) this.checkFormula(text, where, 'template')
-            else if (crossSheet) this.checkFormula(text, where, 'tail')
-            return
-        }
-        if (crossSheet) this.checkFormula(text, where, 'other')
+        if (text.indexOf('!') === -1) return
+        this.result.crossSheetFormula = true
+        this.checkFormula(text, describeCell(this.options.sheetName, row, column))
     }
 
-    private checkFormula(text: string, where: string, kind: 'head' | 'template' | 'tail' | 'other'): void {
-        const plan = this.options.hypothetical
-        if (plan === undefined) return
-        plan.threeDHit = false
-        const moved = movedFormula(text, plan, this.options.isTarget, kind === 'template' ? 0 : -1)
-        if (plan.threeDHit) refuseThreeD(where)
-        if (moved === text) return
-        if (kind === 'head') refuseCountDependentFormula(where, 'above the area')
-        if (kind === 'template') refuseCountDependentFormula(where, 'in the area row')
-        this.result.affected = true
+    private checkFormula(text: string, where: string): void {
+        const check = this.options.check
+        if (check === undefined) return
+        if (check(text, where)) this.result.affected = true
     }
 }

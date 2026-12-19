@@ -1,13 +1,15 @@
-import { RowInsertPlan, compileFormula } from './formula-references'
+import { compileFormula } from './formula-references'
 import { CompoundFile } from './cfb-reader'
 import { BufferRandomAccess, FileRandomAccess } from './random-access'
 import { DateStyleFlags } from './read-styles'
 import { TemplateError } from './template-error'
 import {
-    AttributeScan, ContentTypesScan, FormulaTextScan, PlaceholderScan, StylesScan, TableScan, refuseCommentsBelow, scanPart
+    AttributeScan, ContentTypesScan, FormulaTextScan, HiddenNameScan, PlaceholderScan, StylesScan, TableScan, refuseCommentsBelow, scanPart
 } from './template-package-scan'
+import { HiddenNames, PlanSet, sheetKey } from './template-plan-set'
 import {
-    DEFAULT_MAX_SOURCE_BYTES, DEFAULT_MAX_UNCOMPRESSED_BYTES, MAX_LISTED_NAMES, MarkerCell, TemplateAreaPlan, TemplatePlan, TemplateRowCell, TemplateSheetPlan
+    AreaChoice, AreaSheetPlan, DEFAULT_AREA_NAME, DEFAULT_MAX_SOURCE_BYTES, DEFAULT_MAX_UNCOMPRESSED_BYTES, MAX_AREAS, MAX_LISTED_NAMES, MarkerCell,
+    TemplateAreaPlan, TemplateBase, TemplatePlan, TemplateRowCell, TemplateSheetPlan
 } from './template-plan'
 import { RawTemplateCell, SheetScanResult, WorksheetScan, describeCell } from './template-sheet-scan'
 import { parseRangeText } from './template-refs'
@@ -34,6 +36,8 @@ export interface OpenTemplateOptions {
     sheet?: string
     /** Names the area: `{ table: 'Sales' }` or `{ sheet: 'Data', cell: 'A5' }`. The default is the row of `{{key}}` cells. */
     area?: TemplateAreaOption
+    /** Copy external links, OLE objects, form controls and data connections as they are. The default is `false`: the template is refused with `ACTIVE_CONTENT`. */
+    allowActiveContent?: boolean
 }
 
 const MAIN_TYPE_SUFFIX = 'spreadsheetml.sheet.main+xml'
@@ -43,29 +47,14 @@ const CHART_EX_TYPE = 'application/vnd.ms-office.chartex+xml'
 const TABLE_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml'
 const PIVOT_CACHE_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml'
 const WORKSHEET_REFUSED_RELATIONSHIPS = ['pivotTable', 'queryTable', 'oleObject', 'ctrlProp', 'control', 'activeXControl']
-
-export function sheetKey(name: string): string {
-    return name.toLowerCase()
-}
-
-/** The plan with one extra row at the area row. It tells which formulas depend on the row count. `threeDHit` marks a 3-D reference. */
-export function hypotheticalPlan(plan: Pick<TemplatePlan, 'sheets' | 'area'>): RowInsertPlan {
-    const result = new RowInsertPlan([{ row: plan.area.row, extra: 1 }], plan.area.sheetName)
-    result.threeDIncludesTarget = threeDRule(plan.sheets, plan.area.sheetName)
-    return result
-}
-
-export function threeDRule(sheets: readonly TemplateSheetPlan[], targetName: string): (first: string, last: string) => boolean {
-    const order = new Map<string, number>()
-    for (let index = 0; index < sheets.length; index++) order.set(sheetKey(sheets[index].name), index)
-    const target = order.get(sheetKey(targetName)) as number
-    return (first, last) => {
-        const low = order.get(sheetKey(first))
-        const high = order.get(sheetKey(last))
-        if (low === undefined || high === undefined) return sheetKey(first) === sheetKey(targetName) || sheetKey(last) === sheetKey(targetName)
-        return target >= Math.min(low, high) && target <= Math.max(low, high)
-    }
-}
+const ACTIVE_RELATIONSHIP_TYPES = ['externalLink', 'oleObject', 'control', 'activeXControl', 'ctrlProp', 'connections', 'queryTable', 'externalLinkPath']
+const ACTIVE_PART_TYPES = [
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.queryTable+xml',
+    'application/vnd.ms-office.activeX+xml',
+    'application/vnd.ms-office.activeX'
+]
 
 function listNames(names: string[]): string {
     const shown = names.slice(0, MAX_LISTED_NAMES).join(', ')
@@ -97,71 +86,122 @@ async function readRelationships(archive: ZipArchive, registry: StreamRegistry, 
     return handler.relationships
 }
 
-interface AreaChoice {
-    sheetIndex: number
-    row: number
-    kind: 'markers' | 'table' | 'cell'
-    tablePart?: string
-    firstColumn?: number
-    lastColumn?: number
-    tableColumns?: string[]
-}
-
 function noAreaError(): TemplateError {
     return new TemplateError('NO_AREA',
         'The template has no area to fill. The library looked for a row of {{key}} cells on all sheets and found none. ' +
         'Fix: type {{key}} in each column of one row, for example {{date}} in A5 and {{amount}} in B5. ' +
-        "Or name the area: { area: { table: 'Sales' } } or { area: { sheet: 'Data', cell: 'A5' } }.")
+        "Or name the area: { area: { table: 'Sales' } } or { area: { sheet: 'Data', cell: 'A5' } }. " +
+        'A {{key}} cell whose key is in the option values of createWriter is a single value, not part of an area.')
 }
 
 function describeRows(rows: Map<string, MarkerCell[]>, sheets: readonly TemplateSheetPlan[]): string {
     const parts: string[] = []
-    for (const [key, markers] of rows) {
+    for (const markers of rows.values()) {
         if (parts.length >= MAX_LISTED_NAMES) break
-        const separator = key.indexOf(':')
-        const sheet = sheets[Number(key.substring(0, separator))].name
         const keys: string[] = []
         for (let index = 0; index < markers.length && index < 4; index++) keys.push(`{{${markers[index].key}}}`)
-        parts.push(`sheet "${sheet}" row ${key.substring(separator + 1)} (${keys.join(', ')}${markers.length > 4 ? ', ...' : ''})`)
+        parts.push(`sheet "${sheets[markers[0].sheetIndex].name}" row ${markers[0].row} (${keys.join(', ')}${markers.length > 4 ? ', ...' : ''})`)
     }
     return parts.join('; ')
 }
 
-function chooseMarkerArea(markerSheets: Map<number, MarkerCell[]>, sheets: readonly TemplateSheetPlan[], onlySheet: number | undefined): AreaChoice {
-    const rows = new Map<string, MarkerCell[]>()
-    for (const [sheetIndex, markers] of markerSheets) {
-        if (onlySheet !== undefined && sheetIndex !== onlySheet) continue
-        for (let index = 0; index < markers.length; index++) {
-            const key = `${sheetIndex}:${markers[index].row}`
-            const list = rows.get(key)
-            if (list === undefined) rows.set(key, [markers[index]])
-            else list.push(markers[index])
-        }
-    }
-    if (rows.size === 0) throw noAreaError()
-    let best = ''
-    let bestCount = 0
-    let tie = false
-    for (const [key, list] of rows) {
-        if (list.length > bestCount) {
-            best = key
-            bestCount = list.length
-            tie = false
-        } else if (list.length === bestCount) {
-            tie = true
-        }
-    }
-    if (tie) {
-        throw new TemplateError('BAD_AREA',
-            `The template has {{key}} cells in more than one row, and no row has more of them than the others: ${describeRows(rows, sheets)}. ` +
-            "Fix: put the {{key}} cells of the area in one row, or name the area: { area: { table: 'Sales' } } or { area: { sheet: 'Data', cell: 'A5' } }. " +
-            'The other {{key}} cells are then single values that you give in the option values of createWriter.')
-    }
-    const separator = best.indexOf(':')
-    return { sheetIndex: Number(best.substring(0, separator)), row: Number(best.substring(separator + 1)), kind: 'markers' }
+/** The area name and the key of a marker such as `items.price`. A plain key has no area name. */
+export function splitAreaKey(key: string): { name: string, key: string } | undefined {
+    const dot = key.indexOf('.')
+    if (dot <= 0 || dot === key.length - 1) return undefined
+    return { name: key.substring(0, dot), key: key.substring(dot + 1) }
 }
 
-function buildCells(raw: RawTemplateCell[], firstColumn: number, lastColumn: number, sheetName: string, row: number): TemplateRowCell[] {
+function hasValue(values: Record<string, unknown> | undefined, key: string): boolean {
+    return values !== undefined && Object.prototype.hasOwnProperty.call(values, key) && values[key] !== undefined
+}
+
+/**
+ * Picks the areas from the `{{key}}` cells. A key that is in `values` is a single value. `{{name.key}}` is a key of the area `name`. The other keys
+ * belong to the default area. All markers of one area must be in one row. An explicit area option names the one area, and the other cells are single values.
+ */
+export function deriveAreas(base: TemplateBase, values: Record<string, unknown> | undefined): AreaChoice[] {
+    if (base.explicit !== undefined) return [base.explicit]
+    const groups = new Map<string, Map<string, MarkerCell[]>>()
+    for (let index = 0; index < base.markers.length; index++) {
+        const marker = base.markers[index]
+        if (hasValue(values, marker.key) || (base.onlySheet !== undefined && marker.sheetIndex !== base.onlySheet)) continue
+        const split = splitAreaKey(marker.key)
+        const groupName = split === undefined ? '' : split.name
+        let rows = groups.get(groupName)
+        if (rows === undefined) {
+            rows = new Map()
+            groups.set(groupName, rows)
+        }
+        const rowKey = `${marker.sheetIndex}:${marker.row}`
+        const list = rows.get(rowKey)
+        if (list === undefined) rows.set(rowKey, [marker])
+        else list.push(marker)
+    }
+    if (groups.size === 0) throw noAreaError()
+    const choices: AreaChoice[] = []
+    for (const [groupName, rows] of groups) {
+        const label = groupName === '' ? DEFAULT_AREA_NAME : groupName
+        if (rows.size > 1) {
+            if (groupName === '') {
+                throw new TemplateError('BAD_AREA',
+                    `The template has {{key}} cells in more than one row that are not single values: ${describeRows(rows, base.sheets)}. The library cannot tell which row is the area. ` +
+                    'Fix: give the single values in the option values of createWriter, or write the keys of an area as {{area.key}} (for example {{items.price}}), ' +
+                    "or name the area: { area: { table: 'Sales' } } or { area: { sheet: 'Data', cell: 'A5' } }.")
+            }
+            throw new TemplateError('BAD_AREA',
+                `The area "${label}" has {{${label}.key}} cells in more than one row: ${describeRows(rows, base.sheets)}. Fix: put all cells of one area in one row.`)
+        }
+        const first = rows.values().next().value as MarkerCell[]
+        choices.push({ name: label, sheetIndex: first[0].sheetIndex, row: first[0].row, kind: 'markers' })
+    }
+    choices.sort((left, right) => left.sheetIndex - right.sheetIndex || left.row - right.row)
+    for (let index = 0; index < choices.length; index++) {
+        for (let other = index + 1; other < choices.length; other++) {
+            if (choices[index].name === choices[other].name) {
+                throw new TemplateError('BAD_AREA', `The template has two areas with the name "${choices[index].name}". Fix: use another name in the {{name.key}} cells.`)
+            }
+            if (choices[index].sheetIndex === choices[other].sheetIndex && choices[index].row === choices[other].row) {
+                throw new TemplateError('BAD_AREA',
+                    `The areas "${choices[index].name}" and "${choices[other].name}" are in the same row ${choices[index].row} of the sheet "${base.sheets[choices[index].sheetIndex].name}". ` +
+                    'The library cannot fill areas that are side by side. Fix: put each area in its own rows.')
+            }
+        }
+    }
+    if (choices.length > MAX_AREAS) throw new XlsxReadError('LIMIT', `The template has more than ${MAX_AREAS} areas`)
+    for (let index = 0; index < base.markers.length; index++) {
+        const marker = base.markers[index]
+        if (!hasValue(values, marker.key)) continue
+        for (let area = 0; area < choices.length; area++) {
+            if (choices[area].sheetIndex === marker.sheetIndex && choices[area].row === marker.row) {
+                throw new TemplateError('BAD_AREA',
+                    `The cell ${columnName(marker.column - 1)}${marker.row} on the sheet "${base.sheets[marker.sheetIndex].name}" has {{${marker.key}}}, a single value, in the row of the area "${choices[area].name}". ` +
+                    'Fix: move the cell out of the area row, or remove the key from values.')
+            }
+        }
+    }
+    return choices
+}
+
+/** The `{{key}}` cells that are not in the rows of the areas. */
+export function singleMarkers(base: TemplateBase, choices: readonly AreaChoice[]): MarkerCell[] {
+    const singles: MarkerCell[] = []
+    for (let index = 0; index < base.markers.length; index++) {
+        const marker = base.markers[index]
+        let inArea = false
+        for (let area = 0; area < choices.length && !inArea; area++) inArea = choices[area].sheetIndex === marker.sheetIndex && choices[area].row === marker.row
+        if (!inArea) singles.push(marker)
+    }
+    return singles
+}
+
+export function areaSignature(choices: readonly AreaChoice[]): string {
+    let signature = ''
+    for (let index = 0; index < choices.length; index++) signature += `${choices[index].name}|${choices[index].sheetIndex}|${choices[index].row};`
+    return signature
+}
+
+function buildCells(raw: RawTemplateCell[], firstColumn: number, lastColumn: number, sheetName: string, row: number, keyPrefixLength: number): TemplateRowCell[] {
     const sorted = raw.slice().sort((left, right) => left.column - right.column)
     const cells: TemplateRowCell[] = []
     let nextColumn = firstColumn
@@ -172,7 +212,7 @@ function buildCells(raw: RawTemplateCell[], firstColumn: number, lastColumn: num
         const item = sorted[index]
         if (index > 0 && sorted[index - 1].column === item.column) continue
         if (item.column >= firstColumn && item.column <= lastColumn) fill(item.column)
-        cells.push(templateCell(item, sheetName, row))
+        cells.push(templateCell(item, sheetName, row, keyPrefixLength))
         if (item.column >= firstColumn && item.column <= lastColumn) nextColumn = item.column + 1
     }
     fill(lastColumn + 1)
@@ -180,9 +220,9 @@ function buildCells(raw: RawTemplateCell[], firstColumn: number, lastColumn: num
     return cells
 }
 
-function templateCell(item: RawTemplateCell, sheetName: string, row: number): TemplateRowCell {
+function templateCell(item: RawTemplateCell, sheetName: string, row: number, keyPrefixLength: number): TemplateRowCell {
     const where = describeCell(sheetName, row, item.column)
-    if (item.marker !== undefined) return { column: item.column, style: item.style, kind: 'placeholder', key: item.marker }
+    if (item.marker !== undefined) return { column: item.column, style: item.style, kind: 'placeholder', key: item.marker.substring(keyPrefixLength) }
     if (item.formula !== undefined) {
         if (item.formulaType === 'array') {
             const bounds = item.formulaRef === undefined ? undefined : parseRangeText(item.formulaRef)
@@ -226,7 +266,8 @@ function keyMap(cells: TemplateRowCell[], tableColumns: string[] | undefined, fi
     return { keys, keySlots }
 }
 
-export async function buildTemplatePlan(opened: OpenedSource, options: OpenTemplateOptions, registry: StreamRegistry): Promise<TemplatePlan> {
+/** Reads the package and finds every `{{key}}` cell. It does not need the values, so one template can make many different fills. */
+export async function buildTemplateBase(opened: OpenedSource, options: OpenTemplateOptions, registry: StreamRegistry): Promise<TemplateBase> {
     await checkFormat(opened)
     const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
     const archive = await ZipArchive.open(byteSource)
@@ -260,6 +301,8 @@ export async function buildTemplatePlan(opened: OpenedSource, options: OpenTempl
 
     const workbook = new WorkbookHandler()
     await scanPart(archive, workbookEntry.name, registry, workbook)
+    const hiddenNames = new HiddenNameScan()
+    await scanPart(archive, workbookEntry.name, registry, hiddenNames)
     const workbookRelationshipsPart = relationshipsPartOf(workbookPart)
     const workbookRelationships = await readRelationships(archive, registry, workbookRelationshipsPart)
     const baseDirectory = directoryOf(workbookPart)
@@ -288,151 +331,274 @@ export async function buildTemplatePlan(opened: OpenedSource, options: OpenTempl
     for (let index = 0; index < sheets.length; index++) {
         if (sheets[index].part !== undefined) worksheetIndexes.push(index)
     }
+    const onlySheet = options.sheet === undefined ? undefined : sheetIndexByName(sheets, options.sheet, worksheetIndexes)
+    const explicit = await chooseExplicitArea(archive, registry, options, sheets, worksheetIndexes, contentTypes.overrides)
 
-    const explicit = await chooseExplicitArea(archive, registry, options, sheets, worksheetIndexes, contentTypes.overrides, baseDirectory)
-    const markerSheets = new Map<number, MarkerCell[]>()
+    const markers: MarkerCell[] = []
     const crossSheet = new Set<number>()
-    let choice = explicit
-    if (choice === undefined) {
-        const budget = { used: 0 }
-        for (let position = 0; position < worksheetIndexes.length; position++) {
-            const index = worksheetIndexes[position]
-            const scan = new WorksheetScan({ partName: sheets[index].part as string, sheetName: sheets[index].name, placeholders: placeholders.found, markerBudget: budget, hypothetical: undefined, isTarget: false, areaRow: undefined })
-            const result = await scanWorksheet(archive, registry, sheets[index].part as string, scan)
-            if (result.markers.length > 0) markerSheets.set(index, result.markers)
-            if (result.crossSheetFormula) crossSheet.add(index)
-        }
-        const only = options.sheet === undefined ? undefined : sheetIndexByName(sheets, options.sheet, worksheetIndexes)
-        choice = chooseMarkerArea(markerSheets, sheets, only)
-    }
-
-    const target = sheets[choice.sheetIndex]
-    const draft = { sheets, area: { sheetName: target.name, row: choice.row } } as Pick<TemplatePlan, 'sheets' | 'area'>
-    const hypothetical = hypotheticalPlan(draft)
     const budget = { used: 0 }
-    const scanResults = new Map<number, SheetScanResult>()
-    const affectedSheets = new Map<number, string>()
     for (let position = 0; position < worksheetIndexes.length; position++) {
         const index = worksheetIndexes[position]
-        const isTarget = index === choice.sheetIndex
-        if (!isTarget && explicit === undefined && !crossSheet.has(index)) continue
-        const part = sheets[index].part as string
         const scan = new WorksheetScan({
-            partName: part, sheetName: sheets[index].name, placeholders: placeholders.found, markerBudget: budget,
-            hypothetical, isTarget, areaRow: isTarget ? choice.row : undefined
+            partName: sheets[index].part as string, sheetName: sheets[index].name, sheetIndex: index, placeholders: placeholders.found, markerBudget: budget, check: undefined, areaRows: undefined
+        })
+        const result = await scanWorksheet(archive, registry, sheets[index].part as string, scan)
+        for (let item = 0; item < result.markers.length; item++) markers.push(result.markers[item])
+        if (result.crossSheetFormula) crossSheet.add(index)
+    }
+
+    return {
+        archive, registry, maxUncompressedBytes: maxUncompressed,
+        workbookPart: workbookEntry.name, workbookRelationshipsPart, contentTypesPart: contentTypesPart.name,
+        sheets, stylesPart, contentTypeOverrides: contentTypes.overrides, placeholders: placeholders.found,
+        calcChainPart: calcChainPart === undefined ? undefined : archive.find(calcChainPart)?.name,
+        templateMainType: mainType.endsWith(TEMPLATE_TYPE_SUFFIX) && !mainType.endsWith(MAIN_TYPE_SUFFIX),
+        markers, crossSheet, firstHiddenName: hiddenNames.largest + 1, onlySheet, explicit
+    }
+}
+
+/** Refuses active content (external links, OLE objects, controls, data connections) unless the caller allows it. */
+export async function checkActiveContent(base: TemplateBase): Promise<void> {
+    const found: string[] = []
+    for (const [part, type] of base.contentTypeOverrides) {
+        if (ACTIVE_PART_TYPES.indexOf(type) !== -1 && found.length < MAX_LISTED_NAMES) found.push(part)
+    }
+    const entries = base.archive.entryList()
+    for (let index = 0; index < entries.length && found.length < MAX_LISTED_NAMES; index++) {
+        const name = entries[index].name.toLowerCase()
+        if (found.indexOf(name) !== -1) continue
+        if (name.startsWith('xl/externallinks/') || name.startsWith('xl/activex/') || name.startsWith('xl/embeddings/') || name === 'xl/connections.xml' || name.startsWith('xl/querytables/')) found.push(name)
+    }
+    if (found.length === 0) {
+        const parts: string[] = [base.workbookRelationshipsPart]
+        for (let index = 0; index < base.sheets.length; index++) {
+            const part = base.sheets[index].part
+            if (part !== undefined) parts.push(relationshipsPartOf(part))
+        }
+        for (let index = 0; index < parts.length && found.length === 0; index++) {
+            const relationships = await readRelationships(base.archive, base.registry, parts[index])
+            for (const relationship of relationships.values()) {
+                const kind = relationship.type.substring(relationship.type.lastIndexOf('/') + 1)
+                if (ACTIVE_RELATIONSHIP_TYPES.indexOf(kind) !== -1) {
+                    found.push(`${parts[index]} (${kind})`)
+                    break
+                }
+            }
+        }
+    }
+    if (found.length > 0) {
+        throw new TemplateError('ACTIVE_CONTENT',
+            `The template has active content: ${listNames(found)}. External links, OLE objects, form controls and data connections can read other files or start programs when a person opens the output. ` +
+            'Fix: remove them from the template. Or, when you trust the template, pass { allowActiveContent: true } to openTemplate. The library then copies them as they are.')
+    }
+}
+
+export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): Promise<TemplatePlan> {
+    const { archive, registry, sheets } = base
+    const references = choices.map(choice => ({ sheetIndex: choice.sheetIndex, row: choice.row }))
+    const hypothetical = new PlanSet(references, sheets, new HiddenNames(1))
+    for (let index = 0; index < choices.length; index++) hypothetical.setExtra(index, 1)
+    const dry = new PlanSet(references, sheets, new HiddenNames(1))
+
+    const areasOfSheet = new Map<number, number[]>()
+    for (let index = 0; index < choices.length; index++) {
+        const list = areasOfSheet.get(choices[index].sheetIndex)
+        if (list === undefined) areasOfSheet.set(choices[index].sheetIndex, [index])
+        else list.push(index)
+    }
+
+    const scanResults = new Map<number, SheetScanResult>()
+    const affectedSheets = new Map<number, string>()
+    for (let index = 0; index < sheets.length; index++) {
+        const part = sheets[index].part
+        if (part === undefined) continue
+        const areaIndexes = areasOfSheet.get(index)
+        if (areaIndexes === undefined && !base.crossSheet.has(index)) continue
+        const scan = new WorksheetScan({
+            partName: part, sheetName: sheets[index].name, sheetIndex: index, placeholders: base.placeholders, markerBudget: { used: 0 },
+            check: (text, where) => hypothetical.move(text, index, where) !== text,
+            areaRows: areaIndexes === undefined ? undefined : areaIndexes.map(area => choices[area].row)
         })
         const result = await scanWorksheet(archive, registry, part, scan)
         scanResults.set(index, result)
-        if (!isTarget && result.affected) affectedSheets.set(index, part)
-        if (explicit !== undefined && result.markers.length > 0) markerSheets.set(index, result.markers)
+        if (areaIndexes === undefined && result.affected) affectedSheets.set(index, part)
     }
 
-    const targetResult = scanResults.get(choice.sheetIndex) as SheetScanResult
-    const targetPart = target.part as string
-    const area = await resolveArea(archive, registry, choice, target, targetPart, targetResult, markerSheets)
+    const singles = singleMarkers(base, choices)
+    const areas: TemplateAreaPlan[] = []
+    for (let index = 0; index < choices.length; index++) {
+        const choice = choices[index]
+        const sheet = sheets[choice.sheetIndex]
+        const result = scanResults.get(choice.sheetIndex) as SheetScanResult
+        const rowIndexInSheet = (areasOfSheet.get(choice.sheetIndex) as number[]).indexOf(index)
+        areas.push(resolveArea(choice, sheet, result, rowIndexInSheet))
+    }
+
+    for (let index = 0; index < areas.length; index++) {
+        const area = areas[index]
+        for (let position = 0; position < area.cells.length; position++) {
+            const cell = area.cells[position]
+            if (cell.kind !== 'formula') continue
+            dry.move(cell.formula!.text, area.sheetIndex, describeCell(area.sheetName, area.row, cell.column), index, true)
+        }
+    }
 
     const singleSheets = new Map<number, MarkerCell[]>()
     const markerKeys = new Set<string>()
-    for (const [sheetIndex, markers] of markerSheets) {
-        const singles: MarkerCell[] = []
-        for (let index = 0; index < markers.length; index++) {
-            const marker = markers[index]
-            if (sheetIndex === choice.sheetIndex && marker.row === choice.row) continue
-            singles.push(marker)
-            markerKeys.add(marker.key)
-        }
-        if (singles.length > 0) singleSheets.set(sheetIndex, singles)
+    for (let index = 0; index < singles.length; index++) {
+        const marker = singles[index]
+        const list = singleSheets.get(marker.sheetIndex)
+        if (list === undefined) singleSheets.set(marker.sheetIndex, [marker])
+        else list.push(marker)
+        markerKeys.add(marker.key)
     }
 
     const candidateParts = new Map<string, 'table' | 'chart' | 'drawing' | 'sheet'>()
+    const partOwners = new Map<string, number>()
     const otherSheetParts = new Map<number, string>()
     for (const [index, part] of affectedSheets) {
         candidateParts.set(part.toLowerCase(), 'sheet')
         otherSheetParts.set(index, part)
     }
 
-    const targetRelationships = await readRelationships(archive, registry, relationshipsPartOf(targetPart))
-    const targetDirectory = directoryOf(targetPart)
-    const targetTables: string[] = []
-    let targetDrawing: string | undefined
-    for (const relationship of targetRelationships.values()) {
-        if (relationship.external) continue
-        const type = relationship.type.substring(relationship.type.lastIndexOf('/') + 1)
-        const part = resolveTarget(targetDirectory, relationship.target)
-        if (WORKSHEET_REFUSED_RELATIONSHIPS.includes(type)) {
-            throw new TemplateError('UNSUPPORTED_FEATURE',
-                `The sheet "${target.name}" has a ${type} (${part}), which is a pivot table, a query table, an OLE object or a form control. The library cannot move it when it adds rows. Fix: put the area on a sheet without it.`)
+    const areaSheets: AreaSheetPlan[] = []
+    for (const [sheetIndex, areaIndexes] of areasOfSheet) {
+        const sheet = sheets[sheetIndex]
+        const part = sheet.part as string
+        const result = scanResults.get(sheetIndex) as SheetScanResult
+        const firstRow = areas[areaIndexes[0]].row
+        const relationships = await readRelationships(archive, registry, relationshipsPartOf(part))
+        const directory = directoryOf(part)
+        const tables: string[] = []
+        let drawing: string | undefined
+        for (const relationship of relationships.values()) {
+            if (relationship.external) continue
+            const type = relationship.type.substring(relationship.type.lastIndexOf('/') + 1)
+            const target = resolveTarget(directory, relationship.target)
+            if (WORKSHEET_REFUSED_RELATIONSHIPS.includes(type)) {
+                throw new TemplateError('UNSUPPORTED_FEATURE',
+                    `The sheet "${sheet.name}" has a ${type} (${target}), which is a pivot table, a query table, an OLE object or a form control. The library cannot move it when it adds rows. Fix: put the area on a sheet without it.`)
+            }
+            if (type === 'drawing') drawing = target
+            else if (type === 'table') tables.push(target)
+            else if (type === 'comments') await scanPart(archive, target, registry, new AttributeScan('comment', 'ref', value => refuseCommentsBelow(target, value, firstRow, sheet.name)), false)
+            else if (type === 'threadedComment') await scanPart(archive, target, registry, new AttributeScan('threadedComment', 'ref', value => refuseCommentsBelow(target, value, firstRow, sheet.name)), false)
         }
-        if (type === 'drawing') targetDrawing = part
-        else if (type === 'table') targetTables.push(part)
-        else if (type === 'comments') await scanPart(archive, part, registry, new AttributeScan('comment', 'ref', value => refuseCommentsBelow(part, value, area.row, target.name)), false)
-        else if (type === 'threadedComment') await scanPart(archive, part, registry, new AttributeScan('threadedComment', 'ref', value => refuseCommentsBelow(part, value, area.row, target.name)), false)
-    }
-    if (targetDrawing !== undefined) candidateParts.set(targetDrawing.toLowerCase(), 'drawing')
-    for (let index = 0; index < targetTables.length; index++) {
-        const entry = archive.find(targetTables[index])
-        if (entry === undefined) continue
-        const scan = new TableScan()
-        await scanPart(archive, entry.name, registry, scan)
-        if (scan.tableType === 'queryTable') {
-            throw new TemplateError('UNSUPPORTED_FEATURE', `The table ${scan.displayName} is a query table (it comes from outside data). The library cannot move it. Fix: convert the table to a normal table.`)
+        if (drawing !== undefined) {
+            candidateParts.set(drawing.toLowerCase(), 'drawing')
+            partOwners.set(drawing.toLowerCase(), sheetIndex)
         }
-        candidateParts.set(entry.name.toLowerCase(), 'table')
+        for (let index = 0; index < tables.length; index++) {
+            const entry = archive.find(tables[index])
+            if (entry === undefined) continue
+            const scan = new TableScan()
+            await scanPart(archive, entry.name, registry, scan)
+            if (scan.tableType === 'queryTable') {
+                throw new TemplateError('UNSUPPORTED_FEATURE', `The table ${scan.displayName} is a query table (it comes from outside data). The library cannot move it. Fix: convert the table to a normal table.`)
+            }
+            candidateParts.set(entry.name.toLowerCase(), 'table')
+            partOwners.set(entry.name.toLowerCase(), sheetIndex)
+        }
+        let maxRow = result.lastRow
+        for (let index = 0; index < areaIndexes.length; index++) maxRow = Math.max(maxRow, areas[areaIndexes[index]].row)
+        areaSheets.push({ sheetIndex, name: sheet.name, part, areas: areaIndexes, lastRow: maxRow, mergeCount: result.mergeCount, tables, drawing })
     }
+    areaSheets.sort((left, right) => left.sheetIndex - right.sheetIndex)
 
-    const formulaPlan = hypothetical
-    const nameScan = new FormulaTextScan(new Set(['definedName']), formulaPlan, false, workbookEntry.name)
-    await scanPart(archive, workbookEntry.name, registry, nameScan)
-    for (const [part, type] of contentTypes.overrides) {
+    const nameScan = new FormulaTextScan(new Set(['definedName']), hypothetical, -1, base.workbookPart)
+    await scanPart(archive, base.workbookPart, registry, nameScan)
+    const areaSheetNames = new Set<string>()
+    for (let index = 0; index < areaSheets.length; index++) areaSheetNames.add(sheetKey(areaSheets[index].name))
+    for (const [part, type] of base.contentTypeOverrides) {
         if (type === TABLE_TYPE) {
             const entry = archive.find(part)
             if (entry === undefined || candidateParts.has(entry.name.toLowerCase())) continue
-            const scan = new FormulaTextScan(new Set(['calculatedColumnFormula', 'totalsRowFormula']), formulaPlan, false, entry.name)
+            const scan = new FormulaTextScan(new Set(['calculatedColumnFormula', 'totalsRowFormula']), hypothetical, -1, entry.name)
             await scanPart(archive, entry.name, registry, scan)
             if (scan.affected) candidateParts.set(entry.name.toLowerCase(), 'table')
         } else if (type === CHART_TYPE || type === CHART_EX_TYPE) {
             const entry = archive.find(part)
             if (entry === undefined) continue
-            const scan = new FormulaTextScan(new Set(['f']), formulaPlan, false, entry.name)
+            const scan = new FormulaTextScan(new Set(['f']), hypothetical, -1, entry.name)
             await scanPart(archive, entry.name, registry, scan)
             if (!scan.affected) continue
             if (type === CHART_EX_TYPE) {
-                throw new TemplateError('UNSUPPORTED_FEATURE', `The chart ${entry.name} is a newer chart type (waterfall, histogram, funnel, map and others) that reads the sheet "${target.name}". The library cannot move its ranges. Fix: remove the chart or use a column, bar, line or pie chart.`)
+                throw new TemplateError('UNSUPPORTED_FEATURE', `The chart ${entry.name} is a newer chart type (waterfall, histogram, funnel, map and others) that reads the sheet of an area. The library cannot move its ranges. Fix: remove the chart or use a column, bar, line or pie chart.`)
             }
             candidateParts.set(entry.name.toLowerCase(), 'chart')
         } else if (type === PIVOT_CACHE_TYPE) {
             const entry = archive.find(part)
             if (entry === undefined) continue
             await scanPart(archive, entry.name, registry, new AttributeScan('worksheetSource', 'sheet', value => {
-                if (sheetKey(value) === sheetKey(target.name)) {
-                    throw new TemplateError('UNSUPPORTED_FEATURE', `The pivot table cache ${entry.name} reads the sheet "${target.name}". The library cannot move its source. Fix: use another sheet as the source, or remove the pivot table.`)
+                if (areaSheetNames.has(sheetKey(value))) {
+                    throw new TemplateError('UNSUPPORTED_FEATURE', `The pivot table cache ${entry.name} reads the sheet "${value}", which has an area. The library cannot move its source. Fix: use another sheet as the source, or remove the pivot table.`)
                 }
             }))
         }
     }
 
     const wantedStyles = new Set<number>()
-    for (let index = 0; index < area.cells.length; index++) wantedStyles.add(area.cells[index].style)
-    for (const markers of singleSheets.values()) {
-        for (let index = 0; index < markers.length; index++) wantedStyles.add(markers[index].style)
+    for (let index = 0; index < areas.length; index++) {
+        for (let position = 0; position < areas[index].cells.length; position++) wantedStyles.add(areas[index].cells[position].style)
     }
+    for (let index = 0; index < singles.length; index++) wantedStyles.add(singles[index].style)
     let styles: TemplatePlan['styles']
-    if (stylesPart !== undefined && archive.find(stylesPart) !== undefined) {
+    if (base.stylesPart !== undefined && archive.find(base.stylesPart) !== undefined) {
         const scan = new StylesScan(wantedStyles)
-        await scanPart(archive, stylesPart, registry, scan)
+        await scanPart(archive, base.stylesPart, registry, scan)
         styles = {
-            part: archive.find(stylesPart)!.name, cellXfCount: scan.cellXfCount, maxNumberFormatId: scan.maxNumberFormatId,
+            part: archive.find(base.stylesPart)!.name, cellXfCount: scan.cellXfCount, maxNumberFormatId: scan.maxNumberFormatId,
             hasNumberFormats: scan.hasNumberFormats, dates: scan.dates as DateStyleFlags, rawXf: scan.rawXf
         }
     }
 
+    return { ...base, areas, areaSheets, styles, markerSheets: singleSheets, markerKeys, candidateParts, partOwners, otherSheetParts }
+}
+
+function resolveArea(choice: AreaChoice, target: TemplateSheetPlan, result: SheetScanResult, areaPosition: number): TemplateAreaPlan {
+    const scan = result.areas[areaPosition]
+    const markerCells: RawTemplateCell[] = []
+    for (let index = 0; index < scan.cells.length; index++) {
+        if (scan.cells[index].marker !== undefined) markerCells.push(scan.cells[index])
+    }
+    let firstColumn = choice.firstColumn
+    let lastColumn = choice.lastColumn
+    if (choice.kind === 'markers') {
+        if (markerCells.length === 0) throw noAreaError()
+        firstColumn = markerCells[0].column
+        lastColumn = firstColumn
+    }
+    for (let index = 0; index < markerCells.length; index++) {
+        firstColumn = Math.min(firstColumn as number, markerCells[index].column)
+        lastColumn = Math.max(lastColumn ?? firstColumn as number, markerCells[index].column)
+    }
+    if (choice.kind === 'cell') {
+        for (let index = 0; index < scan.cells.length; index++) lastColumn = Math.max(lastColumn ?? 0, scan.cells[index].column)
+        lastColumn = Math.max(lastColumn ?? firstColumn as number, firstColumn as number)
+    }
+    const first = firstColumn as number
+    const last = lastColumn as number
+    const prefixLength = choice.kind === 'markers' && choice.name !== DEFAULT_AREA_NAME ? choice.name.length + 1 : 0
+    const cells = buildCells(scan.cells, first, last, target.name, choice.row, prefixLength)
+    const { keys, keySlots } = keyMap(cells, choice.tableColumns, first)
     return {
-        archive, registry, maxUncompressedBytes: maxUncompressed,
-        workbookPart: workbookEntry.name, workbookRelationshipsPart, contentTypesPart: contentTypesPart.name,
-        sheets, area, styles,
-        calcChainPart: calcChainPart === undefined ? undefined : archive.find(calcChainPart)?.name,
-        templateMainType: mainType.endsWith(TEMPLATE_TYPE_SUFFIX) && !mainType.endsWith(MAIN_TYPE_SUFFIX),
-        markerSheets: singleSheets, markerKeys, targetTables, targetDrawing, candidateParts, otherSheetParts
+        name: choice.name,
+        sheetIndex: choice.sheetIndex,
+        sheetName: target.name,
+        sheetPart: target.part as string,
+        row: choice.row,
+        firstColumn: first,
+        lastColumn: last,
+        keys,
+        kind: choice.kind,
+        tablePart: choice.tablePart,
+        cells,
+        keySlots,
+        merges: scan.merges,
+        rowsBelow: scan.rowsBelow,
+        rowExists: scan.seen,
+        previousRow: scan.previousRow,
+        hasKeys: keys.length > 0
     }
 }
 
@@ -448,7 +614,7 @@ function sheetIndexByName(sheets: readonly TemplateSheetPlan[], name: string, wo
 
 async function chooseExplicitArea(
     archive: ZipArchive, registry: StreamRegistry, options: OpenTemplateOptions, sheets: readonly TemplateSheetPlan[], worksheetIndexes: readonly number[],
-    overrides: Map<string, string>, baseDirectory: string
+    overrides: Map<string, string>
 ): Promise<AreaChoice | undefined> {
     const area = options.area
     if (area === undefined) return undefined
@@ -461,9 +627,8 @@ async function chooseExplicitArea(
         if (bounds === undefined || bounds.firstColumn !== bounds.lastColumn || bounds.firstRow !== bounds.lastRow) {
             throw new TemplateError('NO_AREA', `The area cell "${area.cell}" is not a cell reference such as A5.`)
         }
-        return { sheetIndex: index, row: bounds.firstRow, kind: 'cell', firstColumn: bounds.firstColumn }
+        return { name: DEFAULT_AREA_NAME, sheetIndex: index, row: bounds.firstRow, kind: 'cell', firstColumn: bounds.firstColumn }
     }
-    void baseDirectory
     throw new TemplateError('NO_AREA', "The option area needs a table or a cell: { table: 'Sales' } or { sheet: 'Data', cell: 'A5' }.")
 }
 
@@ -497,63 +662,9 @@ async function findTable(
         if (row > bounds.lastRow - scan.totalsRowCount) {
             throw new TemplateError('NO_AREA', `The table ${scan.displayName} has no data row. The library repeats the first data row. Fix: add one data row to the table.`)
         }
-        return { sheetIndex, row, kind: 'table', tablePart: entry.name, firstColumn: bounds.firstColumn, lastColumn: bounds.lastColumn, tableColumns: scan.columns }
+        return { name: DEFAULT_AREA_NAME, sheetIndex, row, kind: 'table', tablePart: entry.name, firstColumn: bounds.firstColumn, lastColumn: bounds.lastColumn, tableColumns: scan.columns }
     }
     throw new TemplateError('NO_AREA', `The template has no table named "${name}". ${names.length === 0 ? 'The file has no tables.' : `The tables are: ${listNames(names)}.`}`)
-}
-
-async function resolveArea(
-    _archive: ZipArchive, _registry: StreamRegistry, choice: AreaChoice, target: TemplateSheetPlan, targetPart: string, result: SheetScanResult,
-    markerSheets: Map<number, MarkerCell[]>
-): Promise<TemplateAreaPlan> {
-    const rowMarkers: MarkerCell[] = []
-    const markers = markerSheets.get(choice.sheetIndex) ?? result.markers
-    for (let index = 0; index < markers.length; index++) {
-        if (markers[index].row === choice.row) rowMarkers.push(markers[index])
-    }
-    for (let index = 0; index < result.markers.length; index++) {
-        const marker = result.markers[index]
-        if (marker.row === choice.row && !rowMarkers.includes(marker) && !rowMarkers.some(item => item.column === marker.column)) rowMarkers.push(marker)
-    }
-    let firstColumn = choice.firstColumn
-    let lastColumn = choice.lastColumn
-    if (choice.kind === 'markers') {
-        if (rowMarkers.length === 0) throw noAreaError()
-        firstColumn = rowMarkers[0].column
-        lastColumn = firstColumn
-    }
-    for (let index = 0; index < rowMarkers.length; index++) {
-        firstColumn = Math.min(firstColumn as number, rowMarkers[index].column)
-        lastColumn = Math.max(lastColumn ?? firstColumn as number, rowMarkers[index].column)
-    }
-    if (choice.kind === 'cell') {
-        for (let index = 0; index < result.templateCells.length; index++) lastColumn = Math.max(lastColumn ?? 0, result.templateCells[index].column)
-        lastColumn = Math.max(lastColumn ?? firstColumn as number, firstColumn as number)
-    }
-    const first = firstColumn as number
-    const last = lastColumn as number
-    const cells = buildCells(result.templateCells, first, last, target.name, choice.row)
-    const { keys, keySlots } = keyMap(cells, choice.tableColumns, first)
-    return {
-        sheetIndex: choice.sheetIndex,
-        sheetName: target.name,
-        sheetPart: targetPart,
-        row: choice.row,
-        firstColumn: first,
-        lastColumn: last,
-        keys,
-        kind: choice.kind,
-        tablePart: choice.tablePart,
-        cells,
-        keySlots,
-        merges: result.templateMerges,
-        mergeCount: result.mergeCount,
-        lastRow: Math.max(result.lastRow, choice.row),
-        rowElementsBelow: result.rowElementsBelow,
-        rowExists: result.templateRowSeen,
-        previousRow: result.previousRow,
-        hasKeys: keys.length > 0
-    }
 }
 
 export function columnLetters(column: number): string {

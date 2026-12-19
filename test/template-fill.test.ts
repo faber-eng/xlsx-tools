@@ -49,7 +49,7 @@ const FULL_OPEN = { area: { sheet: 'Data', cell: 'A5' } } as { area: { sheet: st
 
 test('default area: the {{key}} row grows, rows below move, formulas follow', async () => {
     const out = await fill(await simpleTemplate(), [{ date: 1, item: 'a', qty: 1 }, { date: 2, item: 'b', qty: 2 }, { date: 3, item: 'c', qty: 3 }])
-    assert.deepEqual(out.result, { rows: 3, sheet: 'Data', firstRow: 5, lastRow: 7, movedRows: 1 })
+    assert.deepEqual(out.result, { rows: 3, sheet: 'Data', firstRow: 5, lastRow: 7, movedRows: 1, areas: [{ name: 'default', sheet: 'Data', rows: 3, firstRow: 5, lastRow: 7 }] })
     const rows = await rowsOf(out.buffer)
     assert.equal(rows.length, 8)
     assert.deepEqual(at(rows, 7).slice(0, 3), [3, 'c', 3])
@@ -61,8 +61,9 @@ test('default area: the {{key}} row grows, rows below move, formulas follow', as
 
 test('area info lists the keys', async () => {
     const template = await openTemplate(await simpleTemplate())
-    assert.deepEqual(template.area.keys, ['date', 'item', 'qty'])
-    assert.equal(template.area.row, 5)
+    assert.deepEqual(template.area?.keys, ['date', 'item', 'qty'])
+    assert.equal(template.area?.row, 5)
+    assert.equal(template.area?.name, 'default')
     await template.close()
 })
 
@@ -177,9 +178,12 @@ test('NO_AREA without a marker row', async () => {
     await assert.rejects(openTemplate(source), (error: TemplateError) => error.code === 'NO_AREA' && /Fix:/.test(error.message))
 })
 
-test('BAD_AREA when markers tie in two rows', async () => {
+test('BAD_AREA when plain markers that are not values sit in two rows', async () => {
     const rows = `<row r="1">${inline('A1', '{{a}}')}</row><row r="2">${inline('A2', '{{b}}')}</row>`
-    await assert.rejects(openTemplate(fullTemplate({ sheet1Rows: rows })), (error: TemplateError) => error.code === 'BAD_AREA')
+    const template = await openTemplate(fullTemplate({ sheet1Rows: rows }))
+    assert.deepEqual(template.areas, [])
+    assert.throws(() => template.createWriter(collect().stream), (error: TemplateError) => error.code === 'BAD_AREA' && error.message.includes('row 1') && error.message.includes('row 2') && error.message.includes('{{area.key}}'))
+    await template.close()
 })
 
 test('MISSING_VALUE for a single-value marker without a value', async () => {
@@ -210,11 +214,6 @@ test('comments below the area are refused', async () => {
         sheet1Rels: `<Relationship Id="rId1" Type="${REL_NS}/drawing" Target="../drawings/drawing1.xml"/><Relationship Id="rId2" Type="${REL_NS}/table" Target="../tables/table1.xml"/><Relationship Id="rId9" Type="${REL_NS}/comments" Target="../comments1.xml"/>`
     })
     await assert.rejects(openTemplate(source, FULL_OPEN), (error: TemplateError) => error.code === 'UNSUPPORTED_FEATURE')
-})
-
-test('a formula in the area row that refers to rows below is refused at open', async () => {
-    const rows = `<row r="5">${inline('A5', '{{a}}')}<c r="B5"><f>SUM(A5:A9)</f></c></row><row r="9">${inline('A9', 'x')}</row>`
-    await assert.rejects(openTemplate(fullTemplate({ sheet1Rows: rows }), FULL_OPEN), (error: TemplateError) => error.code === 'UNSUPPORTED_FEATURE')
 })
 
 test('a 3-D reference that spans the target sheet is refused', async () => {

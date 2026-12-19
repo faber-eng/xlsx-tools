@@ -1,11 +1,10 @@
 import { StringDecoder } from 'string_decoder'
-import { RowInsertPlan } from './formula-references'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS } from './read-styles'
 import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
 import { MAX_NAME_FORMULA_CHARS, MAX_PLACEHOLDER_STRINGS, MAX_RAW_XF_CHARS, MAX_TEMPLATE_CELLXFS, PLACEHOLDER_PATTERN, RawXf } from './template-plan'
 import { TemplateError } from './template-error'
-import { movedFormula, parseCellPosition, cellPosition } from './template-refs'
-import { refuseThreeD } from './template-sheet-scan'
+import { parseCellPosition, cellPosition } from './template-refs'
+import { PlanSet } from './template-plan-set'
 import { StreamRegistry, ZipArchive } from './zip-reader'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
@@ -189,14 +188,14 @@ export class TableScan implements XmlHandler {
     close(_name: string): void {}
 }
 
-/** Reads the text of the elements with the given local names as formulas and checks them against an insert of rows. */
+/** Reads the text of the elements with the given local names as formulas and checks them against an insert of rows. `owner` is the sheet of the part, or -1. */
 export class FormulaTextScan implements XmlHandler {
     wantsText = false
     affected = false
     private buffer = ''
     private active = false
 
-    constructor(private readonly names: ReadonlySet<string>, private readonly plan: RowInsertPlan, private readonly ownerIsTarget: boolean, private readonly where: string) {}
+    constructor(private readonly names: ReadonlySet<string>, private readonly plans: PlanSet, private readonly owner: number, private readonly where: string) {}
 
     open(name: string): void {
         if (!this.names.has(name)) return
@@ -216,13 +215,25 @@ export class FormulaTextScan implements XmlHandler {
         this.wantsText = false
         const text = this.buffer
         this.buffer = ''
-        if (text.length === 0 || text.indexOf('!') === -1 && !this.ownerIsTarget) return
+        if (text.length === 0 || (text.indexOf('!') === -1 && this.owner < 0)) return
         if (text.length > MAX_NAME_FORMULA_CHARS) throw new XlsxReadError('LIMIT', `A formula in ${this.where} is longer than ${MAX_NAME_FORMULA_CHARS} characters`)
-        this.plan.threeDHit = false
-        const moved = movedFormula(text, this.plan, this.ownerIsTarget)
-        if (this.plan.threeDHit) refuseThreeD(`part ${this.where}`)
-        if (moved !== text) this.affected = true
+        if (this.plans.move(text, this.owner, `part ${this.where}`) !== text) this.affected = true
     }
+}
+
+/** Finds the largest number of the defined names `_fill_<n>` in a workbook. */
+export class HiddenNameScan implements XmlHandler {
+    wantsText = false
+    largest = 0
+
+    open(name: string, attributes: XmlAttributes): void {
+        if (name !== 'definedName') return
+        const match = /^_fill_(\d{1,9})$/i.exec(attributes.get('name') ?? '')
+        if (match !== null) this.largest = Math.max(this.largest, Number(match[1]))
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
 }
 
 /** Reads one attribute of the elements with one local name. */

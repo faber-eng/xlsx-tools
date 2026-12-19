@@ -3,8 +3,7 @@ import { MAX_FORMULA_CHARS, RowInsertPlan, checkFormulaLength } from './formula-
 import { SharedFormulaTable } from './shared-formula-table'
 import { MarkerCell } from './template-plan'
 import { TemplateError } from './template-error'
-import { cellPosition, formatRange, movedBounds, movedFormula, movedRow, moveRangeList, parseCellPosition, parseRangeText } from './template-refs'
-import { refuseThreeD } from './template-sheet-scan'
+import { cellPosition, formatRange, movedBounds, movedRow, moveRangeList, parseCellPosition, parseRangeText } from './template-refs'
 import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 import { XML_OUTPUT_BUFFER_CHARS, XmlRewriteHandler, XmlRewriter, XmlTagEdit } from './xml-rewriter'
 import { XmlAttributes } from './xml-scanner'
@@ -23,23 +22,29 @@ const FORMULA_ELEMENTS = new Set(['f', 'formula', 'formula1', 'formula2'])
 
 export type WriteText = (text: string) => Promise<void>
 
-export interface SheetFillOptions {
-    isTarget: boolean
-    sheetName: string
-    /** M, the row of the area. */
-    areaRow: number | undefined
+export interface SheetFillArea {
+    /** M, the row of the area in the template. */
+    row: number
     /** True when the sheet XML has a `<row>` element for the area row. */
-    areaRowExists: boolean
+    exists: boolean
     /** The last row number before the area row that has an element, or 0. Used when the area row has no element. */
     previousRow: number
-    /** The final plan. It is read only after the area is complete. */
-    getPlan: () => RowInsertPlan
-    /** The `{{key}}` cells of this sheet that need a value, by `row * 16384 + column` of the template. */
+}
+
+export interface SheetFillOptions {
+    sheetName: string
+    /** The areas of this sheet in row order. The list is empty for a sheet that only has `{{key}}` values. */
+    areas: SheetFillArea[]
+    /** The plan of this sheet. It must hold the extra rows of every area that the handler passed. */
+    getPlan: () => RowInsertPlan | undefined
+    /** Applies the rows of all areas to the formula of one cell or element of this sheet. */
+    moveFormula: (text: string, where: string) => string
+    /** The `{{key}}` cells of this sheet that need a value, by `row * 16385 + column` of the template. */
     markers: Map<number, MarkerCell> | undefined
     markerXml: (marker: MarkerCell, row: number) => string
-    /** The number of `<mergeCell>` elements of the template and how many of them lie in the area row. */
+    /** The number of `<mergeCell>` elements of the template and how many of them lie in the area rows. */
     mergeCount: number
-    templateMerges: { first: number, last: number }[]
+    templateMergeCount: number
     /** The merges that the writer adds: the area row merges for each new row, and the merges of `colspan` and `rowspan`. */
     addedMergeCount: () => number
     writeAddedMerges: (emit: WriteText) => Promise<void>
@@ -53,9 +58,8 @@ export interface SheetFillOptions {
 export class SheetFill implements XmlRewriteHandler {
     wantsText = false
     rewriter: XmlRewriter | undefined
-    rowTag = ''
-    private areaReached = false
-    private areaDone: boolean
+    private readonly reachedTags: string[] = []
+    private nextArea = 0
     private action: ((emit: WriteText) => Promise<void>) | undefined
     private inSheetData = false
     private afterData = false
@@ -68,14 +72,11 @@ export class SheetFill implements XmlRewriteHandler {
     private readonly shared = new SharedFormulaTable()
     private lastRow = 0
 
-    constructor(private readonly options: SheetFillOptions) {
-        this.areaDone = !(options.isTarget && options.areaRow !== undefined)
-    }
+    constructor(private readonly options: SheetFillOptions) {}
 
-    consumeAreaReached(): boolean {
-        const reached = this.areaReached
-        this.areaReached = false
-        return reached
+    /** The start tag of the area row (or an empty text when the row has no element) of the next area that the handler reached, or `undefined`. */
+    consumeAreaReached(): string | undefined {
+        return this.reachedTags.shift()
     }
 
     takeAction(): ((emit: WriteText) => Promise<void>) | undefined {
@@ -88,10 +89,19 @@ export class SheetFill implements XmlRewriteHandler {
         if (this.rewriter !== undefined) this.rewriter.events.pauseRequested = true
     }
 
-    private reachArea(): void {
-        this.areaDone = true
-        this.areaReached = true
+    private reachArea(tag: string): void {
+        this.nextArea++
+        this.reachedTags.push(tag)
         this.pause()
+    }
+
+    private reachMissingAreas(afterRow: number): void {
+        const areas = this.options.areas
+        while (this.nextArea < areas.length && !areas[this.nextArea].exists && areas[this.nextArea].previousRow === afterRow) this.reachArea('')
+    }
+
+    private get isAreaSheet(): boolean {
+        return this.options.areas.length > 0
     }
 
     open(name: string, attributes: XmlAttributes, edit: XmlTagEdit): void {
@@ -105,15 +115,16 @@ export class SheetFill implements XmlRewriteHandler {
         }
         if (name === 'sheetData') {
             this.inSheetData = true
-            if (!this.areaDone && !this.options.areaRowExists && this.options.previousRow === 0) {
+            const areas = this.options.areas
+            if (this.nextArea < areas.length && !areas[this.nextArea].exists && areas[this.nextArea].previousRow === 0) {
                 if (edit.rawTag().endsWith('/>')) {
                     throw new TemplateError('NO_AREA', `The sheet "${this.options.sheetName}" has no rows. Add a cell to the area row, so the library finds the place for the rows.`)
                 }
-                this.reachArea()
+                this.reachMissingAreas(0)
             }
             return
         }
-        if (this.options.isTarget && name === 'dimension') {
+        if (this.isAreaSheet && name === 'dimension') {
             edit.drop()
             return
         }
@@ -127,7 +138,7 @@ export class SheetFill implements XmlRewriteHandler {
             } else if (name === 'sheetData') {
                 this.inSheetData = false
                 this.afterData = true
-                if (!this.areaDone) throw new TemplateError('NO_AREA', `The library did not find the area row in the sheet "${this.options.sheetName}". The template changed after it was opened.`)
+                if (this.nextArea < this.options.areas.length) throw new TemplateError('NO_AREA', `The library did not find the area row in the sheet "${this.options.sheetName}". The template changed after it was opened.`)
             }
             return
         }
@@ -145,29 +156,34 @@ export class SheetFill implements XmlRewriteHandler {
         this.cellColumn = 0
         this.shared.advance(row)
         this.rowShift = 0
-        if (!options.isTarget || options.areaRow === undefined) return
-        if (!this.areaDone && row === options.areaRow) {
-            this.rowTag = edit.rawTag()
+        const areas = options.areas
+        if (areas.length === 0) return
+        const next = areas[this.nextArea]
+        if (next !== undefined && next.exists && row === next.row) {
+            const tag = edit.rawTag()
             edit.drop()
-            this.reachArea()
+            this.reachArea(tag)
+            this.reachMissingAreas(row)
             return
         }
-        if (row > options.areaRow) {
-            if (!this.areaDone) throw new TemplateError('NO_AREA', `The library did not find the area row in the sheet "${options.sheetName}". The template changed after it was opened.`)
-            const shift = this.plan().cumulative[this.plan().countBefore(row)]
+        if (next !== undefined && row > next.row) {
+            throw new TemplateError('NO_AREA', `The library did not find the area row in the sheet "${options.sheetName}". The template changed after it was opened.`)
+        }
+        if (row > areas[0].row) {
+            const plan = this.plan()
+            const shift = plan.cumulative[plan.countBefore(row)]
             this.rowShift = shift
-            this.movedRows = shift !== 0
+            this.movedRows = this.movedRows || shift !== 0
             if (shift !== 0 || given === undefined) edit.setAttribute('r', String(row + shift))
         }
     }
 
     private closeRow(): void {
-        const options = this.options
-        if (!this.areaDone && !options.areaRowExists && this.row === options.previousRow) this.reachArea()
+        if (this.isAreaSheet) this.reachMissingAreas(this.row)
     }
 
     private plan(): RowInsertPlan {
-        return this.options.getPlan()
+        return this.options.getPlan() as RowInsertPlan
     }
 
     private openCell(attributes: XmlAttributes, edit: XmlTagEdit): void {
@@ -210,32 +226,21 @@ export class SheetFill implements XmlRewriteHandler {
             else text = this.shared.expand(index, row, column) ?? ''
         }
         if (text.length > MAX_FORMULA_CHARS) checkFormulaLength(text, MAX_FORMULA_CHARS, `Cell ${columnName(column - 1)}${row}`)
-        const options = this.options
-        if (options.isTarget && options.areaRow !== undefined && row < options.areaRow) return text
-        return this.moveFormula(text, `cell ${columnName(column - 1)}${row} on the sheet "${options.sheetName}"`)
-    }
-
-    private moveFormula(text: string, where: string): string {
-        const plan = this.plan()
-        plan.threeDHit = false
-        const moved = movedFormula(text, plan, this.options.isTarget)
-        if (plan.threeDHit) refuseThreeD(where)
-        return moved
+        return this.options.moveFormula(text, `cell ${columnName(column - 1)}${row} on the sheet "${this.options.sheetName}"`)
     }
 
     private openOutside(name: string, attributes: XmlAttributes, edit: XmlTagEdit): void {
         const options = this.options
         if (FORMULA_ELEMENTS.has(name)) {
-            edit.transformContent(text => text.length === 0 ? text : this.moveFormula(text, `sheet "${options.sheetName}"`), MAX_FORMULA_CHARS + 1)
+            edit.transformContent(text => text.length === 0 ? text : options.moveFormula(text, `sheet "${options.sheetName}"`), MAX_FORMULA_CHARS + 1)
             return
         }
-        if (!options.isTarget || !this.afterData) return
+        if (!this.isAreaSheet || !this.afterData) return
         if (TAIL_AFTER_MERGES.has(name) && this.needsNewMergeCells()) {
             this.insertMergeCells(edit)
             return
         }
         const plan = this.plan()
-        const areaRow = options.areaRow as number
         const rangeAttribute = RANGE_ATTRIBUTE_ELEMENTS.get(name)
         if (rangeAttribute !== undefined) {
             const value = attributes.get(rangeAttribute)
@@ -245,7 +250,7 @@ export class SheetFill implements XmlRewriteHandler {
         switch (name) {
             case 'mergeCells': this.openMergeCells(edit); break
             case 'mergeCell': this.openMergeCell(attributes.get('ref'), edit); break
-            case 'hyperlink': this.openHyperlink(attributes.get('ref'), edit, areaRow); break
+            case 'hyperlink': this.openHyperlink(attributes.get('ref'), edit); break
             case 'rowBreaks': this.inRowBreaks = true; break
             case 'brk':
                 if (this.inRowBreaks) {
@@ -283,7 +288,7 @@ export class SheetFill implements XmlRewriteHandler {
     private openMergeCells(edit: XmlTagEdit): void {
         this.mergeCellsSeen = true
         const options = this.options
-        const kept = options.mergeCount - options.templateMerges.length
+        const kept = options.mergeCount - options.templateMergeCount
         const count = kept + options.addedMergeCount()
         edit.setAttribute('count', String(count))
         if (edit.rawTag().endsWith('/>') && options.addedMergeCount() > 0) {
@@ -297,8 +302,7 @@ export class SheetFill implements XmlRewriteHandler {
         if (ref === undefined) return
         const bounds = parseRangeText(ref)
         if (bounds === undefined) return
-        const areaRow = this.options.areaRow as number
-        if (bounds.firstRow === bounds.lastRow && bounds.firstRow === areaRow) {
+        if (bounds.firstRow === bounds.lastRow && this.isAreaRow(bounds.firstRow)) {
             edit.drop()
             return
         }
@@ -307,17 +311,29 @@ export class SheetFill implements XmlRewriteHandler {
         else edit.setAttribute('ref', formatRange(moved))
     }
 
-    private openHyperlink(ref: string | undefined, edit: XmlTagEdit, areaRow: number): void {
+    private openHyperlink(ref: string | undefined, edit: XmlTagEdit): void {
         if (ref === undefined) return
         const bounds = parseRangeText(ref)
         if (bounds === undefined) return
-        if (bounds.firstRow <= areaRow && bounds.lastRow >= areaRow) {
+        if (this.touchesAreaRow(bounds.firstRow, bounds.lastRow)) {
             edit.drop()
             return
         }
         const moved = movedBounds(bounds, this.plan())
         if (moved === undefined) edit.drop()
         else edit.setAttribute('ref', formatRange(moved))
+    }
+
+    private isAreaRow(row: number): boolean {
+        return this.touchesAreaRow(row, row)
+    }
+
+    private touchesAreaRow(first: number, last: number): boolean {
+        const areas = this.options.areas
+        for (let index = 0; index < areas.length; index++) {
+            if (areas[index].row >= first && areas[index].row <= last) return true
+        }
+        return false
     }
 
     get hasMovedRows(): boolean {
@@ -339,6 +355,8 @@ export class SheetRun {
     private readonly decoder = new StringDecoder('utf8')
     private readonly iterator: AsyncGenerator<Buffer, void, undefined>
     private finished = false
+    /** The start tag of the area row that the last `advance` reached. */
+    rowTag = ''
 
     constructor(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, private readonly handler: SheetFill, private readonly out: TextOutput) {
         this.rewriter = new XmlRewriter(handler, entry.name)
@@ -351,7 +369,11 @@ export class SheetRun {
         for (;;) {
             if (rewriter.paused) {
                 await this.flush(true)
-                if (this.handler.consumeAreaReached()) return 'area'
+                const tag = this.handler.consumeAreaReached()
+                if (tag !== undefined) {
+                    this.rowTag = tag
+                    return 'area'
+                }
                 const action = this.handler.takeAction()
                 if (action !== undefined) await action(text => this.out.write(text))
                 rewriter.resume()

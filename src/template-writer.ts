@@ -1,17 +1,18 @@
 import { Writable } from 'stream'
 import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
 import { CellTypingOptions } from './cell-values'
-import { RowInsertPlan, shiftFormula } from './formula-references'
+import { CompiledFormula, compileFormula, shiftFormula } from './formula-references'
 import { parseHtmlRows } from './html-rows'
 import { HtmlInput } from './html-template'
 import { MergeList, MAX_MERGES_PER_SHEET } from './merge-list'
 import { ImageValue } from './object-values'
 import { TemplateError } from './template-error'
-import { OpenTemplateOptions, buildTemplatePlan, threeDRule } from './template-open'
+import { OpenTemplateOptions, analyzeAreas, areaSignature, buildTemplateBase, checkActiveContent, deriveAreas, singleMarkers } from './template-open'
+import { HiddenNames, PlanArea, PlanSet } from './template-plan-set'
 import { EntryOutput, TemplateOutput } from './template-output'
 import { derivedXfXml, chartFix, contentTypesFix, drawingFix, stylesFix, tableFix, workbookFix, workbookRelationshipsFix } from './template-parts'
-import { MAX_TEMPLATE_CELLXFS, DEFAULT_MAX_SOURCE_BYTES, TemplateAreaPlan, TemplatePlan, TemplateRowCell } from './template-plan'
-import { SheetFill, SheetRun, rowTagParts } from './template-sheet-fill'
+import { AreaChoice, AreaSheetPlan, MAX_TEMPLATE_CELLXFS, DEFAULT_MAX_SOURCE_BYTES, MarkerCell, TemplateAreaPlan, TemplateBase, TemplatePlan, TemplateRowCell } from './template-plan'
+import { SheetFill, SheetFillArea, SheetFillOptions, SheetRun, rowTagParts } from './template-sheet-fill'
 import { CellInput, RowInput, TableLayout } from './table-layout'
 import { WorkbookLimitError } from './workbook-limits'
 import { EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellXml } from './workbook-writer'
@@ -19,7 +20,7 @@ import { OpenedSource, openSource } from './workbook-source'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
 import { XlsxReadError } from './xlsx-read-error'
-import { StreamRegistry, ZipEntry } from './zip-reader'
+import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 import { rewriteXml } from './xml-rewriter'
 import { columnName } from './xml'
 
@@ -29,6 +30,7 @@ const DATETIME_FORMAT = 'yyyy-mm-dd hh:mm:ss'
 const ROWS_BETWEEN_FLUSHES = 256
 const BATCH_CELLS = 65536
 const MERGE_PIECE_CHARS = 65536
+const MAX_CACHED_PLANS = 8
 
 export interface TemplateWriterOptions extends CellTypingOptions {
     /** The values of the `{{key}}` cells that are not in the area, by key. */
@@ -42,6 +44,8 @@ export interface TemplateWriterOptions extends CellTypingOptions {
 }
 
 export interface TemplateAreaInfo {
+    /** The area name. A plain `{{key}}` row is the area `default`. */
+    name: string
     sheet: string
     row: number
     firstColumn: number
@@ -49,18 +53,42 @@ export interface TemplateAreaInfo {
     keys: string[]
 }
 
-export interface TemplateWriteResult {
+export interface TemplateAreaResult {
+    name: string
+    sheet: string
     /** The number of rows that you wrote in the area. */
+    rows: number
+    /** The first and the last row of the area in the file. */
+    firstRow: number
+    lastRow: number
+}
+
+export interface TemplateWriteResult {
+    /** The number of rows that you wrote in the first area. */
     rows: number
     sheet: string
     firstRow: number
     lastRow: number
-    /** The number of rows below the area that moved down. */
+    /** The number of rows below the areas that moved down. */
     movedRows: number
+    /** The result of each area, in the order of the sheets. */
+    areas: TemplateAreaResult[]
+}
+
+/** The writer of one area of a template that has several areas. Fill the areas in the order of the sheets. */
+export interface TemplateAreaWriter {
+    writeRows(rows: RowInput[]): Promise<void>
+    writeObjects(objects: readonly Record<string, unknown>[]): Promise<void>
+    writeChunk(html: HtmlInput): Promise<void>
 }
 
 /** Writes rows into the area of a template and completes the file. */
 export interface TemplateWriter {
+    /** The writer of the area with this name. It throws `NO_AREA` for an unknown name. */
+    area(name: string): TemplateAreaWriter
+    /** The names of the areas, in the order of the sheets. */
+    readonly areaNames: string[]
+    /** Writes to the only area. A template with more than one area throws `BAD_AREA`: use `area(name)`. */
     writeRows(rows: RowInput[]): Promise<void>
     writeObjects(objects: readonly Record<string, unknown>[]): Promise<void>
     writeChunk(html: HtmlInput): Promise<void>
@@ -123,29 +151,42 @@ class AreaFill {
     private readonly prefix: string
     private readonly suffix: string
     private readonly columnKeys: (string | undefined)[]
-    private emitted = 0
+    private readonly formulas: (CompiledFormula | undefined)[]
     private readonly width: number
+    readonly rowOffset: number
+    private emitted = 0
+    finished = false
 
     constructor(
-        readonly plan: TemplateAreaPlan, private readonly owner: FillWriter, rowTag: string
+        readonly plan: TemplateAreaPlan, readonly index: number, private readonly owner: FillWriter, rowTag: string
     ) {
         this.width = plan.lastColumn - plan.firstColumn + 1
+        this.rowOffset = owner.planSet.offsetOf(index)
         const parts = rowTagParts(rowTag)
         this.prefix = parts.prefix
         this.suffix = parts.suffix
         this.columnKeys = new Array(this.width)
         for (const [key, slots] of plan.keySlots) {
-            for (let index = 0; index < slots.length; index++) {
-                const cell = plan.cells[slots[index]]
+            for (let position = 0; position < slots.length; position++) {
+                const cell = plan.cells[slots[position]]
                 if (cell.column >= plan.firstColumn && cell.column <= plan.lastColumn) this.columnKeys[cell.column - plan.firstColumn] = key
             }
+        }
+        this.formulas = new Array(plan.cells.length)
+        for (let position = 0; position < plan.cells.length; position++) {
+            const cell = plan.cells[position]
+            if (cell.kind !== 'formula') continue
+            const where = `cell ${columnName(cell.column - 1)}${plan.row} on the sheet "${plan.sheetName}"`
+            const moved = owner.planSet.move((cell.formula as CompiledFormula).text, plan.sheetIndex, where, index, true)
+            this.formulas[position] = moved === (cell.formula as CompiledFormula).text ? cell.formula : compileFormula(moved)
         }
         const self = this
         this.layout = new TableLayout({
             writeRow(cells) { self.emitRow(cells) },
-            skipRows(count) { self.owner.assertCanWrite(self.layout.rowCount + count) },
+            skipRows(count) { self.owner.assertCanWrite(self.index, self.layout.rowCount + count) },
             addMerge(firstRow, firstColumn, lastRow, lastColumn) {
-                self.merges.add(self.plan.row - 1 + firstRow, self.plan.firstColumn - 1 + firstColumn, self.plan.row - 1 + lastRow, self.plan.firstColumn - 1 + lastColumn)
+                const base = self.plan.row - 1 + self.rowOffset
+                self.merges.add(base + firstRow, self.plan.firstColumn - 1 + firstColumn, base + lastRow, self.plan.firstColumn - 1 + lastColumn)
             }
         }, owner.typing)
     }
@@ -163,34 +204,34 @@ class AreaFill {
             throw new Error(`The row has ${cells.length} cells, but the area has ${this.width} columns (${columnName(this.plan.firstColumn - 1)} to ${columnName(this.plan.lastColumn - 1)}).`)
         }
         const index = this.layout.rowCount
-        this.owner.assertCanWrite(index + 1)
+        this.owner.assertCanWrite(this.index, index + 1)
         this.owner.appendRow(this.buildRow(index, cells))
     }
 
-    emitEmptyRow(): void {
+    private emitEmptyRow(): void {
         this.owner.appendRow(this.buildRow(0, []))
         this.emitted++
     }
 
     private buildRow(index: number, cells: GridCell[]): string {
         const plan = this.plan
-        const rowNumber = plan.row + index
+        const rowNumber = plan.row + this.rowOffset + index
         let xml = this.prefix + rowNumber + this.suffix
         const templateCells = plan.cells
         for (let position = 0; position < templateCells.length; position++) {
             const template = templateCells[position]
             const reference = columnName(template.column - 1) + rowNumber
             const given = template.column >= plan.firstColumn && template.column <= plan.lastColumn ? cells[template.column - plan.firstColumn] : undefined
-            if (isKeep(given)) xml += this.templateCellXml(template, reference, index)
+            if (isKeep(given)) xml += this.templateCellXml(template, position, reference, index)
             else xml += cellXml(reference, this.owner.styles.styleFor(template.style, given as GridCell), given as GridCell)
         }
         return xml + '</row>'
     }
 
-    private templateCellXml(template: TemplateRowCell, reference: string, index: number): string {
+    private templateCellXml(template: TemplateRowCell, position: number, reference: string, index: number): string {
         switch (template.kind) {
             case 'formula': {
-                const text = shiftFormula(template.formula!, index, 0)
+                const text = shiftFormula(this.formulas[position] as CompiledFormula, index, 0)
                 const cell: GridCell = { value: null, formula: text }
                 if (template.arrayCell === true) cell.arrayRange = reference
                 return cellXml(reference, template.style, cell)
@@ -229,7 +270,7 @@ class AreaFill {
                 await owner.flushRows()
             }
         }
-        owner.checkMerges()
+        owner.checkMerges(this.plan.sheetIndex)
         await owner.flushRows()
     }
 
@@ -259,18 +300,39 @@ class AreaFill {
     finish(): void {
         this.layout.finish()
         if (this.layout.rowCount === 0 && this.emitted === 0) this.emitEmptyRow()
+        this.finished = true
     }
 }
 
 type State = 'open' | 'ended' | 'aborted'
 
+class AreaHandle implements TemplateAreaWriter {
+    constructor(private readonly owner: FillWriter, private readonly index: number) {}
+
+    writeRows(rows: RowInput[]): Promise<void> {
+        return this.owner.writeToArea(this.index, fill => fill.addRows(rows))
+    }
+
+    writeObjects(objects: readonly Record<string, unknown>[]): Promise<void> {
+        return this.owner.writeToArea(this.index, fill => fill.addObjects(objects))
+    }
+
+    writeChunk(html: HtmlInput): Promise<void> {
+        return this.owner.writeToArea(this.index, fill => fill.addRows(parseHtmlRows(html)))
+    }
+}
+
 class FillWriter implements TemplateWriter {
     readonly typing: CellTypingOptions
-    readonly styles: StyleDeriver
+    styles!: StyleDeriver
+    planSet!: PlanSet
+    private plan!: TemplatePlan
     private readonly output: TemplateOutput
-    private readonly archive
+    private archive!: ZipArchive
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
-    private readonly areas: AreaFill[] = []
+    private fills: (AreaFill | undefined)[] = []
+    private handles: AreaHandle[] = []
+    private current = -1
     private readonly maxRows: number
     private readonly log: (message: string) => void
     private readonly values: Record<string, unknown>
@@ -278,112 +340,192 @@ class FillWriter implements TemplateWriter {
     private state: State = 'open'
     private started = false
     private run: SheetRun | undefined
+    private openSheet = -1
     private sheetOut: EntryOutput | undefined
-    private finalPlan: RowInsertPlan | undefined
     private nextProgress = 100000
+    private written = 0
 
-    constructor(private readonly template: XlsxTemplate, private readonly plan: TemplatePlan, sink: ByteSink, private readonly options: TemplateWriterOptions) {
+    constructor(
+        private readonly template: XlsxTemplate, private readonly planPromise: Promise<TemplatePlan>, private readonly names: string[], sink: ByteSink,
+        private readonly options: TemplateWriterOptions
+    ) {
         this.typing = { detectNumbers: options.detectNumbers, dateTimeZone: options.dateTimeZone }
-        this.styles = new StyleDeriver(plan)
-        this.archive = plan.archive.withInflateBudget(plan.maxUncompressedBytes)
         this.output = new TemplateOutput(sink, options.backgroundCompression === true)
         this.maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
         this.log = options.logger ?? (() => {})
         this.values = options.values ?? {}
-    }
-
-    get area(): AreaFill {
-        return this.areas[0]
+        this.planPromise.catch(() => {})
+        for (let index = 0; index < names.length; index++) this.handles.push(new AreaHandle(this, index))
     }
 
     get rowCount(): number {
-        const plan = this.plan.area
-        return plan.row - 1 + (this.areas[0]?.rowCount ?? 0)
+        if (this.plan === undefined) return 0
+        const index = Math.max(this.current, 0)
+        const fill = this.fills[index]
+        return this.plan.areas[index].row - 1 + (fill === undefined ? 0 : fill.rowOffset + fill.rowCount)
     }
 
     get remainingRows(): number {
-        return this.maxRows - this.rowCount - (this.plan.area.lastRow - this.plan.area.row)
+        if (this.plan === undefined) return this.maxRows
+        const index = Math.max(this.current, 0)
+        const area = this.plan.areas[index]
+        const sheet = this.areaSheetOf(area.sheetIndex)
+        return this.maxRows - this.rowCount - (sheet.lastRow - area.row)
     }
 
     get pendingLength(): number {
         return this.sheetOut?.pendingLength ?? 0
     }
 
-    assertCanWrite(areaRows: number): void {
-        const area = this.plan.area
-        const total = area.row - 1 + areaRows + (area.lastRow - area.row)
+    private areaSheetOf(sheetIndex: number): AreaSheetPlan {
+        for (let index = 0; index < this.plan.areaSheets.length; index++) if (this.plan.areaSheets[index].sheetIndex === sheetIndex) return this.plan.areaSheets[index]
+        throw new Error('The sheet has no area')
+    }
+
+    assertCanWrite(areaIndex: number, areaRows: number): void {
+        const area = this.plan.areas[areaIndex]
+        const sheet = this.areaSheetOf(area.sheetIndex)
+        const total = sheet.lastRow + this.planSet.extraRowsOnSheet(area.sheetIndex) + Math.max(areaRows, 1) - 1
         if (total > this.maxRows) throw new SheetRowLimitError(this.maxRows, total)
     }
 
     appendRow(xml: string): void {
+        this.written++
         this.sheetOut!.append(xml)
     }
 
     async flushRows(): Promise<void> {
-        const rows = this.areas[0].rowCount
-        if (rows >= this.nextProgress) {
-            this.log(`Rows written: ${rows}`)
+        if (this.written >= this.nextProgress) {
+            this.log(`Rows written: ${this.written}`)
             this.nextProgress += 100000
         }
         await this.sheetOut!.flush(false)
     }
 
-    checkMerges(): void {
-        const area = this.areas[0]
-        const total = this.mergeTotal(area.extraRows)
+    checkMerges(sheetIndex: number): void {
+        const total = this.mergeTotal(this.areaSheetOf(sheetIndex))
         if (total > MAX_MERGES_PER_SHEET) {
             throw new WorkbookLimitError(`The sheet would have ${total} merged cells. The limit is ${MAX_MERGES_PER_SHEET}. Use fewer merges in the area row and in the rows that you write.`)
         }
     }
 
-    private mergeTotal(extra: number): number {
-        const area = this.plan.area
-        return area.mergeCount - area.merges.length + (extra + 1) * area.merges.length + this.areas[0].merges.length
+    private mergeTotal(sheet: AreaSheetPlan): number {
+        let total = sheet.mergeCount
+        for (let position = 0; position < sheet.areas.length; position++) {
+            const index = sheet.areas[position]
+            const area = this.plan.areas[index]
+            const fill = this.fills[index]
+            total += (fill === undefined ? 0 : fill.extraRows) * area.merges.length + (fill === undefined ? 0 : fill.merges.length)
+        }
+        return total
+    }
+
+    private addedMerges(sheet: AreaSheetPlan): number {
+        let total = 0
+        for (let position = 0; position < sheet.areas.length; position++) {
+            const index = sheet.areas[position]
+            const fill = this.fills[index]
+            if (fill === undefined) continue
+            total += (fill.extraRows + 1) * this.plan.areas[index].merges.length + fill.merges.length
+        }
+        return total
+    }
+
+    private requireSingleArea(): number {
+        const areas = this.plan.areas
+        if (areas.length !== 1) {
+            const names: string[] = []
+            for (let index = 0; index < areas.length; index++) names.push(areas[index].name)
+            throw new TemplateError('BAD_AREA', `The template has ${areas.length} areas (${names.join(', ')}). Fix: use writer.area(name).writeRows(...), writeObjects or writeChunk.`)
+        }
+        return 0
+    }
+
+    area(name: string): TemplateAreaWriter {
+        for (let index = 0; index < this.names.length; index++) {
+            if (this.names[index] === name) return this.handles[index]
+        }
+        throw new TemplateError('NO_AREA', `The template has no area named "${name}". The areas are: ${this.names.join(', ')}.`)
+    }
+
+    get areaNames(): string[] {
+        return this.names.slice()
+    }
+
+    writeToArea(index: number, operation: (fill: AreaFill) => Promise<void>): Promise<void> {
+        return this.guard(async () => {
+            await this.activate(index)
+            await operation(this.fills[index] as AreaFill)
+        })
     }
 
     writeRows(rows: RowInput[]): Promise<void> {
         return this.guard(async () => {
-            await this.start()
-            await this.area.addRows(rows)
+            await this.ensureStarted()
+            const index = this.requireSingleArea()
+            await this.activate(index)
+            await (this.fills[index] as AreaFill).addRows(rows)
         })
     }
 
     writeObjects(objects: readonly Record<string, unknown>[]): Promise<void> {
         return this.guard(async () => {
-            await this.start()
-            await this.area.addObjects(objects)
+            await this.ensureStarted()
+            const index = this.requireSingleArea()
+            await this.activate(index)
+            await (this.fills[index] as AreaFill).addObjects(objects)
         })
     }
 
     writeChunk(html: HtmlInput): Promise<void> {
         return this.guard(async () => {
-            await this.start()
-            await this.area.addRows(parseHtmlRows(html))
+            await this.ensureStarted()
+            const index = this.requireSingleArea()
+            await this.activate(index)
+            await (this.fills[index] as AreaFill).addRows(parseHtmlRows(html))
         })
     }
 
     end(): Promise<TemplateWriteResult> {
         return this.guard(async () => {
-            await this.start()
-            const area = this.area
-            area.finish()
-            const extra = area.extraRows
-            const target = this.plan.area
-            this.assertCanWrite(Math.max(area.rowCount, 1))
-            this.checkMerges()
-            const finalPlan = new RowInsertPlan([{ row: target.row, extra }], target.sheetName)
-            finalPlan.threeDIncludesTarget = threeDRule(this.plan.sheets, target.sheetName)
-            this.finalPlan = finalPlan
-            const state = await this.run!.advance()
-            if (state !== 'done') throw new TemplateError('NO_AREA', `The sheet "${target.sheetName}" has a second area row. The template changed after it was opened.`)
-            await this.sheetOut!.end()
-            await this.writeDeferredParts(extra)
+            await this.ensureStarted()
+            const plan = this.plan
+            await this.activate(plan.areas.length - 1)
+            this.finishArea(this.current)
+            await this.completeSheet()
+            await this.writeDeferredParts()
             await this.output.finish()
             this.state = 'ended'
             this.template.release(this)
-            this.log(`Template filled: ${area.rowCount} rows`)
-            return { rows: area.rowCount, sheet: target.sheetName, firstRow: target.row, lastRow: target.row + extra, movedRows: extra > 0 ? target.rowElementsBelow : 0 }
+            const result = this.result()
+            this.log(`Template filled: ${result.rows} rows`)
+            return result
         })
+    }
+
+    private result(): TemplateWriteResult {
+        const plan = this.plan
+        const areas: TemplateAreaResult[] = []
+        for (let index = 0; index < plan.areas.length; index++) {
+            const area = plan.areas[index]
+            const fill = this.fills[index] as AreaFill
+            const firstRow = area.row + fill.rowOffset
+            areas.push({ name: area.name, sheet: area.sheetName, rows: fill.rowCount, firstRow, lastRow: firstRow + fill.extraRows })
+        }
+        let movedRows = 0
+        for (let position = 0; position < plan.areaSheets.length; position++) {
+            const sheet = plan.areaSheets[position]
+            for (let item = 0; item < sheet.areas.length; item++) {
+                const fill = this.fills[sheet.areas[item]] as AreaFill
+                if (fill.extraRows === 0) continue
+                let laterRows = 0
+                for (let later = item + 1; later < sheet.areas.length; later++) if (plan.areas[sheet.areas[later]].rowExists) laterRows++
+                movedRows += Math.max(0, plan.areas[sheet.areas[item]].rowsBelow - laterRows)
+                break
+            }
+        }
+        const first = areas[0]
+        return { rows: first.rows, sheet: first.sheet, firstRow: first.firstRow, lastRow: first.lastRow, movedRows, areas }
     }
 
     async abort(error?: Error): Promise<void> {
@@ -413,7 +555,8 @@ class FillWriter implements TemplateWriter {
 
     private deferredNames(): Set<string> {
         const plan = this.plan
-        const names = new Set<string>([plan.contentTypesPart, plan.workbookPart, plan.workbookRelationshipsPart, plan.area.sheetPart])
+        const names = new Set<string>([plan.contentTypesPart, plan.workbookPart, plan.workbookRelationshipsPart])
+        for (let index = 0; index < plan.areaSheets.length; index++) names.add(plan.areaSheets[index].part)
         if (plan.styles !== undefined) names.add(plan.styles.part)
         if (plan.calcChainPart !== undefined) names.add(plan.calcChainPart)
         for (const part of plan.otherSheetParts.values()) names.add(part)
@@ -430,48 +573,106 @@ class FillWriter implements TemplateWriter {
         return lower
     }
 
-    private async start(): Promise<void> {
+    private async ensureStarted(): Promise<void> {
         if (this.started) return
         this.started = true
-        const plan = this.plan
+        const plan = await this.planPromise
+        this.plan = plan
+        this.styles = new StyleDeriver(plan)
+        this.archive = plan.archive.withInflateBudget(plan.maxUncompressedBytes)
+        const references: PlanArea[] = []
+        for (let index = 0; index < plan.areas.length; index++) references.push({ sheetIndex: plan.areas[index].sheetIndex, row: plan.areas[index].row })
+        this.planSet = new PlanSet(references, plan.sheets, new HiddenNames(plan.firstHiddenName))
         const deferred = this.deferredNames()
         const entries = this.archive.entryList()
         for (let index = 0; index < entries.length; index++) {
             if (deferred.has(entries[index].name.toLowerCase())) continue
             await this.output.copyRaw(this.archive, entries[index], this.registry)
         }
-        const sheetEntry = this.archive.find(plan.area.sheetPart) as ZipEntry
-        this.sheetOut = this.output.beginEntry(sheetEntry.name, true)
-        const handler = new SheetFill(this.fillOptions(plan.area.sheetIndex, true))
-        this.run = new SheetRun(this.archive, sheetEntry, this.registry, handler, { write: text => this.sheetOut!.write(text) })
-        const state = await this.run.advance()
-        if (state !== 'area') throw new TemplateError('NO_AREA', `The library did not find the area row in the sheet "${plan.area.sheetName}". The template changed after it was opened.`)
-        this.areas.push(new AreaFill(plan.area, this, handler.rowTag === '' ? '<row r="1">' : handler.rowTag))
-        await this.sheetOut.flush(true)
     }
 
-    private fillOptions(sheetIndex: number, isTarget: boolean): ConstructorParameters<typeof SheetFill>[0] {
+    /** Makes the area the open one. It completes the areas before it (an area without rows gets one empty template row), in sheet order. */
+    private async activate(index: number): Promise<void> {
+        await this.ensureStarted()
+        if (index < this.current) {
+            const plan = this.plan
+            throw new TemplateError('AREA_ORDER',
+                `The area "${plan.areas[index].name}" comes before the area "${plan.areas[this.current].name}", and you already wrote to the later area. ` +
+                'Fix: fill the areas in the order of the sheets (the tab order, then from the top to the bottom of each sheet).')
+        }
+        if (index === this.current) return
+        if (this.current >= 0) this.finishArea(this.current)
+        for (let next = this.current + 1; next <= index; next++) {
+            await this.openArea(next)
+            this.current = next
+            if (next < index) this.finishArea(next)
+        }
+    }
+
+    private async openArea(index: number): Promise<void> {
         const plan = this.plan
-        const area = plan.area
+        const area = plan.areas[index]
+        if (this.run === undefined || this.openSheet !== area.sheetIndex) {
+            await this.completeSheet()
+            const entry = this.archive.find(area.sheetPart) as ZipEntry
+            this.sheetOut = this.output.beginEntry(entry.name, true)
+            const handler = new SheetFill(this.fillOptions(area.sheetIndex))
+            this.run = new SheetRun(this.archive, entry, this.registry, handler, { write: text => this.sheetOut!.write(text) })
+            this.openSheet = area.sheetIndex
+        }
+        const state = await this.run.advance()
+        if (state !== 'area') throw new TemplateError('NO_AREA', `The library did not find the area row ${area.row} in the sheet "${area.sheetName}". The template changed after it was opened.`)
+        this.fills[index] = new AreaFill(area, index, this, this.run.rowTag === '' ? '<row r="1">' : this.run.rowTag)
+        await this.sheetOut!.flush(true)
+    }
+
+    private finishArea(index: number): void {
+        const fill = this.fills[index] as AreaFill
+        if (fill.finished) return
+        fill.finish()
+        const area = this.plan.areas[index]
+        this.assertCanWrite(index, Math.max(fill.rowCount, 1))
+        this.checkMerges(area.sheetIndex)
+        this.planSet.setExtra(index, fill.extraRows)
+    }
+
+    private async completeSheet(): Promise<void> {
+        if (this.run === undefined) return
+        const state = await this.run.advance()
+        if (state !== 'done') throw new TemplateError('NO_AREA', 'The sheet has a second area row. The template changed after it was opened.')
+        await this.sheetOut!.end()
+        this.run = undefined
+        this.sheetOut = undefined
+        this.openSheet = -1
+    }
+
+    private fillOptions(sheetIndex: number): SheetFillOptions {
+        const plan = this.plan
+        const areaSheet = plan.areaSheets.find(sheet => sheet.sheetIndex === sheetIndex)
         const markers = plan.markerSheets.get(sheetIndex)
-        let markerMap: Map<number, import('./template-plan').MarkerCell> | undefined
+        let markerMap: Map<number, MarkerCell> | undefined
         if (markers !== undefined) {
             markerMap = new Map()
             for (let index = 0; index < markers.length; index++) markerMap.set(markers[index].row * 16385 + markers[index].column, markers[index])
         }
+        const areas: SheetFillArea[] = []
+        let templateMergeCount = 0
+        for (let position = 0; areaSheet !== undefined && position < areaSheet.areas.length; position++) {
+            const area = plan.areas[areaSheet.areas[position]]
+            areas.push({ row: area.row, exists: area.rowExists, previousRow: area.previousRow })
+            templateMergeCount += area.merges.length
+        }
         return {
-            isTarget,
             sheetName: plan.sheets[sheetIndex].name,
-            areaRow: isTarget ? area.row : undefined,
-            areaRowExists: area.rowExists,
-            previousRow: area.previousRow,
-            getPlan: () => this.finalPlan as RowInsertPlan,
+            areas,
+            getPlan: () => this.planSet.planOf(sheetIndex),
+            moveFormula: (text, where) => this.planSet.move(text, sheetIndex, where),
             markers: markerMap,
             markerXml: (marker, row) => this.markerXml(marker.key, marker.style, marker.column, row),
-            mergeCount: isTarget ? area.mergeCount : 0,
-            templateMerges: isTarget ? area.merges : [],
-            addedMergeCount: () => (isTarget ? (this.areas[0].extraRows + 1) * area.merges.length + this.areas[0].merges.length : 0),
-            writeAddedMerges: emit => this.writeAddedMerges(emit)
+            mergeCount: areaSheet === undefined ? 0 : areaSheet.mergeCount,
+            templateMergeCount,
+            addedMergeCount: () => (areaSheet === undefined ? 0 : this.addedMerges(areaSheet)),
+            writeAddedMerges: emit => this.writeAddedMerges(areaSheet, emit)
         }
     }
 
@@ -485,35 +686,41 @@ class FillWriter implements TemplateWriter {
         return cellXml(`${columnName(column - 1)}${row}`, this.styles.styleFor(style, captured), captured)
     }
 
-    private async writeAddedMerges(emit: (text: string) => Promise<void>): Promise<void> {
-        const area = this.plan.area
-        const extra = this.areas[0].extraRows
+    private async writeAddedMerges(sheet: AreaSheetPlan | undefined, emit: (text: string) => Promise<void>): Promise<void> {
+        if (sheet === undefined) return
         let piece = ''
-        for (let k = 0; k <= extra; k++) {
-            const row = area.row + k
-            for (let index = 0; index < area.merges.length; index++) {
-                const merge = area.merges[index]
-                piece += `<mergeCell ref="${columnName(merge.first - 1)}${row}:${columnName(merge.last - 1)}${row}"/>`
+        for (let position = 0; position < sheet.areas.length; position++) {
+            const index = sheet.areas[position]
+            const area = this.plan.areas[index]
+            const fill = this.fills[index] as AreaFill
+            for (let k = 0; k <= fill.extraRows; k++) {
+                const row = area.row + fill.rowOffset + k
+                for (let item = 0; item < area.merges.length; item++) {
+                    const merge = area.merges[item]
+                    piece += `<mergeCell ref="${columnName(merge.first - 1)}${row}:${columnName(merge.last - 1)}${row}"/>`
+                }
+                if (piece.length >= MERGE_PIECE_CHARS) {
+                    await emit(piece)
+                    piece = ''
+                }
             }
-            if (piece.length >= MERGE_PIECE_CHARS) {
-                await emit(piece)
-                piece = ''
-            }
-        }
-        const user = this.areas[0].merges
-        for (let index = 0; index < user.length; index++) {
-            piece += `<mergeCell ref="${user.reference(index)}"/>`
-            if (piece.length >= MERGE_PIECE_CHARS) {
-                await emit(piece)
-                piece = ''
+            const user = fill.merges
+            for (let item = 0; item < user.length; item++) {
+                piece += `<mergeCell ref="${user.reference(item)}"/>`
+                if (piece.length >= MERGE_PIECE_CHARS) {
+                    await emit(piece)
+                    piece = ''
+                }
             }
         }
         if (piece.length > 0) await emit(piece)
     }
 
-    private async writeDeferredParts(extra: number): Promise<void> {
+    private async writeDeferredParts(): Promise<void> {
         const plan = this.plan
-        const final = this.finalPlan as RowInsertPlan
+        const set = this.planSet
+        let anyExtra = false
+        for (let index = 0; index < plan.areas.length; index++) if ((this.fills[index] as AreaFill).extraRows > 0) anyExtra = true
         const rewrite = async (name: string, handler: Parameters<typeof rewriteXml>[1]): Promise<void> => {
             const entry = this.archive.find(name)
             if (entry === undefined) return
@@ -532,7 +739,7 @@ class FillWriter implements TemplateWriter {
         }
         await rewrite(plan.contentTypesPart, contentTypesFix(plan))
         await rewrite(plan.workbookRelationshipsPart, workbookRelationshipsFix())
-        await rewrite(plan.workbookPart, workbookFix(final, plan.workbookPart))
+        await rewrite(plan.workbookPart, workbookFix(set, plan.workbookPart))
         if (plan.styles !== undefined) {
             if (this.styles.xfs.length > 0) await rewrite(plan.styles.part, stylesFix(this.styles.formats, this.styles.xfs, plan.styles.hasNumberFormats))
             else await copy(plan.styles.part)
@@ -540,20 +747,20 @@ class FillWriter implements TemplateWriter {
         const forced = new Set<string>()
         for (const sheetIndex of plan.markerSheets.keys()) {
             const part = plan.sheets[sheetIndex].part
-            if (part !== undefined && sheetIndex !== plan.area.sheetIndex) forced.add(part.toLowerCase())
+            if (part !== undefined && !plan.areaSheets.some(sheet => sheet.sheetIndex === sheetIndex)) forced.add(part.toLowerCase())
         }
         for (const [key, kind] of plan.candidateParts) {
             const entry = this.archive.find(key)
             if (entry === undefined) continue
             const name = entry.name
             const isForced = forced.delete(key)
-            if (extra === 0 && !isForced) {
+            if (!anyExtra && !isForced) {
                 await copy(name)
                 continue
             }
-            if (kind === 'table') await rewrite(name, tableFix(final, plan.targetTables.includes(name), name))
-            else if (kind === 'chart') await rewrite(name, chartFix(final, name))
-            else if (kind === 'drawing') await rewrite(name, drawingFix(final, plan.area.row))
+            if (kind === 'table') await rewrite(name, tableFix(set, plan.partOwners.get(key) ?? -1, name))
+            else if (kind === 'chart') await rewrite(name, chartFix(set, name))
+            else if (kind === 'drawing') await rewrite(name, drawingFix(set, plan.partOwners.get(key) as number))
             else await this.rewriteSheet(name, rewrite)
         }
         for (const key of forced) {
@@ -568,20 +775,53 @@ class FillWriter implements TemplateWriter {
             const part = this.plan.sheets[position].part
             if (part !== undefined && part.toLowerCase() === name.toLowerCase()) index = position
         }
-        await rewrite(name, new SheetFill(this.fillOptions(index, false)))
+        await rewrite(name, new SheetFill(this.fillOptions(index)))
     }
 }
 
 /** A template that was read and checked. One template can make many files. Call `close` when you finish. */
 export class XlsxTemplate {
     private readonly writers = new Set<FillWriter>()
+    private readonly plans = new Map<string, Promise<TemplatePlan>>()
+    private defaultPlan: TemplatePlan | undefined
     private closed = false
 
-    constructor(private readonly plan: TemplatePlan, private readonly opened: OpenedSource, private readonly registry: StreamRegistry) {}
+    constructor(private readonly base: TemplateBase, private readonly opened: OpenedSource, private readonly registry: StreamRegistry) {}
 
-    get area(): TemplateAreaInfo {
-        const area = this.plan.area
-        return { sheet: area.sheetName, row: area.row, firstColumn: area.firstColumn, lastColumn: area.lastColumn, keys: area.keys.slice() }
+    /** Analyzes the template for the default areas (the `{{key}}` cells without values). It does nothing when the areas depend on the values of `createWriter`. */
+    async prepare(): Promise<void> {
+        let choices: AreaChoice[]
+        try {
+            choices = deriveAreas(this.base, undefined)
+        } catch (error) {
+            if (error instanceof TemplateError && error.code === 'BAD_AREA') return
+            throw error
+        }
+        this.defaultPlan = await this.planFor(choices)
+    }
+
+    /** The areas that the template has when you give no values. It is empty when the areas depend on the values of `createWriter`. */
+    get areas(): TemplateAreaInfo[] {
+        const plan = this.defaultPlan
+        if (plan === undefined) return []
+        return plan.areas.map(area => ({ name: area.name, sheet: area.sheetName, row: area.row, firstColumn: area.firstColumn, lastColumn: area.lastColumn, keys: area.keys.slice() }))
+    }
+
+    /** The first area of `areas`. */
+    get area(): TemplateAreaInfo | undefined {
+        return this.areas[0]
+    }
+
+    planFor(choices: AreaChoice[]): Promise<TemplatePlan> {
+        const signature = areaSignature(choices)
+        let promise = this.plans.get(signature)
+        if (promise === undefined) {
+            if (this.plans.size >= MAX_CACHED_PLANS) this.plans.delete(this.plans.keys().next().value as string)
+            promise = analyzeAreas(this.base, choices)
+            this.plans.set(signature, promise)
+            promise.catch(() => this.plans.delete(signature))
+        }
+        return promise
     }
 
     createWriter(output: string | Writable, options: TemplateWriterOptions = {}): TemplateWriter {
@@ -589,14 +829,18 @@ export class XlsxTemplate {
         const maxRows = options.maxRows
         if (maxRows !== undefined && (!Number.isInteger(maxRows) || maxRows < 1)) throw new TypeError('maxRows must be a whole number of 1 or more')
         const values = options.values ?? {}
-        for (const key of this.plan.markerKeys) {
+        const choices = deriveAreas(this.base, values)
+        const singles = singleMarkers(this.base, choices)
+        for (let index = 0; index < singles.length; index++) {
+            const key = singles[index].key
             if (!Object.prototype.hasOwnProperty.call(values, key) || values[key] === undefined) {
                 throw new TemplateError('MISSING_VALUE',
                     `The template has a {{${key}}} cell outside the area, and createWriter got no value for it. Fix: pass { values: { ${key}: ... } } to createWriter, or remove the cell from the template.`)
             }
         }
+        const planPromise = this.planFor(choices)
         const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)
-        const writer = new FillWriter(this, this.plan, sink, options)
+        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), sink, options)
         this.writers.add(writer)
         return writer
     }
@@ -629,8 +873,11 @@ export async function openTemplate(source: XlsxSource, options: OpenTemplateOpti
     const opened = await openSource(source, options.maxSourceBytes ?? DEFAULT_MAX_SOURCE_BYTES)
     const registry: StreamRegistry = { streams: new Set(), closed: false }
     try {
-        const plan = await buildTemplatePlan(opened, options, registry)
-        return new XlsxTemplate(plan, opened, registry)
+        const base = await buildTemplateBase(opened, options, registry)
+        if (options.allowActiveContent !== true) await checkActiveContent(base)
+        const template = new XlsxTemplate(base, opened, registry)
+        await template.prepare()
+        return template
     } catch (error) {
         registry.closed = true
         await opened.dispose()

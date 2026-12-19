@@ -105,3 +105,21 @@ test('hyperlinks that all leave the sheet are dropped when the writer adds a new
     assert.ok(!after.includes('hyperlink'), after)
     assert.ok(after.includes('<pageMargins'), after)
 })
+
+test('a formula cell with more than 4 MiB of comments between the cell tag and the formula is a LIMIT error', async () => {
+    const comments = '<!--c-->'.repeat(Math.ceil(4194304 / 8) + 1000)
+    const rows = `<row r="1"><c r="B1" t="str">${comments}<f>A5</f><v>old</v></c></row><row r="5">${inline('A5', '{{item}}')}</row>`
+    await assert.rejects(
+        async () => {
+            const template = await openTemplate(workbook(rows))
+            try {
+                const writer = template.createWriter(collect().stream)
+                await writer.writeObjects([{ item: 'x' }])
+                await writer.end()
+            } finally {
+                await template.close()
+            }
+        },
+        (error: unknown) => error instanceof XlsxReadError && error.code === 'LIMIT' && error.message.includes('more than 4194304 characters after a held tag')
+    )
+})

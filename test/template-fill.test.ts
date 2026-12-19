@@ -6,7 +6,7 @@ import * as path from 'path'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openTemplate, openWorkbook, TemplateError, XlsxReadError } from '../index'
 import { BufferByteSource, ZipArchive } from '../src/zip-reader'
-import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate, STYLES, FULL_SHEET1_HEAD } from './support/build-template'
+import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate } from './support/build-template'
 
 async function fill(source: Buffer, rows: Record<string, unknown>[], options: { values?: Record<string, unknown> } = {}, openOptions: Parameters<typeof openTemplate>[1] = {}): Promise<{ buffer: Buffer, files: Record<string, string>, result: unknown }> {
     const template = await openTemplate(source, openOptions)
@@ -304,8 +304,4 @@ test('an unsafe entry name in a template is BAD_ZIP', async () => {
         const source = fullTemplate({ extraParts: { [name]: '<x/>' } })
         await assert.rejects(openTemplate(source, FULL_OPEN), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_ZIP', name)
     }
-})
-
-test('unused helper constants stay referenced', () => {
-    assert.ok(STYLES.length > 0 && FULL_SHEET1_HEAD.length > 0)
 })

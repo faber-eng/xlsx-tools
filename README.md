@@ -843,9 +843,11 @@ The library does not move a reference that you write as text, for example in `IN
 
 Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A template with active content fails with `ACTIVE_CONTENT`. The library reads all relationship parts of the file (`*.rels`), also those of charts, drawings and the package. Active content is:
 
+A cell that has its `<v>` value before its `<f>` formula fails with `BAD_XML` when you open the template. The message names the cell and the sheet. Excel writes the formula first. Save the template again in Excel.
+
 - external links, OLE objects, ActiveX and form controls, data connections and query tables
 - Excel 4.0 macro sheets, dialog sheets and web extensions (task panes)
-- each relationship with `TargetMode="External"`, for example a linked picture or the external data of a chart. A hyperlink to a web page or a file is the only external relationship that the library allows.
+- each relationship with `TargetMode="External"`, for example a linked picture or the external data of a chart. A hyperlink to a web page or a file is the only external relationship that the library allows. The one other exception is a picture link with a `cid:` target (a leftover of a pasted email): it cannot reach the network or a file. The picture does not show, as in the template.
 
 The library compares the relationship types without regard to the letter case. Such a file can read other files or call other computers when a person opens the output. Pass `allowActiveContent: true` to `openTemplate` when you trust the template. The library then copies these parts as they are. The template can also fail with an `XlsxReadError`, for example for a file with a password or a file that is not an `.xlsx` file.
 
@@ -1495,7 +1497,7 @@ The options of `createWriter` are `values` (the single values, by key), `maxRows
 | `areaNames` | The names of the areas, in the order of the sheets. |
 | `end()` | Completes the file. Gives `{ rows, sheet, firstRow, lastRow, movedRows, areas }`. The first four fields describe the first area. `areas` has `{ name, sheet, rows, firstRow, lastRow }` for each area. `movedRows` is the number of rows that moved down. |
 | `abort(error?)` | Stops the fill, and removes the output file. |
-| `rowCount`, `remainingRows` | The rows of the sheet up to the last row that you wrote, and the rows that the sheet can still hold. Before the first write, they use the template when the library already knows the areas (`openTemplate` finds them when the markers decide). Else `remainingRows` is `maxRows`. |
+| `rowCount`, `remainingRows` | The rows of the sheet up to the last row that you wrote, and the rows that the sheet can still hold. Before the first write, they use the template when the library already knows the areas (`openTemplate` finds them when the markers decide). Else `remainingRows` is `maxRows`, and it is exact after the first write. |
 
 If a call fails, the writer aborts and removes the output file.
 

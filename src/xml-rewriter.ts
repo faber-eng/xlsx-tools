@@ -4,6 +4,7 @@ import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlScanner } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const XML_OUTPUT_BUFFER_CHARS = 65536
+const MAX_HELD_CHARS = 4 * MAX_XML_TOKEN_CHARS
 
 const SLASH = 47
 const SPACE = 32
@@ -42,6 +43,8 @@ export class XmlTagEdit {
     isOpen = true
     holdTag = false
     holdChild = false
+    keepHolding = false
+    dropHeldContent = false
     heldRemovals: string[] = []
     tagSource: (() => string) | undefined
 
@@ -57,6 +60,8 @@ export class XmlTagEdit {
         this.isOpen = isOpen
         this.holdTag = false
         this.holdChild = false
+        this.keepHolding = false
+        this.dropHeldContent = false
         this.heldRemovals.length = 0
     }
 
@@ -79,7 +84,7 @@ export class XmlTagEdit {
 
     /**
      * Pauses the scanner before this tag. The output holds everything before the tag and not the tag, so the owner can write
-     * output at this place and then call `resume`. Do not combine it with another edit of the same tag.
+     * output at this place and then call `resume`. Only `drop` can go with it: the element is then dropped after the resume. Do not combine it with another edit of the same tag.
      */
     pauseBefore(): void {
         this.holdTag = true
@@ -92,6 +97,19 @@ export class XmlTagEdit {
     holdForChild(): void {
         this.requireOpen()
         this.holdChild = true
+    }
+
+    /**
+     * In an event of a child, keeps the tag of `holdForChild` back for one more event. The text that the rewriter keeps is at most `MAX_HELD_CHARS`
+     * characters, else it throws `LIMIT`. Use it on the start and the end tag of a child that comes before the child that decides.
+     */
+    keepHeld(): void {
+        this.keepHolding = true
+    }
+
+    /** In a start tag, removes the text between the held tag and this tag (the children that `keepHeld` kept). It has no effect when no tag is held. */
+    dropHeld(): void {
+        this.dropHeldContent = true
     }
 
     /** Removes an attribute from the tag that `holdForChild` kept back. */
@@ -385,6 +403,7 @@ export class XmlRewriter {
         edit.reset(true)
         this.handler.open?.(name, attributes, edit)
         this.events.wantsText = this.handler.wantsText === true
+        if (edit.dropHeldContent && this.heldTag !== undefined) this.skipTo(this.scanner.tokenStart)
         this.flushHeld()
         const scanner = this.scanner
         const tokenStart = scanner.tokenStart
@@ -392,8 +411,14 @@ export class XmlRewriter {
         const hasAttributeEdit = edit.names.length > 0
         if (edit.holdTag) {
             this.copyTo(tokenStart)
-            this.holdOffset = tokenStart
             this.events.pauseRequested = true
+            if (edit.mode === MODE_DROP) {
+                this.skipTo(tokenEnd)
+                this.dropDepth = 1
+                this.mode = MODE_DROP
+                return
+            }
+            this.holdOffset = tokenStart
             return
         }
         if (edit.holdChild && edit.mode === MODE_NONE && this.window.charCodeAt(tokenEnd - this.windowStart - 2) !== SLASH) {
@@ -447,6 +472,10 @@ export class XmlRewriter {
 
     private flushHeld(): void {
         if (this.heldTag === undefined) return
+        if (this.edit.keepHolding) {
+            if (this.window.length - this.cursor > MAX_HELD_CHARS) throw new XlsxReadError('LIMIT', `A cell has more than ${MAX_HELD_CHARS} characters before its formula`)
+            return
+        }
         const removals = this.edit.heldRemovals
         let tag = this.heldTag
         this.heldTag = undefined

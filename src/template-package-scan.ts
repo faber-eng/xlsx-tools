@@ -237,7 +237,7 @@ export class HiddenNameScan implements XmlHandler {
     }
 
     observe(name: string): void {
-        const match = /^_fill_(\d{1,9})$/i.exec(name)
+        const match = /^_fill_(\d{1,15})$/i.exec(name)
         if (match !== null) this.largest = Math.max(this.largest, Number(match[1]))
     }
 

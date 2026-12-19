@@ -74,3 +74,15 @@ Fuzz these cases:
 - Examples compare `definedNames` too. A wrong `_fill_<n>` fails the check.
 
 The hostile template tests check the live heap after a forced collection and the exit of the child under `--max-old-space-size=48`. They do not check the peak `heapUsed`: that limit is for the old space only, so the peak also counts the young space. CI had a peak of 53 to 58 MB for the shared formula masters case, with no out-of-memory error.
+
+## Decisions of the low findings
+
+- A cached value before the formula (`<c t="str"><v>old</v><f>B5</f></c>`): the rewriter keeps the cell tag back through the `<v>` start and end tags (`keepHeld`). When the `<f>` comes, it drops the text between the cell tag and the formula (`dropHeld`) and removes the `t` attribute. The rewriter throws `LIMIT` when the kept text is more than 4 MiB.
+- `openTemplate` refuses a cell that has its `<v>` before its `<f>` with `BAD_XML` (the cell and the sheet are in the message), with or without a `t` attribute. The schema puts the formula first. The scan only sets a flag for each cell. The rewriter still holds the tag back (`keepHeld`), but a template that opens never needs it.
+- A data table cell on a rewritten sheet loses its cached value like other formula cells. The other cells of the data table range have no `<f>`, so they keep their values.
+- A chartex part that names the sheet of an area is always `UNSUPPORTED_FEATURE`, also when its range does not move. The library cannot drop the cached values of this part type.
+- The scan reads names `_fill_` with up to 15 digits. The writer gives `LIMIT` when a new name would need a number of 1e15 or more.
+- `remainingRows` is exact after the first write. Before it, it is `maxRows` when the library does not know the areas.
+- A `hyperlinks` element with no remaining child is also dropped when the writer adds a new `mergeCells` element. The rewriter can pause before a tag and drop it.
+- An external picture link with a `cid:` target is not active content, because `cid:` cannot reach the network or a file; 7 of 234 real files had it. The message of `ACTIVE_CONTENT` lists each part one time, 10 names at most.
+- The `cid:` exception is narrow: the type is exactly the image relationship type, the target starts with `cid:` at character 0 (ASCII case fold), has no control character or backslash and has 1,024 characters at most. The output keeps the relationship as it is.

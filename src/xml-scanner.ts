@@ -8,13 +8,18 @@ const MAX_PREFIX_CHARS = 64
 export class XmlAttributes {
     readonly names: string[] = []
     readonly values: string[] = []
+    readonly prefixed: boolean[] = []
     count = 0
 
+    /** Names are local names. An attribute without a prefix wins over a prefixed one with the same local name, as in `r:id` and `id`. */
     get(name: string): string | undefined {
+        let fallback: string | undefined
         for (let index = 0; index < this.count; index++) {
-            if (this.names[index] === name) return this.values[index]
+            if (this.names[index] !== name) continue
+            if (!this.prefixed[index]) return this.values[index]
+            if (fallback === undefined) fallback = this.values[index]
         }
-        return undefined
+        return fallback
     }
 }
 
@@ -83,7 +88,6 @@ export class XmlScanner {
         return this.finish
     }
 
-    /** The offset of the first character that the scanner keeps as an incomplete token. Everything before it has gone through the handler. */
     get pendingStart(): number {
         return this.pendingOffset
     }
@@ -333,7 +337,9 @@ export class XmlScanner {
             if (close === -1) return -1
             if (!attributeName.startsWith('xmlns')) {
                 if (attributes.count >= MAX_ATTRIBUTES) this.fail(`the element ${name} has more than ${MAX_ATTRIBUTES} attributes`)
-                attributes.names[attributes.count] = localName(attributeName)
+                const colon = attributeName.indexOf(':')
+                attributes.names[attributes.count] = colon === -1 ? attributeName : attributeName.substring(colon + 1)
+                attributes.prefixed[attributes.count] = colon !== -1
                 attributes.values[attributes.count] = this.decode(this.raw(buffer.substring(index + 1, close)))
                 attributes.count++
             }

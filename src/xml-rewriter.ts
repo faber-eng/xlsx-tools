@@ -29,7 +29,6 @@ function localOf(name: string): string {
     return colon === -1 ? name : name.substring(colon + 1)
 }
 
-/** The edits that a handler asks for on the tag that the scanner just read. */
 export class XmlTagEdit {
     names: string[] = []
     values: (string | undefined)[] = []
@@ -65,14 +64,14 @@ export class XmlTagEdit {
         this.values.push(undefined)
     }
 
-    /** Replaces the content of the element with plain text. The rewriter escapes it. The old content goes away. */
+    /** The text is plain. The rewriter escapes it. */
     replaceContent(text: string): void {
         this.requireContentEdit()
         this.mode = MODE_REPLACE
         this.content = text
     }
 
-    /** Replaces the content of the element with `change(oldText)`. The old text is the decoded text of the element, with at most `maxChars` characters. */
+    /** `change` gets the decoded text of the element. More than `maxChars` characters is a `LIMIT` error. */
     transformContent(change: (text: string) => string, maxChars = MAX_XML_TOKEN_CHARS): void {
         this.requireContentEdit()
         this.mode = MODE_TRANSFORM
@@ -86,23 +85,21 @@ export class XmlTagEdit {
         this.mode = MODE_DROP
     }
 
-    /** Writes raw XML before the tag. */
     insertBefore(xml: string): void {
         this.before += xml
     }
 
-    /** Writes raw XML after the tag. */
     insertAfter(xml: string): void {
         this.after += xml
     }
 
     private requireOpen(): void {
-        if (!this.isOpen) throw new XlsxReadError('BAD_VALUE', 'Only insertBefore and insertAfter work on an end tag')
+        if (!this.isOpen) throw new Error('Only insertBefore and insertAfter work on an end tag')
     }
 
     private requireContentEdit(): void {
         this.requireOpen()
-        if (this.mode !== MODE_NONE) throw new XlsxReadError('BAD_VALUE', 'An element can have only one of replaceContent, transformContent and drop')
+        if (this.mode !== MODE_NONE) throw new Error('An element can have only one of replaceContent, transformContent and drop')
     }
 }
 
@@ -147,10 +144,19 @@ function attributeSpans(tag: string): { spans: AttributeSpan[], closeAt: number 
 
 function findSpan(spans: AttributeSpan[], name: string): AttributeSpan | undefined {
     for (let index = 0; index < spans.length; index++) {
+        if (spans[index].name === name) return spans[index]
+    }
+    for (let index = 0; index < spans.length; index++) {
         const span = spans[index]
-        if (span.name === name || (localOf(span.name) === name && !span.name.startsWith('xmlns'))) return span
+        if (localOf(span.name) === name && !span.name.startsWith('xmlns')) return span
     }
     return undefined
+}
+
+function qualifiedNameOf(tag: string): string {
+    let end = 1
+    while (end < tag.length && !isSpace(tag.charCodeAt(end)) && tag.charCodeAt(end) !== SLASH && tag.charCodeAt(end) !== GREATER) end++
+    return tag.substring(1, end)
 }
 
 function escapeAttributeValue(value: string): string {
@@ -212,6 +218,8 @@ export class XmlRewriter {
     private dropDepth = 0
     private mode = MODE_NONE
     private selfClosing = false
+    private deferredTag: string | undefined
+    private deferredAfter = ''
     private qualifiedName = ''
     private captured = ''
     private transform: ((text: string) => string) | undefined
@@ -311,14 +319,12 @@ export class XmlRewriter {
         const edit = this.edit
         edit.reset(true)
         this.handler.open?.(name, attributes, edit)
+        this.events.wantsText = this.handler.wantsText === true
         const scanner = this.scanner
         const tokenStart = scanner.tokenStart
         const tokenEnd = scanner.tokenEnd
         const hasAttributeEdit = edit.names.length > 0
-        if (!hasAttributeEdit && edit.before === '' && edit.after === '' && edit.mode === MODE_NONE) {
-            this.events.wantsText = this.handler.wantsText === true
-            return
-        }
+        if (!hasAttributeEdit && edit.before === '' && edit.after === '' && edit.mode === MODE_NONE) return
         this.copyTo(tokenStart)
         this.output += edit.before
         let tag = this.window.substring(tokenStart - this.windowStart, tokenEnd - this.windowStart)
@@ -334,9 +340,7 @@ export class XmlRewriter {
         }
         if (edit.mode === MODE_REPLACE || edit.mode === MODE_TRANSFORM) {
             this.selfClosing = selfClosing
-            let end = 1
-            while (end < tag.length && !isSpace(tag.charCodeAt(end)) && tag.charCodeAt(end) !== SLASH && tag.charCodeAt(end) !== GREATER) end++
-            this.qualifiedName = tag.substring(1, end)
+            this.qualifiedName = qualifiedNameOf(tag)
             if (selfClosing) tag = tag.substring(0, tag.length - 2) + '>'
             this.output += tag + edit.after
             this.skipTo(tokenEnd)
@@ -350,8 +354,13 @@ export class XmlRewriter {
             this.checkFull()
             return
         }
-        this.output += tag + edit.after
         this.skipTo(tokenEnd)
+        if (selfClosing) {
+            this.deferredTag = tag
+            this.deferredAfter = edit.after
+            return
+        }
+        this.output += tag + edit.after
         this.checkFull()
     }
 
@@ -364,13 +373,30 @@ export class XmlRewriter {
         const edit = this.edit
         edit.reset(false)
         this.handler.close?.(name, edit)
-        if (edit.before === '' && edit.after === '') return
+        this.events.wantsText = this.handler.wantsText === true
+        const deferred = this.deferredTag
+        const deferredAfter = this.deferredAfter
+        this.deferredTag = undefined
+        this.deferredAfter = ''
+        if (edit.before === '' && edit.after === '' && deferred === undefined) return
         const tokenStart = this.scanner.tokenStart
         const tokenEnd = this.scanner.tokenEnd
-        if (edit.before !== '') {
-            if (tokenStart - this.windowStart < this.cursor) throw new XlsxReadError('BAD_VALUE', 'Cannot insert before the tag of an empty element that the handler already wrote')
+        if (deferred !== undefined) {
+            if (edit.before === '') {
+                this.output += deferred + deferredAfter
+            } else {
+                this.output += deferred.substring(0, deferred.length - 2) + '>' + deferredAfter + edit.before + `</${qualifiedNameOf(deferred)}>`
+            }
+        } else if (edit.before !== '') {
             this.copyTo(tokenStart)
-            this.output += edit.before
+            const selfClosing = this.window.charCodeAt(tokenStart - this.windowStart + 1) !== SLASH
+            if (selfClosing) {
+                const tag = this.window.substring(tokenStart - this.windowStart, tokenEnd - this.windowStart)
+                this.output += tag.substring(0, tag.length - 2) + '>' + edit.before + `</${qualifiedNameOf(tag)}>`
+                this.skipTo(tokenEnd)
+            } else {
+                this.output += edit.before
+            }
         }
         if (edit.after !== '') {
             this.copyTo(tokenEnd)
@@ -384,7 +410,6 @@ export class XmlRewriter {
         const tokenEnd = this.scanner.tokenEnd
         const mode = this.mode
         this.mode = MODE_NONE
-        this.events.wantsText = this.handler.wantsText === true
         if (mode === MODE_DROP) {
             this.skipTo(tokenEnd)
         } else {
@@ -394,6 +419,7 @@ export class XmlRewriter {
             const edit = this.edit
             edit.reset(false)
             this.handler.close?.(name, edit)
+            this.events.wantsText = this.handler.wantsText === true
             if (this.selfClosing) {
                 this.output += edit.before + `</${this.qualifiedName}>` + edit.after
             } else {

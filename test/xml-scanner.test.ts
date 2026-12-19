@@ -191,3 +191,22 @@ test('a lone or reversed surrogate reference fails', () => {
         assert.throws(() => scanner.write(`<a>${text}</a>`), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_XML', text)
     }
 })
+
+test('get returns the unprefixed attribute before a prefixed one with the same local name', () => {
+    const seen: (string | undefined)[] = []
+    const handler: XmlHandler = {
+        wantsText: false,
+        open(_name, attributes) { seen.push(attributes.get('r'), attributes.get('id')) },
+        text() {},
+        close() {}
+    }
+    new XmlScanner(handler, 'a.xml').write('<c x:r="A1" r="B2" r:id="rId1" id="own"/><c x:r="A1"/><c r="B2"/><c a="1"/>')
+    assert.deepEqual(seen, ['B2', 'own', 'A1', undefined, 'B2', undefined, undefined, undefined])
+})
+
+test('get keeps the old result for attributes without prefixes', () => {
+    const attributes: string[] = []
+    const handler: XmlHandler = { wantsText: false, open(_name, found) { attributes.push(found.get('r') ?? '-', found.get('t') ?? '-') }, text() {}, close() {} }
+    new XmlScanner(handler, 'a.xml').write('<c r="A1" t="s"><v/></c><c r="A2"/>')
+    assert.deepEqual(attributes, ['A1', 's', '-', '-', 'A2', '-'])
+})

@@ -170,7 +170,7 @@ test('the handler gets no close for a dropped element, and two content edits are
     const closed: string[] = []
     await run('<a><x><y/></x></a>', { open(name, _attributes, edit) { if (name === 'x') edit.drop() }, close(name) { closed.push(name) } })
     assert.deepEqual(closed, ['a'])
-    const refused = (error: unknown): boolean => error instanceof XlsxReadError && error.code === 'BAD_VALUE'
+    const refused = (error: unknown): boolean => error instanceof Error && !(error instanceof XlsxReadError)
     await assert.rejects(run('<a><x/></a>', { open(_name, _attributes, edit) { edit.replaceContent('1'); edit.drop() } }), refused)
     await assert.rejects(run('<a><x/></a>', { open(_name, _attributes, edit) { edit.drop(); edit.transformContent(text => text) } }), refused)
     await assert.rejects(run('<a><x/></a>', { close(_name, edit) { edit.setAttribute('a', 'b') } }), refused)
@@ -235,4 +235,91 @@ test('a multi-byte character split across chunks inside an edited tag stays whol
     for (const size of [1, 2, 3, 4, 5]) {
         assert.equal(await run(xml, handler, size), '<a t="日本語" u="é😀" n="日本">ü日</a>', `size ${size}`)
     }
+})
+
+test('wantsText set in open works when the handler also edits the tag', async () => {
+    for (const size of [1, 3, 1 << 20]) {
+        const texts: string[] = []
+        const handler: XmlRewriteHandler = {
+            wantsText: false,
+            open(name, _attributes, edit) {
+                if (name !== 'n') return
+                edit.setAttribute('k', '2')
+                this.wantsText = true
+            },
+            close() { this.wantsText = false },
+            text(text) { texts.push(text) }
+        }
+        assert.equal(await run('<n k="1">hello</n><m>no</m>', handler, size), '<n k="2">hello</n><m>no</m>', `size ${size}`)
+        assert.deepEqual(texts, ['hello'], `size ${size}`)
+        const around: string[] = []
+        const withInsert: XmlRewriteHandler = {
+            open(name, _attributes, edit) { if (name === 'n') { edit.insertBefore('<b/>'); this.wantsText = true } },
+            close() { this.wantsText = false },
+            text(text) { around.push(text) }
+        }
+        await run('<n>hello</n><m>no</m>', withInsert, size)
+        assert.deepEqual(around, ['hello'], `size ${size}`)
+    }
+})
+
+test('wantsText cleared in close stops the next text', async () => {
+    for (const size of [1, 3, 1 << 20]) {
+        const texts: string[] = []
+        const handler: XmlRewriteHandler = {
+            wantsText: true,
+            close(name, edit) {
+                if (name === 'a') { this.wantsText = false; edit.insertAfter('<z/>') }
+            },
+            text(text) { texts.push(text) }
+        }
+        assert.equal(await run('<r><a>one</a>two<b>three</b></r>', handler, size), '<r><a>one</a><z/>two<b>three</b></r>', `size ${size}`)
+        assert.deepEqual(texts, ['one'], `size ${size}`)
+        const plain: string[] = []
+        await run('<r><a>one</a>two</r>', { wantsText: true, close(name) { if (name === 'a') this.wantsText = false }, text(text) { plain.push(text) } }, size)
+        assert.deepEqual(plain, ['one'], `size ${size}`)
+    }
+})
+
+test('insertBefore in close gives the same result for an empty element in both forms', async () => {
+    const handler: XmlRewriteHandler = { close(name, edit) { if (name === 'sheetData') edit.insertBefore('<row/>') } }
+    for (const size of [1, 3, 1 << 20]) {
+        assert.equal(await run('<w><sheetData/></w>', handler, size), '<w><sheetData><row/></sheetData></w>', `self ${size}`)
+        assert.equal(await run('<w><sheetData></sheetData></w>', handler, size), '<w><sheetData><row/></sheetData></w>', `pair ${size}`)
+        assert.equal(await run('<w><x:sheetData a="1" /></w>', handler, size), '<w><x:sheetData a="1" ><row/></x:sheetData></w>', `prefix ${size}`)
+        assert.equal(await run('<w><sheetData a="1" /></w>', handler, size), '<w><sheetData a="1" ><row/></sheetData></w>', `attribute ${size}`)
+        assert.equal(await run('<w><sheetData><c/></sheetData></w>', handler, size), '<w><sheetData><c/><row/></sheetData></w>', `content ${size}`)
+    }
+})
+
+test('an edited empty element with insertBefore in close expands, and keeps both insertAfter parts', async () => {
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) { if (name === 's') { edit.setAttribute('k', '2'); edit.insertBefore('<o1/>'); edit.insertAfter('<a1/>') } },
+        close(name, edit) { if (name === 's') { edit.insertBefore('<b2/>'); edit.insertAfter('<a2/>') } }
+    }
+    const noBefore: XmlRewriteHandler = {
+        open: handler.open,
+        close(name, edit) { if (name === 's') edit.insertAfter('<a2/>') }
+    }
+    for (const size of [1, 3, 1 << 20]) {
+        assert.equal(await run('<w><s k="1"/></w>', handler, size), '<w><o1/><s k="2"><a1/><b2/></s><a2/></w>', `size ${size}`)
+        assert.equal(await run('<w><s k="1"/></w>', noBefore, size), '<w><o1/><s k="2"/><a1/><a2/></w>', `size ${size}`)
+        assert.equal(await run('<w><s k="1"></s></w>', handler, size), '<w><o1/><s k="2"><a1/><b2/></s><a2/></w>', `size ${size}`)
+    }
+})
+
+test('an unprefixed attribute wins over a prefixed one with the same local name', async () => {
+    const seen: (string | undefined)[] = []
+    const handler: XmlRewriteHandler = {
+        open(name, attributes, edit) {
+            if (name !== 'c') return
+            seen.push(attributes.get('r'))
+            edit.setAttribute('r', 'Z9')
+        }
+    }
+    assert.equal(await run('<c x:r="A1" r="B2"/>', handler), '<c x:r="A1" r="Z9"/>')
+    assert.equal(await run('<c r="B2" x:r="A1"/>', handler), '<c r="Z9" x:r="A1"/>')
+    assert.equal(await run('<c x:r="A1"/>', handler), '<c x:r="Z9"/>')
+    assert.deepEqual(seen, ['B2', 'B2', 'A1'])
+    assert.equal(await run('<c x:r="A1" r="B2"/>', { open(name, _attributes, edit) { if (name === 'c') edit.removeAttribute('r') } }), '<c x:r="A1"/>')
 })

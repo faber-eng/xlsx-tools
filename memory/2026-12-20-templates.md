@@ -72,3 +72,12 @@ Fuzz these cases:
 - 19,990 extra parts take 5.7 seconds to copy on Windows, because each raw copy opens its own file stream. The live heap is 23 MB. We did not change this.
 - The 1,000,000 row test takes about 7 seconds, so it is always on.
 - Examples compare `definedNames` too. A wrong `_fill_<n>` fails the check.
+
+## Decisions of the low findings
+
+- A cached value before the formula (`<c t="str"><v>old</v><f>B5</f></c>`): the rewriter keeps the cell tag back through the `<v>` start and end tags (`keepHeld`). When the `<f>` comes, it drops the text between the cell tag and the formula (`dropHeld`) and removes the `t` attribute. The rewriter throws `LIMIT` when the kept text is more than 4 MiB.
+- A data table cell on a rewritten sheet loses its cached value like other formula cells. The other cells of the data table range have no `<f>`, so they keep their values.
+- A chartex part that names the sheet of an area is always `UNSUPPORTED_FEATURE`, also when its range does not move. The library cannot drop the cached values of this part type.
+- The scan reads names `_fill_` with up to 15 digits. The writer gives `LIMIT` when a new name would need a number of 1e15 or more.
+- `remainingRows` is exact after the first write. Before it, it is `maxRows` when the library does not know the areas.
+- A `hyperlinks` element with no remaining child is also dropped when the writer adds a new `mergeCells` element. The rewriter can pause before a tag and drop it.

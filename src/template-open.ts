@@ -562,10 +562,10 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
             if (entry === undefined) continue
             const scan = new FormulaTextScan(new Set(['f']), hypothetical, -1, entry.name, areaSheetKeys)
             await scanPart(archive, entry.name, registry, scan)
-            if (!scan.affected && (!scan.mentions || type === CHART_EX_TYPE)) continue
-            if (type === CHART_EX_TYPE) {
-                throw new TemplateError('UNSUPPORTED_FEATURE', `The chart ${entry.name} is a newer chart type (waterfall, histogram, funnel, map and others) that reads the sheet of an area. The library cannot move its ranges. Fix: remove the chart or use a column, bar, line or pie chart.`)
+            if (type === CHART_EX_TYPE && (scan.affected || scan.mentions)) {
+                throw new TemplateError('UNSUPPORTED_FEATURE', `The chart ${entry.name} is a newer chart type (waterfall, histogram, funnel, map and others) that reads the sheet of an area. The library cannot move its ranges or drop its cached values. Fix: remove the chart or use a column, bar, line or pie chart.`)
             }
+            if (!scan.affected && !scan.mentions) continue
             candidateParts.set(entry.name.toLowerCase(), 'chart')
         } else if (type === PIVOT_CACHE_TYPE) {
             const entry = archive.find(part)

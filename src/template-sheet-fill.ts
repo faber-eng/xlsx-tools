@@ -91,6 +91,7 @@ export class SheetFill implements XmlRewriteHandler {
     private movedRows = false
     private cellColumn = 0
     private inFormulaCell = false
+    private cellHeld = false
     private readonly shared: SharedFormulaTable
     private lastRow = 0
     private inSparkline = false
@@ -132,13 +133,15 @@ export class SheetFill implements XmlRewriteHandler {
     open(name: string, attributes: XmlAttributes, edit: XmlTagEdit): void {
         if (this.inSheetData) {
             switch (name) {
-                case 'row': this.openRow(attributes, edit); return
+                case 'row': this.cellHeld = false; this.openRow(attributes, edit); return
                 case 'c': this.openCell(attributes, edit); return
                 case 'f': this.openCellFormula(attributes, edit); return
                 case 'v':
                     if (this.inFormulaCell) edit.drop()
+                    else if (this.cellHeld) edit.keepHeld()
                     return
             }
+            this.cellHeld = false
             return
         }
         if (name === 'sheetData') {
@@ -161,6 +164,8 @@ export class SheetFill implements XmlRewriteHandler {
 
     close(name: string, _edit: XmlTagEdit): void {
         if (this.inSheetData) {
+            if (name === 'v' && this.cellHeld) _edit.keepHeld()
+            else if (name !== 'v') this.cellHeld = false
             if (name === 'row') {
                 this.closeRow()
             } else if (name === 'sheetData') {
@@ -225,6 +230,7 @@ export class SheetFill implements XmlRewriteHandler {
         if (reference !== undefined && parseCellPosition(reference)) this.cellColumn = cellPosition.column
         else this.cellColumn++
         this.inFormulaCell = false
+        this.cellHeld = false
         const markers = this.options.markers
         if (markers !== undefined) {
             const marker = markers.get(this.row * 16385 + this.cellColumn)
@@ -235,14 +241,19 @@ export class SheetFill implements XmlRewriteHandler {
             }
         }
         if (this.rowShift !== 0 && reference !== undefined) edit.setAttribute('r', `${columnName(this.cellColumn - 1)}${this.row + this.rowShift}`)
-        if (CACHED_VALUE_TYPES.has(attributes.get('t') ?? '')) edit.holdForChild()
+        if (CACHED_VALUE_TYPES.has(attributes.get('t') ?? '')) {
+            edit.holdForChild()
+            this.cellHeld = true
+        }
     }
 
     private openCellFormula(attributes: XmlAttributes, edit: XmlTagEdit): void {
         const type = attributes.get('t')
-        if (type === 'dataTable') return
         this.inFormulaCell = true
+        this.cellHeld = false
         edit.removeHeldAttribute('t')
+        edit.dropHeld()
+        if (type === 'dataTable') return
         const row = this.row
         const column = this.cellColumn
         const index = type === 'shared' ? Number(attributes.get('si') ?? -1) : -1
@@ -275,7 +286,8 @@ export class SheetFill implements XmlRewriteHandler {
             edit.transformContent(text => text.length === 0 ? text : options.moveFormula(text, `rule or validation on the sheet "${options.sheetName}"${this.ruleRange}`, rule), MAX_FORMULA_CHARS + 1)
             return
         }
-        if (name === 'hyperlinks' && this.isAreaSheet && this.afterData && !this.needsNewMergeCells() && this.allHyperlinksGone()) {
+        if (name === 'hyperlinks' && this.isAreaSheet && this.afterData && this.allHyperlinksGone()) {
+            if (this.needsNewMergeCells()) this.insertMergeCells(edit)
             edit.drop()
             return
         }

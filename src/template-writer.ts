@@ -109,7 +109,7 @@ export interface TemplateWriter {
     abort(error?: Error): Promise<void>
     /** The number of rows in the target sheet up to the last row that you wrote. */
     readonly rowCount: number
-    /** The number of rows that the target sheet can still hold. */
+    /** The number of rows that the target sheet can still hold. It is exact after the first write. Before that, it is `maxRows` when the areas are not known yet. */
     readonly remainingRows: number
 }
 
@@ -169,7 +169,6 @@ function hasPlainAreaNextToNamedAreas(choices: readonly AreaChoice[]): boolean {
     return plain && named
 }
 
-/** The rows of one area. Each area keeps its own layout, merges and row count, so that several areas can share one writer. */
 /**
  * Finds the property of a row object for each column key. An exact name comes first. A table area also accepts a name that differs only in case
  * when one column of the area has that name. The lookup remembers the name that matched, so a row costs one property test for each column.
@@ -214,6 +213,7 @@ class KeyLookup {
     }
 }
 
+/** The rows of one area. Each area keeps its own layout, merges and row count, so that several areas can share one writer. */
 class AreaFill {
     readonly layout: TableLayout
     readonly merges = new MergeList()

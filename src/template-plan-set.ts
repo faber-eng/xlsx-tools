@@ -46,6 +46,8 @@ export function threeDRule(sheets: readonly { name: string }[], targetName: stri
     }
 }
 
+const MAX_HIDDEN_NAME_NUMBER = 1e15
+
 /** The hidden defined names `_fill_<n>` of one fill. Each name stands for one absolute reference of the template. The writer defines the names after the last area is complete. */
 export class HiddenNames {
     private readonly known = new Map<string, string>()
@@ -58,6 +60,9 @@ export class HiddenNames {
         if (known !== undefined) return known
         if (this.definitions.length >= MAX_HIDDEN_NAMES) {
             throw new XlsxReadError('LIMIT', `The template needs more than ${MAX_HIDDEN_NAMES} hidden names for formulas that refer to the rows of the areas`)
+        }
+        if (this.next >= MAX_HIDDEN_NAME_NUMBER) {
+            throw new XlsxReadError('LIMIT', `The template has a name _fill_<n> with a number so large that the library cannot make a new hidden name (the limit is ${MAX_HIDDEN_NAME_NUMBER - 1})`)
         }
         const name = `_fill_${this.next++}`
         this.known.set(reference, name)

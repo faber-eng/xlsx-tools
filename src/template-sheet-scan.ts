@@ -115,6 +115,7 @@ export class WorksheetScan implements XmlHandler {
     private formulaRef: string | undefined
     private formulaIndex = -1
     private hasFormula = false
+    private valueSeen = false
     private inSparkline = false
     private ruleRange = ''
 
@@ -136,7 +137,10 @@ export class WorksheetScan implements XmlHandler {
             case 'row': this.openRow(attributes); break
             case 'c': this.openCell(attributes); break
             case 'v':
-                if (this.inCell) this.startText('v')
+                if (this.inCell) {
+                    this.valueSeen = true
+                    this.startText('v')
+                }
                 break
             case 'is': this.inInline = true; break
             case 'rPh': this.phonetic++; break
@@ -332,6 +336,7 @@ export class WorksheetScan implements XmlHandler {
         this.value = ''
         this.inlineText = ''
         this.hasFormula = false
+        this.valueSeen = false
         this.formula = undefined
         this.formulaType = undefined
         this.formulaRef = undefined
@@ -343,6 +348,10 @@ export class WorksheetScan implements XmlHandler {
     }
 
     private openFormula(attributes: XmlAttributes): void {
+        if (this.valueSeen) {
+            throw new XlsxReadError('BAD_XML',
+                `Cell ${columnName(this.column - 1)}${this.row} on the sheet "${this.options.sheetName}" has its value before its formula. Excel writes the formula first. Save the template again in Excel.`)
+        }
         this.hasFormula = true
         this.result.hasFormula = true
         this.formulaType = attributes.get('t')

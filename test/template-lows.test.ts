@@ -40,20 +40,25 @@ async function fill(source: Buffer, write: (writer: Writer) => Promise<void>): P
     }
 }
 
-test('a cached value before the formula is dropped with its type, also with text and comments between', async () => {
-    const rows = `<row r="1"><c r="A1" t="str"><v>old</v><f>B5</f></c>`
-        + `<c r="B1" t="str"> <v>old</v> <!-- note --> <f>B5</f></c>`
-        + `<c r="C1" t="b"><v>1</v><f>1=1</f><v>1</v></c>`
+test('a cell with its value before the formula is refused at open, with or without a type', async () => {
+    for (const attribute of ['', ' t="str"', ' t="b"']) {
+        const rows = `<row r="5">${inline('A5', '{{a}}')}</row><row r="6"><c r="B6"${attribute}><v>9</v><f>B5</f></c></row>`
+        await assert.rejects(openTemplate(workbook(rows), { area: { sheet: 'Data', cell: 'A5' } }),
+            (error: XlsxReadError) => error.code === 'BAD_XML' && error.message.includes('Cell B6') && error.message.includes('Data'), attribute)
+    }
+})
+
+test('a cell with the formula before the value passes, and a value without a formula keeps its type', async () => {
+    const rows = `<row r="1"><c r="A1" t="str"><f>B5</f><v>old</v></c>`
+        + `<c r="C1" t="b"><f>1=1</f><v>1</v></c>`
         + `<c r="D1" t="str"><v>keep</v></c><c r="E1" t="str"><v>old</v><is><t>x</t></is></c></row>`
         + `<row r="5">${inline('A5', '{{a}}')}</row>`
     const files = await fill(workbook(rows), async writer => { await writer.writeObjects([{ a: 1 }, { a: 2 }]) })
     const sheet = files['xl/worksheets/sheet1.xml']
     assert.ok(sheet.includes('<c r="A1"><f>B5</f></c>'), sheet)
-    assert.ok(sheet.includes('<c r="B1"><f>B5</f></c>'), sheet)
     assert.ok(sheet.includes('<c r="C1"><f>1=1</f></c>'), sheet)
     assert.ok(sheet.includes('<c r="D1" t="str"><v>keep</v></c>'), sheet)
     assert.ok(sheet.includes('<c r="E1" t="str"><v>old</v><is>'), sheet)
-    assert.ok(!sheet.includes('<v>old</v><f>'))
 })
 
 test('a chartex part that names the sheet of an area is refused also when its range does not move', async () => {

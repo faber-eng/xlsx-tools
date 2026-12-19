@@ -76,6 +76,7 @@ Fuzz these cases:
 ## Decisions of the low findings
 
 - A cached value before the formula (`<c t="str"><v>old</v><f>B5</f></c>`): the rewriter keeps the cell tag back through the `<v>` start and end tags (`keepHeld`). When the `<f>` comes, it drops the text between the cell tag and the formula (`dropHeld`) and removes the `t` attribute. The rewriter throws `LIMIT` when the kept text is more than 4 MiB.
+- `openTemplate` refuses a cell that has its `<v>` before its `<f>` with `BAD_XML` (the cell and the sheet are in the message), with or without a `t` attribute. The schema puts the formula first. The scan only sets a flag for each cell. The rewriter still holds the tag back (`keepHeld`), but a template that opens never needs it.
 - A data table cell on a rewritten sheet loses its cached value like other formula cells. The other cells of the data table range have no `<f>`, so they keep their values.
 - A chartex part that names the sheet of an area is always `UNSUPPORTED_FEATURE`, also when its range does not move. The library cannot drop the cached values of this part type.
 - The scan reads names `_fill_` with up to 15 digits. The writer gives `LIMIT` when a new name would need a number of 1e15 or more.

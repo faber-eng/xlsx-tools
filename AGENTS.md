@@ -80,6 +80,13 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/read-styles.ts` | One byte for each cell style: is it a date. |
 | `src/array-areas.ts` | The array range rules (top left cell, size, no overlap, no formula inside) for the writer and the readers. One number for each column. |
 | `src/formula-references.ts` | The formula tokenizer: finds each A1 reference, shifts a shared formula to its cell, converts R1C1 to A1, counts the bytes of a compiled formula. `insertRows` moves the references for the rows that a template inserts. |
+| `src/template-open.ts` | `openTemplate` steps: reads the package once (`buildTemplateBase`), finds the areas from the markers and `values` (`deriveAreas`), scans the area sheets and the other parts (`analyzeAreas`), and refuses active content. |
+| `src/template-plan.ts` | The types of a template plan (markers, areas, candidate parts) and the limits. |
+| `src/template-plan-set.ts` | `PlanSet`: one `RowInsertPlan` pair for each area sheet, with the hidden names (`_fill_<n>`) for references that depend on rows that are not written yet. |
+| `src/template-sheet-scan.ts`, `src/template-package-scan.ts` | The read-only scans of the sheet XML and of the other parts. They collect the markers, the area rows and every feature that the library refuses. |
+| `src/template-sheet-fill.ts` | `SheetFill`: streams the sheet XML, pauses at each area row, and moves the rows below. |
+| `src/template-parts.ts`, `src/template-refs.ts` | The rewrite of the other parts (workbook, content types, styles, tables, charts, drawings, other sheets) and the reference helpers. |
+| `src/template-writer.ts`, `src/template-output.ts`, `src/template-error.ts` | `openTemplate`, `XlsxTemplate`, `TemplateWriter`, the area writers, the zip output and `TemplateError`. |
 | `src/object-values.ts` | `FormulaValue`, `LinkValue`, `ImageValue` and the helpers `formula`, `link` and `image`. The reader gives a `FormulaValue` with `formulas: true`. |
 | `src/read-values.ts` | Date formats, serial numbers, `_xHHHH_` escapes. |
 | `src/xlsx-read-error.ts` | `XlsxReadError` and its codes. |
@@ -120,6 +127,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 - `test/convert-*.test.ts` test the conversions. `convert-memory.test.ts` runs 200,000 rows each way with a 48 MB heap. It also stops the destination for 400 ms. `convert-cli.test.ts` compiles `cli.ts` and runs it, also with a closed reader (EPIPE).
 - `test/zip-writer.test.ts` tests the zip writer: CRC-32 values, round trips with `src/zip-reader.ts` and `fflate` (a `devDependency`, used by many tests to unzip), UTF-8 names, empty entries, and the Zip64 records. `test/html-rows.test.ts` tests the HTML input of the writer.
 - `test/xml-rewriter.test.ts` tests the rewriter with many block sizes. `test/zip-raw.test.ts` tests the raw copy of zip entries and the zip checks of a template. `test/formula-insert-rows.test.ts` tests `insertRows` against an independent oracle and the corpus `test/formula-insert-rows-corpus.json`.
+- `test/template-fill.test.ts` tests one area, `test/template-areas.test.ts` tests areas, hidden names and active content. `test/template-memory.test.ts` writes 200,000 rows with a 48 MB heap, also into two areas. `test/support/build-template.ts` makes the test templates with the library writer. The Excel oracle is in `xlsx-tools-infra/excel-check/template-oracle`.
 - `test/charts.test.ts` and `test/chart-security.test.ts` test the chart XML, the ranges, the limits and the temporary files. `test/chart-memory.test.ts` writes 1,000,000 rows with 4 charts with a 48 MB heap. `test/excel/make-chart-fixtures.ts` and `test/excel/check-charts.ps1` open every chart type in Excel and check the fix log, `ChartType` and the point count. They need Excel and do not run with `npm test`.
 - The layout test splits the same rows into batches of different sizes. The output must be the same for all sizes.
 

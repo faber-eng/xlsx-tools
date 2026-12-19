@@ -13,6 +13,7 @@ Write, read and convert Excel files in Node.js and Bun, with flat memory for any
 | Write | Makes `.xlsx` files from HTML tables, rows or objects. It writes one row batch at a time with flat memory. | `createXlsxWriter`, `convert` |
 | Read | Reads `.xlsx`, `.xls`, and the HTML, XML and text files with an `.xls` name, also in Shift_JIS, GBK, Big5, EUC-KR, ISO-8859-2, ISO-8859-15, KOI8-R and other encodings. It gives one row at a time. | `readRows`, `readObjects`, `openWorkbook` |
 | Convert | Streams a workbook file to CSV, JSON or NDJSON. Streams CSV or JSON to `.xlsx`. Copies one sheet of any workbook file to `.xlsx`. | `xlsxToCsv`, `xlsxToJson`, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx` |
+| Fill a template | Opens a styled `.xlsx` or `.xltx` file with `{{key}}` cells, writes your rows into the marked row, and keeps everything else. The rows below move down, and the formulas, charts and tables follow. | `openTemplate` |
 | Write CSV | Streams rows to a CSV file or a `Writable` with flat memory. It follows RFC 4180, writes the UTF-8 byte order mark and guards against CSV injection. | `createCsvWriter` |
 | Command line | Converts files and lists the sheets of a file in a terminal. You write no code. | `xlsx-tools convert`, `xlsx-tools sheets` |
 
@@ -105,6 +106,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Dropdown lists | Yes, items or a formula | No | 255 characters of items, or `listFormula`. | [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists) |
 | Pictures | PNG, JPEG, GIF | Ignored | In a cell or on the sheet. 16 MiB for each picture. 100,000 in each workbook. | [Pictures](#pictures) |
 | Charts | Column, bar, line, pie | Ignored | 255 series. 64 charts on a sheet. No cached values. | [Charts](#charts) |
+| Templates | Fill a marked row of a styled file, single values, several areas, totals above the rows | No | Charts, pictures, tables and formulas stay. 200,000 rows with a 48 MB heap. | [Fill a template](#fill-a-template) |
 | Many sheets | Yes, any tab order, also hidden sheets (`state`) | Yes, by name or index, with `state` | You write one sheet at a time. | [More than one sheet](#more-than-one-sheet) |
 | Sheet layout | Freeze rows, filter buttons, column widths, wrap, row height | No | The writer calculates widths from the first 1,000 rows. | [Sheet layout](#sheet-layout) |
 | Column width | Calculated from the content: wide characters count 2, the longest line, the text of the number format, the font size. A `colspan` cell does not count. `autoWidth: false` turns it off. `maxColumnWidth` sets the maximum. | No | 10 to 50 characters by default. Fixed widths always win. | [Column widths](#column-widths) |
@@ -676,6 +678,160 @@ The file has no cached chart values. Excel, LibreOffice and Google Sheets read t
 - A chart is one more zip entry. See [Limits](#limits).
 - This version has no percent stacked, area, scatter or doughnut charts. It has no second axis, axis limits, trend lines, 3D, colors for single points, charts on their own sheet or cached values.
 
+### Fill a template
+
+Use a template when a person or a designer owns the look of the file. The template has the logo, the header, the number formats, the formulas and the charts. Your program writes only the rows. The output is an `.xlsx` file. The library copies every part of the template that your rows do not change, and it does not hold the rows in memory.
+
+This is the layout of a template. The cells in `{{...}}` are markers.
+
+| Row | A | B | C | D |
+|---|---|---|---|---|
+| 1 | **Invoice** | | | |
+| 2 | Customer | `{{customer}}` | | |
+| 3 | **Grand total** | | | `=SUM(D6:D6)` |
+| 4 | | | | |
+| 5 | **Item** | **Quantity** | **Unit price** | **Line total** |
+| 6 | `{{item}}` | `{{quantity}}` | `{{price}}` | `=B6*C6` |
+| 7 | **Total** | `=SUM(B6:B6)` | | `=SUM(D6:D6)` |
+
+Row 2 has a single value. Row 6 is the area: the row that your program repeats. Row 7 is below the area. Row 3 is above the area and has a total of the area.
+
+```ts
+import { openTemplate } from '@faber-eng/xlsx-tools'
+
+const template = await openTemplate('invoice.xltx')
+const writer = template.createWriter('invoice.xlsx', { values: { customer: 'PT Maju' } })
+try {
+    for await (const batch of lineBatches()) await writer.writeObjects(batch)
+    await writer.end()
+} catch (error) {
+    await writer.abort(error as Error)
+    throw error
+} finally {
+    await template.close()
+}
+```
+
+`lineBatches()` is your function. It gives arrays of objects such as `{ item: 'Pump', quantity: 2, price: 150 }`. A key of an object goes to the column of the marker with the same key. The writer skips a key that is not in the template. A missing key gives an empty cell with the style of the template cell.
+
+After 1,000 lines, the file looks like this:
+
+| Row | What it holds |
+|---|---|
+| 2 | `PT Maju` in column B |
+| 3 | `Grand total` and `=SUM(_fill_1)` (the formula bar shows the name `_fill_1`, which stands for `D6:D1005`) |
+| 5 | The header |
+| 6 to 1005 | Your 1,000 lines. Each line has the style of row 6, and the formula `=B6*C6` becomes `=B7*C7`, `=B8*C8` and so on. |
+| 1006 | `Total`, `=SUM(B6:B1005)` and `=SUM(D6:D1005)`. This row was row 7 in the template. |
+
+One `openTemplate` call can serve many writers. Each `createWriter` makes one file. Call `template.close()` when you finish.
+
+#### Make your own template in Excel
+
+1. Make the sheet as you want it to look. Put the title, the header, the totals and the charts where you want them.
+2. Click the cell of the first column of the area. Type `{{item}}`, or the key of your data. Do the same in the other cells of the same row. Give each cell the style that your lines need: the number format, the borders, the fill.
+3. Add formulas in the same row when a column is a calculation, for example `=B6*C6`.
+4. Save the file as `.xlsx` or as `.xltx` (Excel Template). The output is always an `.xlsx` file.
+
+The rules for a marker:
+
+- The cell holds only the marker. `{{date}}` is a marker. `Date: {{date}}`, `{{ date }}` and `{{first}} {{last}}` are not markers. The library does not support a marker inside a text.
+- The key has 1 to 255 characters. It has no `{`, no `}` and no control character.
+- The marker is text. It can be a shared string, an inline string or a text result.
+- One key can be in more than one column of the area row. Each of these columns gets the value, with the style of its own cell. A formula such as `=B6` in the area row also repeats a value.
+- The markers of the area are in one row. If your template has no marker, `openTemplate` fails with `NO_AREA`.
+
+Without markers, name the area in the call: `openTemplate(file, { area: { table: 'Sales' } })` uses the first data row of the table `Sales`, and the table columns are the keys. `openTemplate(file, { area: { sheet: 'Data', cell: 'A5' } })` uses row 5, and you write rows by position with `writeRows`.
+
+#### Single values
+
+A `{{key}}` cell whose key is in the option `values` of `createWriter` is a single value. It can be on any sheet, above or below the area. The library writes the value with the style of the cell. A text, a number, a `Date` and a `boolean` work. `formula()` and `link()` work too.
+
+```ts
+template.createWriter(output, { values: { customer: 'PT Maju', date: new Date() } })
+```
+
+How the library picks the areas: a key that is in `values` is a single value. A key with an area name, `{{sales.amount}}`, belongs to the area `sales`. All other keys belong to the default area. A single value in the row of an area causes `BAD_AREA`. Markers that are not in `values` can be in more than one row. Then `createWriter` fails with `BAD_AREA`, and the message names the rows and the sheets. Give the single values in `values`, or write the area keys as `{{area.key}}`.
+
+A single value must have a value. If you give a key and its value is `undefined`, the library treats the key as an area key.
+
+#### Several areas
+
+Give each area a name with `{{name.key}}`. A plain `{{key}}` row is the area `default`.
+
+| Row | A | B |
+|---|---|---|
+| 3 | `{{sales.date}}` | `{{sales.amount}}` |
+| 4 | Sales total | `=SUM(B3:B3)` |
+| 8 | `{{costs.name}}` | `{{costs.amount}}` |
+| 9 | Costs total | `=SUM(B8:B8)` |
+
+```ts
+const writer = template.createWriter('report.xlsx')
+await writer.area('sales').writeObjects(sales)
+await writer.area('costs').writeObjects(costs)
+await writer.end()
+```
+
+- Fill the areas in the order of the sheets: first the tab order, then from the top to the bottom of each sheet. If you write to an earlier area after a later area, the writer fails with `AREA_ORDER`.
+- Each area moves everything below it. The rows of the area `costs` start at row 8 plus the extra rows of the area `sales`. The references follow.
+- An area that gets no rows has one empty row, the template row.
+- With one area, `writer.writeObjects` works as before. With more areas, it fails with `BAD_AREA`. Use `writer.area(name)`.
+- Areas on two sheets work. Areas side by side in the same rows do not work (`BAD_AREA`).
+- `template.areas` lists the areas (name, sheet, row, keys) when the markers alone decide them. It is empty when the areas depend on `values`.
+
+#### A total above the data
+
+The library writes the sheet from the top to the bottom. At that time it does not know how many rows you write. This is true for three kinds of formula:
+
+- a total above the area, such as `=SUM(D6:D6)` in row 3
+- a formula on an earlier sheet
+- a formula in the area row that refers to a row below the area, such as `=D6/$D$7`
+
+The library writes these formulas with hidden names.
+
+The library writes a hidden name in place of each reference that depends on the number of rows. It writes `=SUM(_fill_1)`. After the last area, it adds the definition to the workbook: `<definedName name="_fill_1" hidden="1">'Data'!$D$6:$D$1005</definedName>`. Excel and LibreOffice calculate the formula as a normal formula. The formula bar shows `=SUM(_fill_1)`. The name is hidden in the Name Manager.
+
+- A reference in the area row must have an absolute row (`$D$7`) when it refers to a row below the area. A relative reference such as `D7` would need a different name for each new row. The library refuses it with `UNSUPPORTED_FEATURE`, at `openTemplate` or, when the areas depend on `values`, at the first write.
+- A formula below the area, and in other parts (charts, tables, other sheets, defined names), has no hidden name. The library writes it after the rows, with the final numbers.
+- The library uses the names `_fill_1`, `_fill_2` and so on. A template that has names like this gets higher numbers. A file can have 65,536 hidden names. Equal references share one name.
+- The library does not write the results of formulas. Excel and LibreOffice calculate all formulas when a person opens the file. Excel then asks to save the file when the person closes it.
+
+#### What the library moves
+
+The area adds rows. The library edits only what these rows change:
+
+| Part | What happens |
+|---|---|
+| Rows and cells below the area | They move down. Their formulas follow. |
+| Formulas on all sheets, defined names, print areas | A reference to a row below the area moves. A range that holds the area row grows. |
+| Merged cells | They move. A merge in the area row repeats in each new row. |
+| Tables | The `ref` grows. The formulas of the columns follow. |
+| Conditional formats, data validations, filters, hyperlinks, row breaks | They move and grow with the area. |
+| Charts | The ranges grow. The library removes the cached values of a changed range. |
+| Pictures and charts below the area | They move down and keep their size. |
+| Everything else (themes, pictures, shared strings, other sheets) | The library copies the compressed bytes. It does not inflate them. |
+
+The library refuses a template when it cannot move something. So it never writes a file with a wrong reference. The error is `UNSUPPORTED_FEATURE`, and the message says what and where. These are the refused features:
+
+- a 3-D reference such as `SUM(Sheet1:Sheet3!A1)` that includes the sheet of an area
+- an array formula over more than one cell in the area row
+- a vertical merge that crosses the area row
+- a comment at or below the area
+- a sparkline at or below the area
+- a query table, and a pivot cache that reads a sheet with an area
+- an OLE object or a form control on the sheet of an area
+- a chart of a new type (waterfall, histogram, funnel, map) that reads the sheet of an area
+- an empty `<mergeCells/>` element on the sheet of an area
+
+Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A template with external links, OLE objects, form controls or data connections fails with `ACTIVE_CONTENT`. Such a file can read other files when a person opens the output. Pass `allowActiveContent: true` to `openTemplate` when you trust the template. The library then copies these parts as they are. The template can also fail with an `XlsxReadError`, for example for a file with a password or a file that is not an `.xlsx` file.
+
+A row with `header: true` throws an error. The header is in the template.
+
+#### Memory
+
+The memory does not grow with the number of rows. One test writes 200,000 rows into a template with a chart, a table, conditional formats, data validations and merged cells. The JavaScript heap limit is 48 MB. The peak of the heap is 24.4 MB, and the heap after a garbage collection stays at about 9 MB. A second test writes 100,000 rows into each of two areas, with the same limit. The library holds the template row, the list of hidden names, one block of rows and the small tables of the template. See the [limits](#limits).
+
 ### Write a CSV file
 
 `createCsvWriter` writes rows to a CSV file or to a `Writable`, for example an HTTP response. It writes each row at once, so memory stays flat for any number of rows.
@@ -1075,7 +1231,8 @@ The options and the exit codes are in [Command line options](#command-line-optio
 | `ReadStream`, `ToArrayOptions` | Type | The result of `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()`. It is async-iterable and has `toArray({ maxRows })`. | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | `xlsxToCsv`, `xlsxToJson`, `csvToXlsx`, `jsonToXlsx`, `xlsToXlsx` | Function | Convert files with streams. | [Convert files](#convert-files) |
 | `createCsvWriter` | Function | Makes a writer for one CSV file. It writes rows in parts. | [createCsvWriter](#createcsvwriteroutput-options) |
-| `XlsxReadError`, `ConvertError`, `ImageError`, `ChartError`, `SheetRowLimitError`, `WorkbookLimitError` | Class | The errors of the library. | [Errors](#errors) |
+| `openTemplate`, `XlsxTemplate`, `TemplateWriter`, `TemplateAreaWriter` | Function, class, type | Open a template and write rows into its marked area. | [openTemplate](#opentemplatesource-options) |
+| `XlsxReadError`, `ConvertError`, `ImageError`, `ChartError`, `TemplateError`, `SheetRowLimitError`, `WorkbookLimitError` | Class | The errors of the library. | [Errors](#errors) |
 | `EXCEL_MAX_ROWS` | Constant | 1,048,576, the number of rows in one sheet. | [Limits](#limits) |
 | `XlsxTools` (default export), `TableToXlsx` | Class | The class with the functions for small tables. `TableToXlsx` is the old name. | [Other ways to import](#other-ways-to-import) |
 
@@ -1278,6 +1435,48 @@ The methods:
 | `abort(error?)` | Stops the export. Removes the partial file, or destroys the stream with `error`. |
 | `rowCount` | The number of rows that the writer wrote so far. |
 
+### `openTemplate(source, options?)`
+
+Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` is a path, a `Buffer`, a `Uint8Array` or a `Readable`, as for `openWorkbook`. A `.xlsx` or `.xltx` file works. See [Fill a template](#fill-a-template) for a guide.
+
+| Option | Default | What it does |
+|---|---|---|
+| `maxSourceBytes` | 64 MiB | The largest source. A larger source fails with `LIMIT`. |
+| `maxUncompressedBytes` | 256 MiB | The most bytes that one pass over the template can inflate. Each fill has its own budget. |
+| `sheet` | all sheets | Only this sheet can hold an area. A `{{key}}` cell on another sheet is a single value. |
+| `area` | the `{{key}}` row | `{ table: 'Sales' }` or `{ sheet: 'Data', cell: 'A5' }`. With this option, the one area has this place, and every other `{{key}}` cell is a single value. |
+| `allowActiveContent` | `false` | Copy external links, OLE objects, form controls and data connections as they are. Without it, a template with such a part fails with `ACTIVE_CONTENT`. |
+
+`openTemplate` reads and checks everything that it can before an output exists. A bad template fails here, and no output file exists. When the areas depend on the option `values` of `createWriter`, the library cannot check the rows of the areas yet. It checks them at the first write, and the error comes from `writeRows`, `writeObjects`, `writeChunk` or `end`.
+
+**`XlsxTemplate`**
+
+| Member | What it does |
+|---|---|
+| `areas` | The areas that the markers decide, as `{ name, sheet, row, firstColumn, lastColumn, keys }`. It is empty when the areas depend on `values`. |
+| `area` | The first item of `areas`, or `undefined`. |
+| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync, and it opens the output at once. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. |
+| `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED` and removes its output. |
+
+The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers` and `dateTimeZone`.
+
+**`TemplateWriter`**
+
+| Member | What it does |
+|---|---|
+| `writeRows(rows)` | Writes `RowInput[]` into the only area. The cell at index `i` goes to column `firstColumn + i`. A `null` or `undefined` value keeps the cell of the template (its formula or constant). `colspan`, `rowspan` and `skipRows` work. A row with `header: true` throws. |
+| `writeObjects(objects)` | Writes objects into the only area. A key goes to the columns of its marker or table column. |
+| `writeChunk(html)` | Writes `<tr>` and `<td>` rows into the only area, by position. |
+| `area(name)` | Gives an object with `writeRows`, `writeObjects` and `writeChunk` for one area. It throws `NO_AREA` for an unknown name. |
+| `areaNames` | The names of the areas, in the order of the sheets. |
+| `end()` | Completes the file. Gives `{ rows, sheet, firstRow, lastRow, movedRows, areas }`. The first four fields describe the first area. `areas` has `{ name, sheet, rows, firstRow, lastRow }` for each area. `movedRows` is the number of rows that moved down. |
+| `abort(error?)` | Stops the fill, and removes the output file. |
+| `rowCount`, `remainingRows` | The rows of the sheet up to the last row that you wrote, and the rows that the sheet can still hold. |
+
+If a call fails, the writer aborts and removes the output file.
+
+**`TemplateError`** is a class with a `code`. See [Errors](#errors).
+
 ### Read options
 
 | Option | Default | Meaning |
@@ -1426,6 +1625,15 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `BAD_OPTION` | A wrong value, for example an unknown `type`, a text that is too long, or a color that is not `#RRGGBB`. | Fix the option. |
 | | `TOO_MANY_SERIES` | Too many series, or a pie chart without exactly one series. | Use fewer series. |
 | | `TOO_MANY_CHARTS` | Too many charts on a sheet or in a workbook. | Use fewer charts. |
+| **Template** (`TemplateError`) | | A rule of the template. A problem with the file itself is an `XlsxReadError` (`NOT_ZIP`, `BAD_ZIP`, `MISSING_PART`, `BAD_XML`, `LIMIT`, `UNSUPPORTED`, `CLOSED`). | |
+| | `NO_AREA` | The template has no `{{key}}` cell that is not a single value. Or the table or the sheet that you named does not exist. Also an unknown area name in `writer.area(name)`. | Type `{{key}}` in each column of one row, or name the area with the option `area`. The message lists the tables or the areas. |
+| | `BAD_AREA` | Markers that are not in `values` are in more than one row. Markers of one area are in more than one row. Two areas share a row. A single value is in the row of an area. A merge crosses the area row. You called `writeRows`, `writeObjects` or `writeChunk` on a template with more than one area. | Give the single values in `values`. Write the area keys as `{{area.key}}`. Put each area in its own rows. Use `writer.area(name)`. |
+| | `NO_KEYS` | `writeObjects` on an area that has no keys (a cell area, or a row of text). | Put `{{key}}` in the cells of the area row, name a table, or use `writeRows`. |
+| | `UNSUPPORTED_FEATURE` | A feature that the library cannot move when it adds rows. Also a 3-D reference over an area sheet. Also a relative reference to a row below the area in the area row. See [Fill a template](#fill-a-template). | Do what the message says. Remove the feature, use one reference for each sheet, or use an absolute reference. |
+| | `MACROS` | The template is `.xlsm` or `.xltm`, or it has a `vbaProject.bin` part. | Save the template as `.xlsx` or `.xltx` without macros. |
+| | `ACTIVE_CONTENT` | The template has external links, OLE objects, form controls or data connections. | Remove them. Or pass `allowActiveContent: true` when you trust the template. |
+| | `MISSING_VALUE` | A `{{key}}` cell outside the area has no value in `values`. `createWriter` throws it before it makes the output. | Pass the key in `values`, or remove the cell. |
+| | `AREA_ORDER` | You wrote to an earlier area after a later area. | Fill the areas in the order of the sheets. |
 | **Writer** | | | |
 | | `SheetRowLimitError` | More rows than the sheet holds. | Start a new sheet with `addSheet` before the limit. For the conversions, set `sheetOverflow: 'newSheet'`. |
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
@@ -1507,6 +1715,18 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Open tables | 16 levels | fixed | `LIMIT` |
 | `colspan`, `rowspan` | 1,000, 65,534 | fixed | The span stops. |
 | `ss:Parent` chain | 16 steps | fixed | |
+| **Templates** | | | |
+| Template source | 64 MiB | `maxSourceBytes` | `LIMIT` |
+| Inflated bytes in one pass (open, and each fill) | 256 MiB | `maxUncompressedBytes` | `LIMIT` |
+| `{{key}}` cells in the workbook | 16,384 | fixed | `LIMIT` |
+| Key of a marker | 255 characters | fixed | not a marker |
+| Areas | 64 | fixed | `LIMIT` |
+| Text in the area row (formulas, constants, keys) | 1,048,576 characters | fixed | `LIMIT` |
+| Cell styles of the template | 65,490 | fixed | `LIMIT` |
+| Hidden names for formulas that depend on the rows | 65,536 | fixed | `LIMIT` |
+| Formula text, also after the rows move | 8,192 | fixed | `LIMIT` |
+| Merged cells in each sheet, with the repeated merges | 1,048,576 | fixed | `WorkbookLimitError` |
+| Rows in the sheet with the areas | 1,048,576 | `maxRows` | `SheetRowLimitError` |
 | **Conversions** | | | |
 | CSV field | 32,767 characters | fixed | `FIELD_TOO_LONG` (also for an unclosed quote) |
 | CSV record | 16,384 fields, 33,554,432 characters | fixed | `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` |
@@ -1897,7 +2117,7 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Done: the writer, the reader for `.xlsx`, `.xls` and the HTML, XML and text files with an `.xls` name, the conversions, pictures, charts and formula reading. Done in 0.24: column width rules and text encodings for Japanese, Chinese, Korean and eastern European text. Next: templates, `.ods` files, and more sheet features, with the same flat memory, then a speed pass and 1.0.0. A small release comes after 0.24. ISO date text with a trailing `Z` becomes a UTC date with `types: true`, and `addSheet` gets a sheet state option (visible, hidden, veryHidden).
+Done: the writer, the reader for `.xlsx`, `.xls` and the HTML, XML and text files with an `.xls` name, the conversions, pictures, charts and formula reading. Done in 0.24: column width rules and text encodings for Japanese, Chinese, Korean and eastern European text. Done: templates (step 7). Next: `.ods` files, and more sheet features, with the same flat memory, then a speed pass and 1.0.0. A small release comes after 0.24. ISO date text with a trailing `Z` becomes a UTC date with `types: true`, and `addSheet` gets a sheet state option (visible, hidden, veryHidden).
 
 ```mermaid
 flowchart TB
@@ -1911,15 +2131,15 @@ flowchart TB
     end
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
-        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Fill templates"]
+        s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
         s7 --> s8["8. Read .ods"] --> s9["9. Protection, passwords,<br/>comments, conditional<br/>formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c finished
-    class s7,s8,s9,sp,s10 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7 finished
+    class s8,s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2

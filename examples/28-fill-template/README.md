@@ -1,6 +1,6 @@
 # 28: Fill a template
 
-This example fills an invoice template. The template has single values in the header, a row of line items, a total row under the lines, and a grand total above the lines. The program writes the lines. The library moves the total row down and keeps all formulas correct.
+This example fills an invoice template. The template has single values in the header and a row of line items. It has a total row under the lines and a grand total above the lines. The program writes the lines. The library moves the total row down. It keeps all formulas correct.
 
 ```sh
 npx ts-node examples/28-fill-template/index.ts

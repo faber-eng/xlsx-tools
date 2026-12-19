@@ -11,6 +11,14 @@ Each version has these sections when they apply:
 
 ## Unreleased
 
+### Added
+
+- `openTemplate` fills a template. A template is an `.xlsx` or `.xltx` file with `{{key}}` cells in one row. You write the rows with `writeRows`, `writeObjects` or `writeChunk`. The library keeps the style of the row, repeats its formulas, and moves everything below it. Charts, tables, merges, conditional formats and data validations follow. The memory stays flat.
+- A `{{key}}` cell with a key in the option `values` is a single value. A marker such as `{{sales.amount}}` belongs to the area `sales`. A template can have many areas. Use `writer.area(name)`. Fill the areas in the order of the sheets, or the writer fails with `AREA_ORDER`.
+- A formula above an area that refers to the area, for example a grand total, works. The library writes a hidden name (`_fill_1`) and defines it after the last row.
+- `TemplateError` has the codes `NO_AREA`, `BAD_AREA`, `NO_KEYS`, `UNSUPPORTED_FEATURE`, `MACROS`, `ACTIVE_CONTENT`, `MISSING_VALUE` and `AREA_ORDER`. A template with external links, OLE objects, form controls or data connections fails with `ACTIVE_CONTENT`. The option `allowActiveContent` copies them.
+- The example `examples/28-fill-template`.
+
 ### Fixed
 
 - The reader now uses the plain attribute when an element has the same attribute with and without a prefix, for example `r` and `x:r`. For relationship ids it uses the `r:id` attribute.

@@ -1,10 +1,11 @@
 import { StringDecoder } from 'string_decoder'
-import { MAX_FORMULA_CHARS, RowInsertPlan, checkFormulaLength } from './formula-references'
+import { MAX_FORMULA_CHARS, MAX_ROW, RowInsertPlan, checkFormulaLength } from './formula-references'
 import { SharedFormulaTable } from './shared-formula-table'
-import { MarkerCell } from './template-plan'
+import { MarkerCell, SharedMasterCell } from './template-plan'
 import { TemplateError } from './template-error'
 import { cellPosition, formatRange, movedBounds, movedRow, moveRangeList, parseCellPosition, parseRangeText } from './template-refs'
 import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
+import { XlsxReadError } from './xlsx-read-error'
 import { XML_OUTPUT_BUFFER_CHARS, XmlRewriteHandler, XmlRewriter, XmlTagEdit } from './xml-rewriter'
 import { XmlAttributes } from './xml-scanner'
 import { columnName } from './xml'
@@ -29,7 +30,17 @@ export interface SheetFillArea {
     exists: boolean
     /** The last row number before the area row that has an element, or 0. Used when the area row has no element. */
     previousRow: number
+    /** The shared formulas that start in the area row. The row leaves the output, so the cells below need these masters. */
+    sharedMasters: SharedMasterCell[]
 }
+
+/** The start tag of a row, split around the row number. */
+export interface RowTagParts {
+    prefix: string
+    suffix: string
+}
+
+const MISSING_ROW_TAG: RowTagParts = { prefix: '<row r="', suffix: '">' }
 
 export interface SheetFillOptions {
     sheetName: string
@@ -38,7 +49,12 @@ export interface SheetFillOptions {
     /** The plan of this sheet. It must hold the extra rows of every area that the handler passed. */
     getPlan: () => RowInsertPlan | undefined
     /** Applies the rows of all areas to the formula of one cell or element of this sheet. */
-    moveFormula: (text: string, where: string) => string
+    moveFormula: (text: string, where: string, rule?: boolean) => string
+    /** The most characters that the unsharing of shared formulas may add to this sheet. */
+    maxExpandedChars: number
+    /** The first rows of the merges and of the validations that lie below the last row of the template. Only they can leave the sheet when rows move down. */
+    farMerges: number[]
+    farValidations: number[]
     /** The `{{key}}` cells of this sheet that need a value, by `row * 16385 + column` of the template. */
     markers: Map<number, MarkerCell> | undefined
     markerXml: (marker: MarkerCell, row: number) => string
@@ -58,24 +74,28 @@ export interface SheetFillOptions {
 export class SheetFill implements XmlRewriteHandler {
     wantsText = false
     rewriter: XmlRewriter | undefined
-    private readonly reachedTags: string[] = []
+    private readonly reachedTags: RowTagParts[] = []
     private nextArea = 0
     private action: ((emit: WriteText) => Promise<void>) | undefined
     private inSheetData = false
     private afterData = false
     private inRowBreaks = false
     private mergeCellsSeen = false
+    private ruleRange = ''
     private row = 0
     private rowShift = 0
     private movedRows = false
     private cellColumn = 0
-    private readonly shared = new SharedFormulaTable()
+    private readonly shared: SharedFormulaTable
     private lastRow = 0
+    private inSparkline = false
 
-    constructor(private readonly options: SheetFillOptions) {}
+    constructor(private readonly options: SheetFillOptions) {
+        this.shared = new SharedFormulaTable(options.maxExpandedChars, options.sheetName)
+    }
 
-    /** The start tag of the area row (or an empty text when the row has no element) of the next area that the handler reached, or `undefined`. */
-    consumeAreaReached(): string | undefined {
+    /** The start tag of the area row (a plain row tag when the row has no element) of the next area that the handler reached, or `undefined`. */
+    consumeAreaReached(): RowTagParts | undefined {
         return this.reachedTags.shift()
     }
 
@@ -89,7 +109,7 @@ export class SheetFill implements XmlRewriteHandler {
         if (this.rewriter !== undefined) this.rewriter.events.pauseRequested = true
     }
 
-    private reachArea(tag: string): void {
+    private reachArea(tag: RowTagParts): void {
         this.nextArea++
         this.reachedTags.push(tag)
         this.pause()
@@ -97,7 +117,7 @@ export class SheetFill implements XmlRewriteHandler {
 
     private reachMissingAreas(afterRow: number): void {
         const areas = this.options.areas
-        while (this.nextArea < areas.length && !areas[this.nextArea].exists && areas[this.nextArea].previousRow === afterRow) this.reachArea('')
+        while (this.nextArea < areas.length && !areas[this.nextArea].exists && areas[this.nextArea].previousRow === afterRow) this.reachArea(MISSING_ROW_TAG)
     }
 
     private get isAreaSheet(): boolean {
@@ -142,6 +162,7 @@ export class SheetFill implements XmlRewriteHandler {
             }
             return
         }
+        if (name === 'sparkline') this.inSparkline = false
         if (name === 'rowBreaks') this.inRowBreaks = false
         else if (name === 'worksheet' && this.needsNewMergeCells()) this.insertMergeCells(_edit)
     }
@@ -160,9 +181,14 @@ export class SheetFill implements XmlRewriteHandler {
         if (areas.length === 0) return
         const next = areas[this.nextArea]
         if (next !== undefined && next.exists && row === next.row) {
-            const tag = edit.rawTag()
+            const parts = edit.tagAround('r')
+            if (parts.suffix.endsWith('/>')) parts.suffix = parts.suffix.substring(0, parts.suffix.length - 2) + '>'
             edit.drop()
-            this.reachArea(tag)
+            for (let index = 0; index < next.sharedMasters.length; index++) {
+                const master = next.sharedMasters[index]
+                this.shared.register(master.index, row, master.column, master.text, master.ref)
+            }
+            this.reachArea(parts)
             this.reachMissingAreas(row)
             return
         }
@@ -231,10 +257,17 @@ export class SheetFill implements XmlRewriteHandler {
 
     private openOutside(name: string, attributes: XmlAttributes, edit: XmlTagEdit): void {
         const options = this.options
+        if (name === 'sparkline') this.inSparkline = true
         if (FORMULA_ELEMENTS.has(name)) {
-            edit.transformContent(text => text.length === 0 ? text : options.moveFormula(text, `sheet "${options.sheetName}"`), MAX_FORMULA_CHARS + 1)
+            const rule = !this.inSparkline
+            edit.transformContent(text => text.length === 0 ? text : options.moveFormula(text, `rule or validation on the sheet "${options.sheetName}"${this.ruleRange}`, rule), MAX_FORMULA_CHARS + 1)
             return
         }
+        if (name === 'hyperlink') {
+            this.openHyperlink(attributes, edit)
+            return
+        }
+        if (name === 'conditionalFormatting' || name === 'dataValidation') this.ruleRange = ` (range ${attributes.get('sqref') ?? ''})`
         if (!this.isAreaSheet || !this.afterData) return
         if (TAIL_AFTER_MERGES.has(name) && this.needsNewMergeCells()) {
             this.insertMergeCells(edit)
@@ -244,13 +277,16 @@ export class SheetFill implements XmlRewriteHandler {
         const rangeAttribute = RANGE_ATTRIBUTE_ELEMENTS.get(name)
         if (rangeAttribute !== undefined) {
             const value = attributes.get(rangeAttribute)
-            if (value !== undefined) edit.setAttribute(rangeAttribute, moveRangeList(value, plan))
+            if (value === undefined) return
+            const moved = moveRangeList(value, plan)
+            if (moved === '') edit.drop()
+            else if (moved !== value) edit.setAttribute(rangeAttribute, moved)
             return
         }
         switch (name) {
             case 'mergeCells': this.openMergeCells(edit); break
             case 'mergeCell': this.openMergeCell(attributes.get('ref'), edit); break
-            case 'hyperlink': this.openHyperlink(attributes.get('ref'), edit); break
+            case 'dataValidations': this.openValidations(attributes, edit); break
             case 'rowBreaks': this.inRowBreaks = true; break
             case 'brk':
                 if (this.inRowBreaks) {
@@ -264,7 +300,7 @@ export class SheetFill implements XmlRewriteHandler {
                 break
             }
             case 'sqref':
-                edit.transformContent(text => moveRangeList(text, plan), MAX_FORMULA_CHARS * 4)
+                edit.transformContent(text => this.movedExtensionRange(text, plan), MAX_FORMULA_CHARS * 4)
                 break
         }
     }
@@ -289,7 +325,7 @@ export class SheetFill implements XmlRewriteHandler {
         this.mergeCellsSeen = true
         const options = this.options
         const kept = options.mergeCount - options.templateMergeCount
-        const count = kept + options.addedMergeCount()
+        const count = kept - this.droppedBelow(options.farMerges) + options.addedMergeCount()
         edit.setAttribute('count', String(count))
         if (edit.rawTag().endsWith('/>') && options.addedMergeCount() > 0) {
             throw new TemplateError('UNSUPPORTED_FEATURE', `The sheet "${options.sheetName}" has an empty mergeCells element. The library cannot add merges to it.`)
@@ -311,17 +347,53 @@ export class SheetFill implements XmlRewriteHandler {
         else edit.setAttribute('ref', formatRange(moved))
     }
 
-    private openHyperlink(ref: string | undefined, edit: XmlTagEdit): void {
-        if (ref === undefined) return
-        const bounds = parseRangeText(ref)
-        if (bounds === undefined) return
-        if (this.touchesAreaRow(bounds.firstRow, bounds.lastRow)) {
-            edit.drop()
-            return
+    private openHyperlink(attributes: XmlAttributes, edit: XmlTagEdit): void {
+        const ref = attributes.get('ref')
+        if (this.isAreaSheet && this.afterData && ref !== undefined) {
+            const bounds = parseRangeText(ref)
+            if (bounds !== undefined) {
+                if (this.touchesAreaRow(bounds.firstRow, bounds.lastRow)) {
+                    edit.drop()
+                    return
+                }
+                const moved = movedBounds(bounds, this.plan())
+                if (moved === undefined) {
+                    edit.drop()
+                    return
+                }
+                edit.setAttribute('ref', formatRange(moved))
+            }
         }
-        const moved = movedBounds(bounds, this.plan())
-        if (moved === undefined) edit.drop()
-        else edit.setAttribute('ref', formatRange(moved))
+        const location = attributes.get('location')
+        if (location === undefined || location.length === 0 || location.length > MAX_FORMULA_CHARS) return
+        const movedLocation = this.options.moveFormula(location, `hyperlink on the sheet "${this.options.sheetName}"`)
+        if (movedLocation !== location) edit.setAttribute('location', movedLocation)
+    }
+
+    private openValidations(attributes: XmlAttributes, edit: XmlTagEdit): void {
+        const dropped = this.droppedBelow(this.options.farValidations)
+        const count = Number(attributes.get('count'))
+        if (dropped === 0 || !Number.isInteger(count) || count < dropped) return
+        if (count === dropped) edit.drop()
+        else edit.setAttribute('count', String(count - dropped))
+    }
+
+    private droppedBelow(firstRows: readonly number[]): number {
+        if (firstRows.length === 0) return 0
+        const plan = this.plan()
+        let dropped = 0
+        for (let index = 0; index < firstRows.length; index++) {
+            if (firstRows[index] + plan.cumulative[plan.countBefore(firstRows[index])] > MAX_ROW) dropped++
+        }
+        return dropped
+    }
+
+    private movedExtensionRange(text: string, plan: RowInsertPlan): string {
+        const moved = moveRangeList(text, plan)
+        if (moved === '') {
+            throw new XlsxReadError('LIMIT', `The range "${text}" in an extension of the sheet "${this.options.sheetName}" lies below the last row after the rows move. Fix: move the range up in the template.`)
+        }
+        return moved
     }
 
     private isAreaRow(row: number): boolean {
@@ -356,7 +428,7 @@ export class SheetRun {
     private readonly iterator: AsyncGenerator<Buffer, void, undefined>
     private finished = false
     /** The start tag of the area row that the last `advance` reached. */
-    rowTag = ''
+    rowTag: RowTagParts = MISSING_ROW_TAG
 
     constructor(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, private readonly handler: SheetFill, private readonly out: TextOutput) {
         this.rewriter = new XmlRewriter(handler, entry.name)
@@ -404,22 +476,4 @@ export class SheetRun {
         const length = this.rewriter.outputLength
         if (length >= XML_OUTPUT_BUFFER_CHARS || (force && length > 0)) await this.out.write(this.rewriter.takeOutput())
     }
-}
-
-/** Splits the start tag of the template row around its row number, so that `prefix + row + suffix` is the tag of a new row. */
-export function rowTagParts(rowTag: string): { prefix: string, suffix: string } {
-    const match = /(\sr=)(["'])\d+\2/.exec(rowTag)
-    let prefix: string
-    let suffix: string
-    if (match === null) {
-        const name = /^<[^\s>/]+/.exec(rowTag)
-        const start = name === null ? '<row' : name[0]
-        prefix = `${start} r="`
-        suffix = '"' + rowTag.substring(start.length)
-    } else {
-        prefix = `${rowTag.substring(0, match.index)}${match[1]}"`
-        suffix = '"' + rowTag.substring(match.index + match[0].length)
-    }
-    if (suffix.endsWith('/>')) suffix = suffix.substring(0, suffix.length - 2) + '>'
-    return { prefix, suffix }
 }

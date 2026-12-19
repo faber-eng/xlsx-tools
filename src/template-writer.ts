@@ -11,8 +11,8 @@ import { OpenTemplateOptions, analyzeAreas, areaSignature, buildTemplateBase, ch
 import { HiddenNames, PlanArea, PlanSet } from './template-plan-set'
 import { EntryOutput, TemplateOutput } from './template-output'
 import { derivedXfXml, chartFix, contentTypesFix, drawingFix, stylesFix, tableFix, workbookFix, workbookRelationshipsFix } from './template-parts'
-import { AreaChoice, AreaSheetPlan, MAX_TEMPLATE_CELLXFS, DEFAULT_MAX_SOURCE_BYTES, MarkerCell, TemplateAreaPlan, TemplateBase, TemplatePlan, TemplateRowCell } from './template-plan'
-import { SheetFill, SheetFillArea, SheetFillOptions, SheetRun, rowTagParts } from './template-sheet-fill'
+import { AreaChoice, AreaSheetPlan, DEFAULT_AREA_NAME, DEFAULT_MAX_UNCOMPRESSED_BYTES, MAX_TEMPLATE_CELLXFS, DEFAULT_MAX_SOURCE_BYTES, MarkerCell, TemplateAreaPlan, TemplateBase, TemplatePlan, TemplateRowCell } from './template-plan'
+import { RowTagParts, SheetFill, SheetFillArea, SheetFillOptions, SheetRun } from './template-sheet-fill'
 import { CellInput, RowInput, TableLayout } from './table-layout'
 import { WorkbookLimitError } from './workbook-limits'
 import { EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellXml } from './workbook-writer'
@@ -145,6 +145,18 @@ function isKeep(cell: GridCell | undefined): boolean {
 }
 
 /** The rows of one area. Each area keeps its own layout, merges and row count, so that several areas can share one writer. */
+/** A plain `{{key}}` row next to named areas can be a single value. The values of `createWriter` decide it, so the check waits for them. */
+function hasPlainAreaNextToNamedAreas(choices: readonly AreaChoice[]): boolean {
+    let plain = false
+    let named = false
+    for (let index = 0; index < choices.length; index++) {
+        if (choices[index].kind !== 'markers') continue
+        if (choices[index].name === DEFAULT_AREA_NAME) plain = true
+        else named = true
+    }
+    return plain && named
+}
+
 class AreaFill {
     readonly layout: TableLayout
     readonly merges = new MergeList()
@@ -158,13 +170,12 @@ class AreaFill {
     finished = false
 
     constructor(
-        readonly plan: TemplateAreaPlan, readonly index: number, private readonly owner: FillWriter, rowTag: string
+        readonly plan: TemplateAreaPlan, readonly index: number, private readonly owner: FillWriter, rowTag: RowTagParts
     ) {
         this.width = plan.lastColumn - plan.firstColumn + 1
         this.rowOffset = owner.planSet.offsetOf(index)
-        const parts = rowTagParts(rowTag)
-        this.prefix = parts.prefix
-        this.suffix = parts.suffix
+        this.prefix = rowTag.prefix
+        this.suffix = rowTag.suffix
         this.columnKeys = new Array(this.width)
         for (const [key, slots] of plan.keySlots) {
             for (let position = 0; position < slots.length; position++) {
@@ -288,7 +299,7 @@ class AreaFill {
                 const cells: CellInput[] = new Array(this.width)
                 for (let column = 0; column < this.width; column++) {
                     const key = keys[column]
-                    const value = key === undefined ? undefined : object[key]
+                    const value = key === undefined || !Object.prototype.hasOwnProperty.call(object, key) ? undefined : object[key]
                     cells[column] = value === undefined || value === null ? { value: null } : objectCell(value, { key: key as string })
                 }
                 rows[index - start] = { cells }
@@ -622,7 +633,7 @@ class FillWriter implements TemplateWriter {
         }
         const state = await this.run.advance()
         if (state !== 'area') throw new TemplateError('NO_AREA', `The library did not find the area row ${area.row} in the sheet "${area.sheetName}". The template changed after it was opened.`)
-        this.fills[index] = new AreaFill(area, index, this, this.run.rowTag === '' ? '<row r="1">' : this.run.rowTag)
+        this.fills[index] = new AreaFill(area, index, this, this.run.rowTag)
         await this.sheetOut!.flush(true)
     }
 
@@ -659,14 +670,17 @@ class FillWriter implements TemplateWriter {
         let templateMergeCount = 0
         for (let position = 0; areaSheet !== undefined && position < areaSheet.areas.length; position++) {
             const area = plan.areas[areaSheet.areas[position]]
-            areas.push({ row: area.row, exists: area.rowExists, previousRow: area.previousRow })
+            areas.push({ row: area.row, exists: area.rowExists, previousRow: area.previousRow, sharedMasters: area.sharedMasters })
             templateMergeCount += area.merges.length
         }
         return {
             sheetName: plan.sheets[sheetIndex].name,
             areas,
             getPlan: () => this.planSet.planOf(sheetIndex),
-            moveFormula: (text, where) => this.planSet.move(text, sheetIndex, where),
+            moveFormula: (text, where, rule) => this.planSet.move(text, sheetIndex, where, -1, false, rule === true),
+            maxExpandedChars: plan.maxUncompressedBytes ?? DEFAULT_MAX_UNCOMPRESSED_BYTES,
+            farMerges: areaSheet === undefined ? [] : areaSheet.farMerges,
+            farValidations: areaSheet === undefined ? [] : areaSheet.farValidations,
             markers: markerMap,
             markerXml: (marker, row) => this.markerXml(marker.key, marker.style, marker.column, row),
             mergeCount: areaSheet === undefined ? 0 : areaSheet.mergeCount,
@@ -677,7 +691,7 @@ class FillWriter implements TemplateWriter {
     }
 
     private markerXml(key: string, style: number, column: number, row: number): string {
-        const value = this.values[key]
+        const value = Object.prototype.hasOwnProperty.call(this.values, key) ? this.values[key] : undefined
         let captured: GridCell = { value: null }
         const layout = new TableLayout({ writeRow(cells) { captured = cells[0] }, skipRows() {}, addMerge() {} }, this.typing)
         const input: CellInput = value === null || value === undefined ? { value: null } : objectCell(value, { key })
@@ -797,6 +811,7 @@ export class XlsxTemplate {
             if (error instanceof TemplateError && error.code === 'BAD_AREA') return
             throw error
         }
+        if (hasPlainAreaNextToNamedAreas(choices)) return
         this.defaultPlan = await this.planFor(choices)
     }
 

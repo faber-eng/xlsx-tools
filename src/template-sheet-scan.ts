@@ -1,6 +1,6 @@
 import { MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength } from './formula-references'
 import { SharedFormulaTable } from './shared-formula-table'
-import { MAX_PLACEHOLDER_STRINGS, MAX_TEMPLATE_ROW_CHARS, MarkerCell, PLACEHOLDER_PATTERN } from './template-plan'
+import { MAX_PLACEHOLDER_STRINGS, MAX_TEMPLATE_ROW_CHARS, MarkerCell, PLACEHOLDER_PATTERN, SharedMasterCell } from './template-plan'
 import { TemplateError } from './template-error'
 import { cellPosition, parseCellPosition, parseRangeText } from './template-refs'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
@@ -27,7 +27,9 @@ export interface SheetScanOptions {
     placeholders: ReadonlyMap<number, string> | undefined
     markerBudget: { used: number }
     /** Applies the rows of all areas to a formula that has a sheet name. It returns true when the formula changes. It refuses a 3-D reference. */
-    check: ((text: string, where: string) => boolean) | undefined
+    check: ((text: string, where: string, rule: boolean) => boolean) | undefined
+    /** The most characters that the unsharing of shared formulas may add to this sheet. */
+    maxExpandedChars: number
     /** The area rows of this sheet in ascending order. Set only for the scan of a sheet that has areas and needs the template rows. */
     areaRows: number[] | undefined
 }
@@ -40,6 +42,7 @@ export interface AreaRowScan {
     /** The number of row elements below the area row. */
     rowsBelow: number
     cells: RawTemplateCell[]
+    sharedMasters: SharedMasterCell[]
     chars: number
     merges: { first: number, last: number }[]
 }
@@ -50,6 +53,8 @@ export interface SheetScanResult {
     affected: boolean
     lastRow: number
     mergeCount: number
+    farMerges: number[]
+    farValidations: number[]
     areas: AreaRowScan[]
 }
 
@@ -75,9 +80,11 @@ export class WorksheetScan implements XmlHandler {
         affected: false,
         lastRow: 0,
         mergeCount: 0,
+        farMerges: [],
+        farValidations: [],
         areas: []
     }
-    private readonly shared = new SharedFormulaTable()
+    private readonly shared: SharedFormulaTable
     private readonly detail: boolean
     private readonly areaRows: number[]
     private nextArea = 0
@@ -102,12 +109,14 @@ export class WorksheetScan implements XmlHandler {
     private formulaIndex = -1
     private hasFormula = false
     private inSparkline = false
+    private ruleRange = ''
 
     constructor(private readonly options: SheetScanOptions) {
+        this.shared = new SharedFormulaTable(options.maxExpandedChars, options.sheetName)
         this.areaRows = options.areaRows ?? []
         this.detail = options.areaRows !== undefined
         for (let index = 0; index < this.areaRows.length; index++) {
-            this.result.areas.push({ seen: false, previousRow: 0, rowsBelow: 0, cells: [], chars: 0, merges: [] })
+            this.result.areas.push({ seen: false, previousRow: 0, rowsBelow: 0, cells: [], sharedMasters: [], chars: 0, merges: [] })
         }
     }
 
@@ -178,7 +187,13 @@ export class WorksheetScan implements XmlHandler {
         switch (name) {
             case 'sheetData': this.inSheetData = true; break
             case 'mergeCell': this.readMerge(attributes.get('ref')); break
+            case 'dataValidation':
+                this.ruleRange = ` (range ${attributes.get('sqref') ?? ''})`
+                if (this.detail) this.readValidation(attributes.get('sqref'))
+                break
             case 'sparkline': this.inSparkline = true; break
+            case 'conditionalFormatting': this.ruleRange = ` (range ${attributes.get('sqref') ?? ''})`; break
+            case 'hyperlink': this.readHyperlink(attributes.get('location')); break
             case 'sqref':
                 if (this.inSparkline && this.detail) this.startText('sparkline')
                 break
@@ -194,11 +209,21 @@ export class WorksheetScan implements XmlHandler {
         }
     }
 
+    private readHyperlink(location: string | undefined): void {
+        if (location === undefined || location.indexOf('!') === -1 || location.length > MAX_FORMULA_CHARS) return
+        this.result.crossSheetFormula = true
+        this.checkFormula(location, `hyperlink on the sheet "${this.options.sheetName}"`, false)
+    }
+
     private readMerge(ref: string | undefined): void {
         this.result.mergeCount++
         if (ref === undefined || !this.detail) return
         const bounds = parseRangeText(ref)
         if (bounds === undefined) return
+        if (bounds.firstRow > this.lowestFreeRow()) {
+            this.result.farMerges.push(bounds.firstRow)
+            return
+        }
         const rows = this.areaRows
         let low = 0
         let high = rows.length
@@ -214,6 +239,25 @@ export class WorksheetScan implements XmlHandler {
         }
         throw new TemplateError('BAD_AREA',
             `The merged cells ${ref} on the sheet "${this.options.sheetName}" cross the area row ${rows[low]}. The library cannot repeat a merge over several rows. Fix: unmerge these cells, or merge cells inside one row only.`)
+    }
+
+    /** The last row that the template uses, or the last area row. A range that starts below it can leave the sheet when rows move down. */
+    private lowestFreeRow(): number {
+        const rows = this.areaRows
+        return Math.max(this.result.lastRow, rows.length === 0 ? 0 : rows[rows.length - 1])
+    }
+
+    private readValidation(sqref: string | undefined): void {
+        if (sqref === undefined) return
+        const parts = sqref.split(/\s+/)
+        let lowest = Infinity
+        for (let index = 0; index < parts.length; index++) {
+            if (parts[index] === '') continue
+            const bounds = parseRangeText(parts[index])
+            if (bounds === undefined) return
+            lowest = Math.min(lowest, bounds.firstRow)
+        }
+        if (lowest > this.lowestFreeRow() && lowest !== Infinity) this.result.farValidations.push(lowest)
     }
 
     private openRow(attributes: XmlAttributes): void {
@@ -300,7 +344,7 @@ export class WorksheetScan implements XmlHandler {
         const text = this.takeText('tail')
         if (text !== undefined && text.indexOf('!') !== -1) {
             this.result.crossSheetFormula = true
-            this.checkFormula(text, `sheet "${this.options.sheetName}" (a rule, a validation or a sparkline)`)
+            this.checkFormula(text, `${this.inSparkline ? 'sparkline' : 'rule or validation'} on the sheet "${this.options.sheetName}"${this.inSparkline ? '' : this.ruleRange}`, !this.inSparkline)
         }
     }
 
@@ -340,6 +384,9 @@ export class WorksheetScan implements XmlHandler {
             data.chars += (text?.length ?? 0) + this.value.length + this.inlineText.length + (marker?.length ?? 0)
             if (data.chars > MAX_TEMPLATE_ROW_CHARS) {
                 throw new XlsxReadError('LIMIT', `The area row has more than ${MAX_TEMPLATE_ROW_CHARS} characters of formulas, constants and keys`)
+            }
+            if (this.formulaType === 'shared' && this.formulaIndex >= 0 && text !== undefined && this.formula !== undefined && this.formula.replace(/^=/, '').length > 0) {
+                data.sharedMasters.push({ index: this.formulaIndex, column, text: this.formula.replace(/^=/, ''), ref: this.formulaRef })
             }
             data.cells.push({
                 column,
@@ -385,12 +432,12 @@ export class WorksheetScan implements XmlHandler {
     private checkFormulaOfCell(text: string, row: number, column: number): void {
         if (text.indexOf('!') === -1) return
         this.result.crossSheetFormula = true
-        this.checkFormula(text, describeCell(this.options.sheetName, row, column))
+        this.checkFormula(text, describeCell(this.options.sheetName, row, column), false)
     }
 
-    private checkFormula(text: string, where: string): void {
+    private checkFormula(text: string, where: string, rule: boolean): void {
         const check = this.options.check
         if (check === undefined) return
-        if (check(text, where)) this.result.affected = true
+        if (check(text, where, rule)) this.result.affected = true
     }
 }

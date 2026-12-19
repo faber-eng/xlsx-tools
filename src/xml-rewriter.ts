@@ -62,6 +62,18 @@ export class XmlTagEdit {
     }
 
     /**
+     * Splits the tag that the scanner just read around the value of one attribute, so that `prefix + value + suffix` is the tag with another value.
+     * A tag without the attribute gets it at the end of the attribute list.
+     */
+    tagAround(name: string): { prefix: string, suffix: string } {
+        const tag = this.rawTag()
+        const { spans, closeAt } = attributeSpans(tag)
+        const span = findSpan(spans, name, false)
+        if (span === undefined) return { prefix: `${tag.substring(0, closeAt)} ${name}="`, suffix: '"' + tag.substring(closeAt) }
+        return { prefix: tag.substring(0, span.valueStart), suffix: tag.substring(span.valueEnd) }
+    }
+
+    /**
      * Pauses the scanner before this tag. The output holds everything before the tag and not the tag, so the owner can write
      * output at this place and then call `resume`. Do not combine it with another edit of the same tag.
      */

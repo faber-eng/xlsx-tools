@@ -20,6 +20,9 @@ export class SharedFormulaTable {
     private readonly evictions = new Map<number, number[]>()
     private bytes = 0
     private evictedUpTo = 0
+    private expandedChars = 0
+
+    constructor(private readonly maxExpandedChars = Infinity, private readonly sheetName = '') {}
 
     register(index: number, row: number, column: number, text: string, ref: string | undefined): void {
         const compiled = compileFormula(text)
@@ -49,6 +52,11 @@ export class SharedFormulaTable {
         const master = this.masters.get(index)
         if (master === undefined) return undefined
         const text = shiftFormula(master.compiled, row - master.row, column - master.column)
+        this.expandedChars += text.length
+        if (this.expandedChars > this.maxExpandedChars) {
+            throw new XlsxReadError('LIMIT',
+                `The shared formulas of the sheet "${this.sheetName}" expand to more than ${this.maxExpandedChars.toLocaleString('en-US')} characters. This is the maxUncompressedBytes limit for the text that the library adds when it gives each cell its own formula.`)
+        }
         if (text.length > MAX_FORMULA_CHARS) {
             throw new XlsxReadError('LIMIT', `A shared formula is longer than ${MAX_FORMULA_CHARS} characters at row ${row}`)
         }

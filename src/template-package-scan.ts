@@ -215,20 +215,24 @@ export class FormulaTextScan implements XmlHandler {
         this.wantsText = false
         const text = this.buffer
         this.buffer = ''
-        if (text.length === 0 || (text.indexOf('!') === -1 && this.owner < 0)) return
         if (text.length > MAX_NAME_FORMULA_CHARS) throw new XlsxReadError('LIMIT', `A formula in ${this.where} is longer than ${MAX_NAME_FORMULA_CHARS} characters`)
+        if (text.length === 0 || (text.indexOf('!') === -1 && this.owner < 0)) return
         if (this.plans.move(text, this.owner, `part ${this.where}`) !== text) this.affected = true
     }
 }
 
-/** Finds the largest number of the defined names `_fill_<n>` in a workbook. */
+/** Finds the largest number of the names `_fill_<n>` in a workbook. Table names share the name space of the defined names, so the caller also gives these to `observe`. */
 export class HiddenNameScan implements XmlHandler {
     wantsText = false
     largest = 0
 
     open(name: string, attributes: XmlAttributes): void {
         if (name !== 'definedName') return
-        const match = /^_fill_(\d{1,9})$/i.exec(attributes.get('name') ?? '')
+        this.observe(attributes.get('name') ?? '')
+    }
+
+    observe(name: string): void {
+        const match = /^_fill_(\d{1,9})$/i.exec(name)
         if (match !== null) this.largest = Math.max(this.largest, Number(match[1]))
     }
 

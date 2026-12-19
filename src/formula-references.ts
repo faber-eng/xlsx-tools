@@ -13,6 +13,7 @@ const KIND_ROW = 2
 
 const COLUMN_ABSOLUTE = 1
 const ROW_ABSOLUTE = 2
+const BOTH_ABSOLUTE = COLUMN_ABSOLUTE | ROW_ABSOLUTE
 const RANGE_START = 4
 const RANGE_END = 8
 
@@ -473,11 +474,11 @@ export function shiftFormula(compiled: CompiledFormula, rowOffset: number, colum
 /**
  * A callback for `insertRows` that gives a name to each reference whose new place depends on rows that are not known yet. `high` is the same plan
  * with the unknown rows set to one extra row each. `name` gets the sheet name text before the `!` (or `undefined` when the reference has no sheet name),
- * the absolute reference as it is in the template, and `rowRelative` (true when a row part has no `$`). It returns the text that replaces the reference.
+ * the absolute reference as it is in the template, `rowRelative` (true when a row part has no `$`) and `anyRelative` (true when a row part or a column part has no `$`). It returns the text that replaces the reference.
  */
 export interface ReferenceNamer {
     high: RowInsertPlan
-    name(sheetText: string | undefined, absoluteReference: string, rowRelative: boolean): string
+    name(sheetText: string | undefined, absoluteReference: string, rowRelative: boolean, anyRelative: boolean): string
 }
 
 export interface InsertPoint {
@@ -669,7 +670,7 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
             if (namer !== undefined && moved !== row + namer.high.cumulative[namer.high.countBefore(row)]) {
                 const absolute = formatReference(kind, references[at + 3], row, flags | COLUMN_ABSOLUTE | ROW_ABSOLUTE)
                 const replaceFrom = namedFrom(prefixes, at / STRIDE, start)
-                output += text.substring(last, replaceFrom) + namer.name(sheetTextOf(text, prefixes, at / STRIDE), absolute, (flags & ROW_ABSOLUTE) === 0)
+                output += text.substring(last, replaceFrom) + namer.name(sheetTextOf(text, prefixes, at / STRIDE), absolute, (flags & ROW_ABSOLUTE) === 0, (flags & BOTH_ABSOLUTE) !== BOTH_ABSOLUTE)
                 last = references[at + 2]
                 changed = true
                 continue
@@ -706,7 +707,7 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
                     formatReference(kind, references[at + 3], secondRow, secondFlags | COLUMN_ABSOLUTE | ROW_ABSOLUTE)
                 const relative = (flags & ROW_ABSOLUTE) === 0 || (secondFlags & ROW_ABSOLUTE) === 0
                 const replaceFrom = namedFrom(prefixes, firstReferenceIndex, start)
-                output += text.substring(last, replaceFrom) + namer.name(sheetTextOf(text, prefixes, firstReferenceIndex), absolute, relative)
+                output += text.substring(last, replaceFrom) + namer.name(sheetTextOf(text, prefixes, firstReferenceIndex), absolute, relative, (flags & BOTH_ABSOLUTE) !== BOTH_ABSOLUTE || (secondFlags & BOTH_ABSOLUTE) !== BOTH_ABSOLUTE)
                 last = end
                 changed = true
                 continue

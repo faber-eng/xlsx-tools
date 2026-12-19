@@ -1,6 +1,7 @@
 import { MAX_FORMULA_CHARS } from './formula-references'
 import { PlanSet } from './template-plan-set'
 import { MAX_NAME_FORMULA_CHARS, RawXf, TemplatePlan } from './template-plan'
+import { XlsxReadError } from './xlsx-read-error'
 import { moveRangeList, movedRow } from './template-refs'
 import { XmlRewriteHandler, XmlTagEdit } from './xml-rewriter'
 import { XmlAttributes } from './xml-scanner'
@@ -17,7 +18,7 @@ const CHART_REFERENCES = new Set(['numRef', 'strRef', 'multiLvlStrRef'])
 function formulaMover(set: PlanSet, owner: number, where: string, maxChars: number, onChange?: () => void): (text: string) => string {
     return text => {
         if (text.length === 0) return text
-        if (text.length > maxChars) throw new Error(`A formula in ${where} is longer than ${maxChars} characters`)
+        if (text.length > maxChars) throw new XlsxReadError('LIMIT', `A formula in ${where} is longer than ${maxChars} characters`)
         const moved = set.move(text, owner, `part ${where}`)
         if (moved !== text) onChange?.()
         return moved
@@ -154,7 +155,15 @@ export function tableFix(set: PlanSet, ownerSheet: number, where: string): XmlRe
             switch (name) {
                 case 'table': case 'autoFilter': case 'sortState': case 'sortCondition': {
                     const ref = attributes.get('ref')
-                    if (ref !== undefined) edit.setAttribute('ref', moveRangeList(ref, plan))
+                    if (ref === undefined) break
+                    const moved = moveRangeList(ref, plan)
+                    if (moved !== '') {
+                        if (moved !== ref) edit.setAttribute('ref', moved)
+                    } else if (name === 'table') {
+                        throw new XlsxReadError('LIMIT', `The table in ${where} lies below the last row after the rows move. Fix: move the table up in the template.`)
+                    } else {
+                        edit.drop()
+                    }
                     break
                 }
                 case 'calculatedColumnFormula': case 'totalsRowFormula':

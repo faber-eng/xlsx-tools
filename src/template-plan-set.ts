@@ -145,9 +145,11 @@ export class PlanSet {
     /**
      * Applies rule T to the references of a formula. `owner` is the index of the sheet that holds the formula, or -1. `inside` is the area whose
      * template row holds the formula, or -1. With `template` true, a reference that needs a hidden name must have absolute rows.
+     * With `rule` true, the formula is in a conditional format or a validation: Excel moves its relative references for each cell of the range,
+     * so a reference that needs a hidden name must be absolute in the row and in the column.
      * It checks and clears the flags of each plan after each formula, so one formula never gets the blame for another.
      */
-    move(text: string, owner: number, where: string, inside = -1, template = false): string {
+    move(text: string, owner: number, where: string, inside = -1, template = false, rule = false): string {
         if (text.length === 0 || this.bySheet.size === 0) return text
         const entries = this.build()
         const unknown = !this.allKnown
@@ -157,7 +159,7 @@ export class PlanSet {
             const ownerIsTarget = owner === entry.sheetIndex
             if (!ownerIsTarget && result.indexOf('!') === -1) continue
             const insidePoint = inside >= 0 && this.areas[inside].sheetIndex === entry.sheetIndex ? entry.areas.indexOf(inside) : -1
-            const namer = unknown ? this.namerFor(entry.high, owner, where, template) : undefined
+            const namer = unknown ? this.namerFor(entry.high, owner, where, template, rule) : undefined
             const plan = entry.low
             plan.threeDHit = false
             plan.formulaTooLong = false
@@ -179,12 +181,18 @@ export class PlanSet {
         return result
     }
 
-    private namerFor(high: RowInsertPlan, owner: number, where: string, template: boolean): ReferenceNamer {
+    private namerFor(high: RowInsertPlan, owner: number, where: string, template: boolean, rule: boolean): ReferenceNamer {
         const names = this.names
         const ownerText = owner >= 0 ? quoteSheetName(this.sheets[owner].name) : undefined
         return {
             high,
-            name(sheetText, absolute, rowRelative) {
+            name(sheetText, absolute, rowRelative, anyRelative) {
+                if (rule && anyRelative) {
+                    throw new TemplateError('UNSUPPORTED_FEATURE',
+                        `The ${where} has a relative reference to an area on a later sheet (${absolute.replace(/\$/g, '')}). ` +
+                        'Excel moves a relative reference of a rule or a validation for each cell of its range, but the library can write only one hidden name for it, because it writes the sheets in order and does not yet know the number of rows of that area. ' +
+                        'Fix: use an absolute reference, for example ' + absolute + ', or put the area on an earlier sheet than the rule.')
+                }
                 if (template && rowRelative) {
                     throw new TemplateError('UNSUPPORTED_FEATURE',
                         `The ${where} is in the area row and has a relative reference to a row below the area (${absolute.replace(/\$/g, '')}). ` +

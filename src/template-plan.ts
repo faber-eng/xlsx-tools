@@ -73,9 +73,18 @@ export interface TemplateAreaPlan {
     /** The horizontal merges of the template row, as column pairs from 1. */
     merges: { first: number, last: number }[]
     rowsBelow: number
+    sharedMasters: SharedMasterCell[]
     rowExists: boolean
     previousRow: number
     hasKeys: boolean
+}
+
+/** A shared formula that starts in an area row: the index, the column, the text of the master and its range. */
+export interface SharedMasterCell {
+    index: number
+    column: number
+    text: string
+    ref: string | undefined
 }
 
 /** The facts about one sheet that has areas. */
@@ -87,6 +96,9 @@ export interface AreaSheetPlan {
     areas: number[]
     lastRow: number
     mergeCount: number
+    /** The first rows of the merges and of the validations that start below every row of the template. Only these can leave the sheet when rows move down. */
+    farMerges: number[]
+    farValidations: number[]
     tables: string[]
     drawing: string | undefined
 }

@@ -47,14 +47,24 @@ const CHART_EX_TYPE = 'application/vnd.ms-office.chartex+xml'
 const TABLE_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml'
 const PIVOT_CACHE_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml'
 const WORKSHEET_REFUSED_RELATIONSHIPS = ['pivotTable', 'queryTable', 'oleObject', 'ctrlProp', 'control', 'activeXControl']
-const ACTIVE_RELATIONSHIP_TYPES = ['externalLink', 'oleObject', 'control', 'activeXControl', 'ctrlProp', 'connections', 'queryTable', 'externalLinkPath']
-const ACTIVE_PART_TYPES = [
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml',
+const ACTIVE_RELATIONSHIP_KINDS = new Set([
+    'externallink', 'externallinkpath', 'oleobject', 'control', 'activexcontrol', 'ctrlprop', 'connections', 'querytable',
+    'webextension', 'webextensiontaskpanes', 'xlmacrosheet', 'xlintlmacrosheet', 'dialogsheet', 'vbaproject'
+])
+const ACTIVE_PART_TYPES = new Set([
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.externallink+xml',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.queryTable+xml',
-    'application/vnd.ms-office.activeX+xml',
-    'application/vnd.ms-office.activeX'
-]
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.querytable+xml',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.dialogsheet+xml',
+    'application/vnd.ms-office.activex+xml',
+    'application/vnd.ms-office.activex',
+    'application/vnd.ms-excel.macrosheet+xml',
+    'application/vnd.ms-excel.intlmacrosheet+xml',
+    'application/vnd.ms-office.webextension+xml',
+    'application/vnd.ms-office.webextensiontaskpanes+xml',
+    'application/vnd.ms-office.vbaproject'
+])
+const ACTIVE_PART_FOLDERS = ['xl/externallinks/', 'xl/activex/', 'xl/embeddings/', 'xl/querytables/', 'xl/macrosheets/', 'xl/dialogsheets/', 'xl/webextensions/']
 
 function listNames(names: string[]): string {
     const shown = names.slice(0, MAX_LISTED_NAMES).join(', ')
@@ -155,6 +165,7 @@ export function deriveAreas(base: TemplateBase, values: Record<string, unknown> 
         const first = rows.values().next().value as MarkerCell[]
         choices.push({ name: label, sheetIndex: first[0].sheetIndex, row: first[0].row, kind: 'markers' })
     }
+    if (choices.length > MAX_AREAS) throw new XlsxReadError('LIMIT', `The template has more than ${MAX_AREAS} areas`)
     choices.sort((left, right) => left.sheetIndex - right.sheetIndex || left.row - right.row)
     for (let index = 0; index < choices.length; index++) {
         for (let other = index + 1; other < choices.length; other++) {
@@ -168,7 +179,6 @@ export function deriveAreas(base: TemplateBase, values: Record<string, unknown> 
             }
         }
     }
-    if (choices.length > MAX_AREAS) throw new XlsxReadError('LIMIT', `The template has more than ${MAX_AREAS} areas`)
     for (let index = 0; index < base.markers.length; index++) {
         const marker = base.markers[index]
         if (!hasValue(values, marker.key)) continue
@@ -303,6 +313,15 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
     await scanPart(archive, workbookEntry.name, registry, workbook)
     const hiddenNames = new HiddenNameScan()
     await scanPart(archive, workbookEntry.name, registry, hiddenNames)
+    for (const [part, type] of contentTypes.overrides) {
+        if (type !== TABLE_TYPE) continue
+        const entry = archive.find(part)
+        if (entry === undefined) continue
+        const table = new TableScan()
+        await scanPart(archive, entry.name, registry, table)
+        hiddenNames.observe(table.name)
+        hiddenNames.observe(table.displayName)
+    }
     const workbookRelationshipsPart = relationshipsPartOf(workbookPart)
     const workbookRelationships = await readRelationships(archive, registry, workbookRelationshipsPart)
     const baseDirectory = directoryOf(workbookPart)
@@ -340,7 +359,7 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
     for (let position = 0; position < worksheetIndexes.length; position++) {
         const index = worksheetIndexes[position]
         const scan = new WorksheetScan({
-            partName: sheets[index].part as string, sheetName: sheets[index].name, sheetIndex: index, placeholders: placeholders.found, markerBudget: budget, check: undefined, areaRows: undefined
+            partName: sheets[index].part as string, sheetName: sheets[index].name, sheetIndex: index, placeholders: placeholders.found, markerBudget: budget, check: undefined, areaRows: undefined, maxExpandedChars: maxUncompressed
         })
         const result = await scanWorksheet(archive, registry, sheets[index].part as string, scan)
         for (let item = 0; item < result.markers.length; item++) markers.push(result.markers[item])
@@ -357,44 +376,43 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
     }
 }
 
-/** Refuses active content (external links, OLE objects, controls, data connections) unless the caller allows it. */
+/** Refuses active content (external links, OLE objects, controls, data connections, macro sheets, web extensions, links to other files) unless the caller allows it. */
 export async function checkActiveContent(base: TemplateBase): Promise<void> {
     const found: string[] = []
+    const note = (text: string): void => {
+        if (found.length < MAX_LISTED_NAMES) found.push(text)
+    }
     for (const [part, type] of base.contentTypeOverrides) {
-        if (ACTIVE_PART_TYPES.indexOf(type) !== -1 && found.length < MAX_LISTED_NAMES) found.push(base.archive.find(part)?.name ?? part)
+        if (ACTIVE_PART_TYPES.has(type.toLowerCase())) note(base.archive.find(part)?.name ?? part)
     }
     const entries = base.archive.entryList()
-    for (let index = 0; index < entries.length && found.length < MAX_LISTED_NAMES; index++) {
-        const name = entries[index].name.toLowerCase()
-        if (found.indexOf(entries[index].name) !== -1) continue
-        if (name.startsWith('xl/externallinks/') || name.startsWith('xl/activex/') || name.startsWith('xl/embeddings/') || name === 'xl/connections.xml' || name.startsWith('xl/querytables/')) found.push(entries[index].name)
+    const relationshipParts: string[] = []
+    for (let index = 0; index < entries.length; index++) {
+        const name = entries[index].name
+        const lower = name.toLowerCase()
+        if (lower === 'xl/connections.xml') note(name)
+        else if (ACTIVE_PART_FOLDERS.some(folder => lower.startsWith(folder)) && !lower.endsWith('.rels')) note(name)
+        if (lower.endsWith('.rels')) relationshipParts.push(name)
     }
-    if (found.length === 0) {
-        const parts: string[] = [base.workbookRelationshipsPart]
-        for (let index = 0; index < base.sheets.length; index++) {
-            const part = base.sheets[index].part
-            if (part !== undefined) parts.push(relationshipsPartOf(part))
-        }
-        for (let index = 0; index < parts.length && found.length === 0; index++) {
-            const relationships = await readRelationships(base.archive, base.registry, parts[index])
-            for (const relationship of relationships.values()) {
-                const kind = relationship.type.substring(relationship.type.lastIndexOf('/') + 1)
-                if (ACTIVE_RELATIONSHIP_TYPES.indexOf(kind) !== -1) {
-                    found.push(`${parts[index]} (${kind})`)
-                    break
-                }
-            }
+    for (let index = 0; index < relationshipParts.length; index++) {
+        const relationships = await readRelationships(base.archive, base.registry, relationshipParts[index])
+        for (const relationship of relationships.values()) {
+            const kind = relationship.type.substring(relationship.type.lastIndexOf('/') + 1)
+            const lowerKind = kind.toLowerCase()
+            if (ACTIVE_RELATIONSHIP_KINDS.has(lowerKind)) note(`${relationshipParts[index]} (${kind})`)
+            else if (relationship.external && lowerKind !== 'hyperlink') note(`${relationshipParts[index]} (a link to ${relationship.target.substring(0, 80)})`)
         }
     }
     if (found.length > 0) {
         throw new TemplateError('ACTIVE_CONTENT',
-            `The template has active content: ${listNames(found)}. External links, OLE objects, form controls and data connections can read other files or start programs when a person opens the output. ` +
+            `The template has active content: ${listNames(found)}. External links, OLE objects, form controls, data connections, macro sheets, web extensions and links to other files can read other files, call other computers or start programs when a person opens the output. ` +
             'Fix: remove them from the template. Or, when you trust the template, pass { allowActiveContent: true } to openTemplate. The library then copies them as they are.')
     }
 }
 
 export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): Promise<TemplatePlan> {
-    const { archive, registry, sheets } = base
+    const { registry, sheets } = base
+    const archive = base.archive.withInflateBudget(base.maxUncompressedBytes)
     const references = choices.map(choice => ({ sheetIndex: choice.sheetIndex, row: choice.row }))
     const hypothetical = new PlanSet(references, sheets, new HiddenNames(1))
     for (let index = 0; index < choices.length; index++) hypothetical.setExtra(index, 1)
@@ -407,6 +425,17 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         else list.push(index)
     }
 
+    const partialSets = new Map<number, PlanSet>()
+    const partialSetOf = (sheetIndex: number): PlanSet => {
+        let set = partialSets.get(sheetIndex)
+        if (set === undefined) {
+            set = new PlanSet(references, sheets, new HiddenNames(1))
+            for (let index = 0; index < choices.length; index++) if (choices[index].sheetIndex <= sheetIndex) set.setExtra(index, 1)
+            partialSets.set(sheetIndex, set)
+        }
+        return set
+    }
+
     const scanResults = new Map<number, SheetScanResult>()
     const affectedSheets = new Map<number, string>()
     for (let index = 0; index < sheets.length; index++) {
@@ -416,7 +445,8 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         if (areaIndexes === undefined && !base.crossSheet.has(index)) continue
         const scan = new WorksheetScan({
             partName: part, sheetName: sheets[index].name, sheetIndex: index, placeholders: base.placeholders, markerBudget: { used: 0 },
-            check: (text, where) => hypothetical.move(text, index, where) !== text,
+            check: (text, where, rule) => (rule && areaIndexes !== undefined ? partialSetOf(index) : hypothetical).move(text, index, where, -1, false, rule) !== text,
+            maxExpandedChars: base.maxUncompressedBytes as number,
             areaRows: areaIndexes === undefined ? undefined : areaIndexes.map(area => choices[area].row)
         })
         const result = await scanWorksheet(archive, registry, part, scan)
@@ -502,7 +532,10 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         }
         let maxRow = result.lastRow
         for (let index = 0; index < areaIndexes.length; index++) maxRow = Math.max(maxRow, areas[areaIndexes[index]].row)
-        areaSheets.push({ sheetIndex, name: sheet.name, part, areas: areaIndexes, lastRow: maxRow, mergeCount: result.mergeCount, tables, drawing })
+        areaSheets.push({
+            sheetIndex, name: sheet.name, part, areas: areaIndexes, lastRow: maxRow, mergeCount: result.mergeCount,
+            farMerges: result.farMerges, farValidations: result.farValidations, tables, drawing
+        })
     }
     areaSheets.sort((left, right) => left.sheetIndex - right.sheetIndex)
 
@@ -513,7 +546,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
     for (const [part, type] of base.contentTypeOverrides) {
         if (type === TABLE_TYPE) {
             const entry = archive.find(part)
-            if (entry === undefined || candidateParts.has(entry.name.toLowerCase())) continue
+            if (entry === undefined) continue
             const scan = new FormulaTextScan(new Set(['calculatedColumnFormula', 'totalsRowFormula']), hypothetical, -1, entry.name)
             await scanPart(archive, entry.name, registry, scan)
             if (scan.affected) candidateParts.set(entry.name.toLowerCase(), 'table')
@@ -597,6 +630,7 @@ function resolveArea(choice: AreaChoice, target: TemplateSheetPlan, result: Shee
         keySlots,
         merges: scan.merges,
         rowsBelow: scan.rowsBelow,
+        sharedMasters: scan.sharedMasters,
         rowExists: scan.seen,
         previousRow: scan.previousRow,
         hasKeys: keys.length > 0

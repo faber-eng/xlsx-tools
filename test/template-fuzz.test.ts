@@ -360,6 +360,21 @@ const zipMutators: Record<string, (zip: Buffer, rng: Prng) => Buffer> = {
         if (position.local + 8 <= copy.length && rng.below(4) !== 0) copy.writeUInt16LE(copy.readUInt16LE(position.local + 6) | 1, position.local + 6)
         return copy
     },
+    'zip-bad-name-bytes': (zip, rng) => {
+        const copy = Buffer.from(zip)
+        const positions = positionsOf(copy)
+        if (positions.length === 0) return copy
+        const position = rng.pick(positions)
+        const nameLength = copy.readUInt16LE(position.central + 28)
+        if (nameLength === 0) return copy
+        const bad = rng.pick([[0xff], [0xc0, 0x80], [0xe2, 0x82], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0x80]])
+        const start = rng.below(nameLength)
+        for (let index = 0; index < bad.length && start + index < nameLength; index++) {
+            copy[position.central + 46 + start + index] = bad[index]
+            if (position.local + 30 + start + index < copy.length) copy[position.local + 30 + start + index] = bad[index]
+        }
+        return copy
+    },
     'zip-bad-local-offset': (zip, rng) => {
         const copy = Buffer.from(zip)
         const positions = positionsOf(copy)

@@ -841,6 +841,8 @@ A vertical merge that crosses the area row fails with `BAD_AREA`. A table, or a 
 
 The library does not move a reference that you write as text, for example in `INDIRECT("D6")` or in the text of a cell. It does not move the references of `OFFSET` either. Excel does not move these references. After the rows move, such a formula can point to another cell. Use a normal reference, or a defined name.
 
+A template with a zip entry name that is not valid UTF-8 fails with `BAD_ZIP`. The message shows the name with the bad bytes replaced by U+FFFD. Save the file again in Excel.
+
 Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A template with active content fails with `ACTIVE_CONTENT`. The library reads all relationship parts of the file (`*.rels`), also those of charts, drawings and the package. Active content is:
 
 A cell that has its `<v>` value before its `<f>` formula fails with `BAD_XML` when you open the template. The message names the cell and the sheet. Excel writes the formula first. Save the template again in Excel.
@@ -1621,6 +1623,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Read** (`XlsxReadError`) | | | |
 | | `NOT_ZIP` | The file is not a workbook. The message names the formats that the reader opens. | Check the file. |
 | | `BAD_ZIP` | The CRC-32 of a part that the reader reads to the end does not match. If your loop stops early, the reader does not check the rest of the part. | Get the file again. |
+| | `BAD_ZIP` | `openTemplate` finds a zip entry name that is not valid UTF-8. The normal reader does not refuse it. | Save the file again in Excel. |
 | | `BAD_XLS` | A damaged compound file or a damaged BIFF record. A chain loop, a sector outside the file, and a size that the file cannot hold cause `BAD_XLS` or `LIMIT`. A record that is too long or cut short causes `BAD_XLS`. A damaged `.xls` file never causes a hang or a crash. | Get the file again. |
 | | `ENCRYPTED` | An `.xls` or `.xlsx` file with a password. The reader does not decrypt files. | Remove the password in Excel. |
 | | `MISSING_PART` | A part that the format needs is not in the file. | Check the file. |

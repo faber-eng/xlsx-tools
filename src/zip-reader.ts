@@ -25,8 +25,20 @@ export interface ZipEntry {
     headerOffset: number
     encrypted: boolean
     zip64?: boolean
+    invalidUtf8Name?: boolean
     /** Set by `validateForRawCopy`: the offset of the data, from the local header. */
     dataStart?: number
+}
+
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true })
+
+function hasInvalidUtf8(bytes: Uint8Array): boolean {
+    try {
+        STRICT_UTF8.decode(bytes)
+        return false
+    } catch {
+        return true
+    }
 }
 
 function isAsciiLetter(code: number): boolean {
@@ -316,6 +328,7 @@ export class ZipArchive {
                 headerOffset: buffer.readUInt32LE(offset + 42),
                 encrypted: (buffer.readUInt16LE(offset + 8) & 1) !== 0
             }
+            if (entry.name.includes('\ufffd') && hasInvalidUtf8(buffer.subarray(offset + 46, offset + 46 + nameLength))) entry.invalidUtf8Name = true
             const needsSize = entry.size === 0xffffffff
             const needsCompressed = entry.compressedSize === 0xffffffff
             const needsOffset = entry.headerOffset === 0xffffffff
@@ -359,6 +372,9 @@ export class ZipArchive {
         let totalCompressed = 0
         for (let index = 0; index < count; index++) {
             const entry = entries[index]
+            if (entry.invalidUtf8Name === true) {
+                throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(entry.name)} is not valid UTF-8. Save the file again in Excel.`)
+            }
             refuseUnsafeName(entry.name)
             if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)
             if (entry.method !== 0 && entry.method !== 8) {

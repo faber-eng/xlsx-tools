@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { rewriteXml, XmlRewriteHandler, XML_OUTPUT_BUFFER_CHARS } from '../src/xml-rewriter'
+import { rewriteXml, XmlRewriteHandler, XmlTagEdit, XML_OUTPUT_BUFFER_CHARS } from '../src/xml-rewriter'
 import { XlsxReadError } from '../src/xlsx-read-error'
 
 async function* split(bytes: Buffer, size: number): AsyncGenerator<Uint8Array> {
@@ -143,3 +143,96 @@ test('a large part goes out in pieces and the pieces stay small', async () => {
     assert.ok(total > xml.length)
 })
 
+
+test('the handler gets close for an element with replaced or transformed content, and its edits apply', async () => {
+    const closed: string[] = []
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) {
+            if (name === 'f') edit.replaceContent('1')
+            if (name === 'g') edit.transformContent(text => text + '!')
+        },
+        close(name, edit) {
+            closed.push(name)
+            if (name === 'f') {
+                edit.insertBefore('<in/>')
+                edit.insertAfter('<out/>')
+            }
+        }
+    }
+    for (const size of [1, 6, 1 << 20]) {
+        closed.length = 0
+        assert.equal(await run('<a><f>old</f><g>x<h/></g><f/></a>', handler, size), '<a><f>1<in/></f><out/><g>x!</g><f>1<in/></f><out/></a>', `size ${size}`)
+        assert.deepEqual(closed, ['f', 'g', 'f', 'a'])
+    }
+})
+
+test('the handler gets no close for a dropped element, and two content edits are refused', async () => {
+    const closed: string[] = []
+    await run('<a><x><y/></x></a>', { open(name, _attributes, edit) { if (name === 'x') edit.drop() }, close(name) { closed.push(name) } })
+    assert.deepEqual(closed, ['a'])
+    const refused = (error: unknown): boolean => error instanceof XlsxReadError && error.code === 'BAD_VALUE'
+    await assert.rejects(run('<a><x/></a>', { open(_name, _attributes, edit) { edit.replaceContent('1'); edit.drop() } }), refused)
+    await assert.rejects(run('<a><x/></a>', { open(_name, _attributes, edit) { edit.drop(); edit.transformContent(text => text) } }), refused)
+    await assert.rejects(run('<a><x/></a>', { close(_name, edit) { edit.setAttribute('a', 'b') } }), refused)
+})
+
+test('the last attribute edit of a name wins', async () => {
+    const run1 = (edits: (edit: XmlTagEdit) => void, xml: string): Promise<string> => run(xml, { open(name, _attributes, edit) { if (name === 'c') edits(edit) } })
+    assert.equal(await run1(edit => { edit.setAttribute('t', 's'); edit.setAttribute('t', 'n') }, '<c t="x"/>'), '<c t="n"/>')
+    assert.equal(await run1(edit => { edit.setAttribute('t', 's'); edit.removeAttribute('t') }, '<c t="x"/>'), '<c/>')
+    assert.equal(await run1(edit => { edit.removeAttribute('t'); edit.setAttribute('t', 's') }, '<c t="x"/>'), '<c t="s"/>')
+    assert.equal(await run1(edit => { edit.setAttribute('t', 's'); edit.setAttribute('t', 'n') }, '<c/>'), '<c t="n"/>')
+    assert.equal(await run1(edit => { edit.setAttribute('t', 's'); edit.removeAttribute('t') }, '<c/>'), '<c/>')
+    assert.equal(await run1(edit => { edit.setAttribute('b', '1'); edit.setAttribute('x:b', '2') }, '<c x:b="0"/>'), '<c x:b="2"/>')
+})
+
+test('setAttribute escapes line breaks and tabs', async () => {
+    const result = await run('<c/>', { open(_name, _attributes, edit) { edit.setAttribute('v', 'a\nb\rc\td') } })
+    assert.equal(result, '<c v="a&#10;b&#13;c&#9;d"/>')
+})
+
+test('edits at many block sizes while the output pauses give the same text', async () => {
+    const rows = 1500
+    let xml = '<sheetData>'
+    let expected = '<sheetData>'
+    const filler = 'X'.repeat(100)
+    for (let row = 1; row <= rows; row++) {
+        xml += `<row r="${row}"><c r="A${row}"><f>old${row}</f></c><c r="B${row}"/></row>`
+        expected += `<row r="${row + 1}"><c r="A${row}"><f>${filler}</f></c><c r="B${row}"/></row>`
+    }
+    xml += '</sheetData>'
+    expected += '</sheetData>'
+    const handler: XmlRewriteHandler = {
+        open(name, attributes, edit) {
+            if (name === 'row') edit.setAttribute('r', String(Number(attributes.get('r')) + 1))
+            if (name === 'f') edit.replaceContent(filler)
+        }
+    }
+    for (const size of [1, 7, 100, 4093, 65536]) {
+        const parts: Buffer[] = []
+        let writes = 0
+        await rewriteXml(split(Buffer.from(xml), size), handler, 'x.xml', async bytes => {
+            writes++
+            await new Promise<void>(resolve => setImmediate(resolve))
+            parts.push(Buffer.from(bytes))
+        })
+        assert.equal(Buffer.concat(parts).toString(), expected, `size ${size}`)
+        assert.ok(writes > 1, `size ${size} writes ${writes}`)
+    }
+})
+
+test('an edit on the first tag after a byte order mark works', async () => {
+    const handler: XmlRewriteHandler = { open(name, _attributes, edit) { if (name === 'a') edit.setAttribute('x', '2') } }
+    for (const size of [1, 2, 3, 1 << 20]) {
+        assert.equal(await run('\uFEFF<a x="1"><b/></a>', handler, size), '\uFEFF<a x="2"><b/></a>', `size ${size}`)
+        assert.equal(await run('\uFEFF<?xml version="1.0"?><a x="1"/>', handler, size), '\uFEFF<?xml version="1.0"?><a x="2"/>', `size ${size}`)
+    }
+})
+
+test('a multi-byte character split across chunks inside an edited tag stays whole', async () => {
+    const handler: XmlRewriteHandler = { open(name, _attributes, edit) { if (name === 'a') edit.setAttribute('n', '日本') } }
+    const xml = '<a t="日本語" u="é😀" n="x">ü日</a>'
+    for (const size of [1, 2, 3, 4, 5]) {
+        assert.equal(await run(xml, handler, size), '<a t="日本語" u="é😀" n="日本">ü日</a>', `size ${size}`)
+    }
+})

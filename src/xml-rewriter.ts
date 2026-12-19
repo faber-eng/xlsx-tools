@@ -67,22 +67,22 @@ export class XmlTagEdit {
 
     /** Replaces the content of the element with plain text. The rewriter escapes it. The old content goes away. */
     replaceContent(text: string): void {
-        this.requireOpen()
+        this.requireContentEdit()
         this.mode = MODE_REPLACE
         this.content = text
     }
 
     /** Replaces the content of the element with `change(oldText)`. The old text is the decoded text of the element, with at most `maxChars` characters. */
     transformContent(change: (text: string) => string, maxChars = MAX_XML_TOKEN_CHARS): void {
-        this.requireOpen()
+        this.requireContentEdit()
         this.mode = MODE_TRANSFORM
         this.transform = change
         this.maxChars = maxChars
     }
 
-    /** Drops the element with all its content. */
+    /** Drops the element with all its content. The handler gets no `close` call for a dropped element. */
     drop(): void {
-        this.requireOpen()
+        this.requireContentEdit()
         this.mode = MODE_DROP
     }
 
@@ -97,7 +97,12 @@ export class XmlTagEdit {
     }
 
     private requireOpen(): void {
-        if (!this.isOpen) throw new Error('Only insertBefore and insertAfter work on an end tag')
+        if (!this.isOpen) throw new XlsxReadError('BAD_VALUE', 'Only insertBefore and insertAfter work on an end tag')
+    }
+
+    private requireContentEdit(): void {
+        this.requireOpen()
+        if (this.mode !== MODE_NONE) throw new XlsxReadError('BAD_VALUE', 'An element can have only one of replaceContent, transformContent and drop')
     }
 }
 
@@ -148,15 +153,29 @@ function findSpan(spans: AttributeSpan[], name: string): AttributeSpan | undefin
     return undefined
 }
 
+function escapeAttributeValue(value: string): string {
+    const escaped = escapeXml(value)
+    return escaped.replace(/[\t\n\r']/g, character => character === '\t' ? '&#9;' : character === '\n' ? '&#10;' : character === '\r' ? '&#13;' : '&apos;')
+}
+
+function lastEditOf(names: string[], spans: AttributeSpan[], index: number): boolean {
+    const span = findSpan(spans, names[index])
+    for (let later = index + 1; later < names.length; later++) {
+        if (span === undefined ? names[later] === names[index] : findSpan(spans, names[later]) === span) return false
+    }
+    return true
+}
+
 function rewriteTag(tag: string, names: string[], values: (string | undefined)[]): string {
     const { spans, closeAt } = attributeSpans(tag)
     const replaced: { span: AttributeSpan, text: string | undefined }[] = []
     let added = ''
     for (let index = 0; index < names.length; index++) {
+        if (!lastEditOf(names, spans, index)) continue
         const span = findSpan(spans, names[index])
         const value = values[index]
         if (span === undefined) {
-            if (value !== undefined) added += ` ${names[index]}="${escapeXml(value)}"`
+            if (value !== undefined) added += ` ${names[index]}="${escapeAttributeValue(value)}"`
             continue
         }
         replaced.push({ span, text: value })
@@ -170,8 +189,7 @@ function rewriteTag(tag: string, names: string[], values: (string | undefined)[]
         if (text === undefined) {
             output += tag.substring(last, span.start)
         } else {
-            const escaped = escapeXml(text)
-            output += tag.substring(last, span.valueStart) + (tag.charCodeAt(span.valueStart - 1) === APOSTROPHE ? escaped.replace(/\x27/g, '&apos;') : escaped) + tag.substring(span.valueEnd, span.end)
+            output += tag.substring(last, span.valueStart) + escapeAttributeValue(text) + tag.substring(span.valueEnd, span.end)
         }
         last = span.end
     }
@@ -340,7 +358,7 @@ export class XmlRewriter {
     private onClose(name: string): void {
         if (this.dropDepth > 0) {
             this.dropDepth--
-            if (this.dropDepth === 0) this.endDrop()
+            if (this.dropDepth === 0) this.endDrop(name)
             return
         }
         const edit = this.edit
@@ -350,7 +368,7 @@ export class XmlRewriter {
         const tokenStart = this.scanner.tokenStart
         const tokenEnd = this.scanner.tokenEnd
         if (edit.before !== '') {
-            if (tokenStart - this.windowStart < this.cursor) throw new Error('Cannot insert before the tag of an empty element that the handler already wrote')
+            if (tokenStart - this.windowStart < this.cursor) throw new XlsxReadError('BAD_VALUE', 'Cannot insert before the tag of an empty element that the handler already wrote')
             this.copyTo(tokenStart)
             this.output += edit.before
         }
@@ -361,7 +379,7 @@ export class XmlRewriter {
         this.checkFull()
     }
 
-    private endDrop(): void {
+    private endDrop(name: string): void {
         const tokenStart = this.scanner.tokenStart
         const tokenEnd = this.scanner.tokenEnd
         const mode = this.mode
@@ -373,10 +391,18 @@ export class XmlRewriter {
             const content = mode === MODE_TRANSFORM ? this.transform!(this.captured) : this.content
             this.captured = ''
             this.output += escapeXml(content)
+            const edit = this.edit
+            edit.reset(false)
+            this.handler.close?.(name, edit)
             if (this.selfClosing) {
-                this.output += `</${this.qualifiedName}>`
+                this.output += edit.before + `</${this.qualifiedName}>` + edit.after
             } else {
                 this.skipTo(tokenStart)
+                this.output += edit.before
+                if (edit.after !== '') {
+                    this.copyTo(tokenEnd)
+                    this.output += edit.after
+                }
             }
         }
         this.checkFull()

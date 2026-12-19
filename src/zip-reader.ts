@@ -61,6 +61,45 @@ export interface ByteSource {
     readonly size: number
     read(position: number, length: number): Promise<Buffer>
     stream(start: number, endInclusive: number): Readable
+    openReader(): Promise<RawReader>
+}
+
+/** Positioned reads on one open file for a raw copy. `read` returns a new buffer that the caller keeps. `close` waits for the read in flight. */
+export interface RawReader {
+    read(position: number, length: number): Promise<Buffer>
+    close(): Promise<void>
+}
+
+class FileRawReader implements RawReader {
+    private reading: Promise<unknown> = Promise.resolve()
+    private closed = false
+
+    constructor(private readonly handle: fs.promises.FileHandle) {}
+
+    read(position: number, length: number): Promise<Buffer> {
+        if (this.closed) return Promise.reject(new XlsxReadError('CLOSED', 'The workbook is closed'))
+        const result = this.fill(position, length)
+        this.reading = result.catch(() => {})
+        return result
+    }
+
+    private async fill(position: number, length: number): Promise<Buffer> {
+        const buffer = Buffer.allocUnsafe(length)
+        let filled = 0
+        while (filled < length) {
+            const { bytesRead } = await this.handle.read(buffer, filled, length - filled, position + filled)
+            if (bytesRead === 0) throw new XlsxReadError('BAD_ZIP', 'The file ends before the end of a zip entry')
+            filled += bytesRead
+        }
+        return buffer
+    }
+
+    async close(): Promise<void> {
+        if (this.closed) return
+        this.closed = true
+        await this.reading
+        await this.handle.close()
+    }
 }
 
 /** The streams that are open now. The owner sets `closed` and destroys them to stop all reads. */
@@ -102,6 +141,14 @@ export class FileByteSource implements ByteSource {
     stream(start: number, endInclusive: number): Readable {
         return fs.createReadStream(this.path, { start, end: endInclusive, highWaterMark: INFLATE_CHUNK_BYTES })
     }
+
+    async openReader(): Promise<RawReader> {
+        try {
+            return new FileRawReader(await fs.promises.open(this.path, 'r'))
+        } catch (error) {
+            throw new XlsxReadError('IO', `Cannot read ${this.path}: ${(error as Error).message}`, error)
+        }
+    }
 }
 
 export class BufferByteSource implements ByteSource {
@@ -124,6 +171,11 @@ export class BufferByteSource implements ByteSource {
             }
         }
         return Readable.from(slices(), { objectMode: false })
+    }
+
+    async openReader(): Promise<RawReader> {
+        const read = (position: number, length: number): Promise<Buffer> => this.read(position, length)
+        return { read, close: () => Promise.resolve() }
     }
 }
 
@@ -348,11 +400,11 @@ export class ZipArchive {
     }
 
     /**
-     * Yields the compressed bytes of one entry in blocks of 64 KiB at most, as they are in the file. It does not inflate and does
+     * Yields the compressed bytes of one entry in blocks of 64 KiB at most, as they are in the file. It reads with positioned reads on `shared`, or on a handle that it opens and closes for this call. Each block is a new buffer, because the zip writer and the output keep the blocks until they write them. It does not inflate and does
      * not check the CRC-32. It throws unless `validateForRawCopy` finished first. The bytes are not counted against `maxUncompressedBytes`,
      * because nothing inflates. The total is at most the size of the file.
      */
-    async *rawChunks(entry: ZipEntry, registry: StreamRegistry): AsyncGenerator<Buffer, void, undefined> {
+    async *rawChunks(entry: ZipEntry, registry: StreamRegistry, shared?: RawReader): AsyncGenerator<Buffer, void, undefined> {
         if (!this.rawCopyValidated) throw new Error('rawChunks needs validateForRawCopy to finish first')
         if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)
         if (entry.method !== 0 && entry.method !== 8) {
@@ -361,31 +413,34 @@ export class ZipArchive {
         if (entry.compressedSize === 0) return
         const dataStart = entry.dataStart
         if (dataStart === undefined) throw new Error('rawChunks needs an entry of this archive')
-        const dataEnd = dataStart + entry.compressedSize - 1
-        if (dataEnd >= this.source.size) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is larger than the file`)
-        if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
+        if (dataStart + entry.compressedSize > this.source.size) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is larger than the file`)
 
-        const raw = this.source.stream(dataStart, dataEnd)
-        const closing = closedPromise(raw)
-        registry.streams.add(raw)
-        let total = 0
+        const reader = shared ?? await this.source.openReader()
         try {
-            for await (const chunk of raw as AsyncIterable<Buffer>) {
-                total += chunk.length
-                if (total > entry.compressedSize) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is larger than its declared size`)
-                yield chunk
-            }
-            if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
-            if (total !== entry.compressedSize) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is smaller than its declared size`)
-        } catch (error) {
-            if (error instanceof XlsxReadError) throw error
-            if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed', error)
-            throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} cannot be read: ${(error as Error).message}`, error)
+            yield* this.rawBlocks(entry, registry, reader, dataStart)
         } finally {
-            raw.destroy()
-            await closing
-            registry.streams.delete(raw)
+            if (shared === undefined) await reader.close()
         }
+    }
+
+    private async *rawBlocks(entry: ZipEntry, registry: StreamRegistry, reader: RawReader, dataStart: number): AsyncGenerator<Buffer, void, undefined> {
+        let position = dataStart
+        const end = dataStart + entry.compressedSize
+        while (position < end) {
+            if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
+            const length = Math.min(INFLATE_CHUNK_BYTES, end - position)
+            let chunk: Buffer
+            try {
+                chunk = await reader.read(position, length)
+            } catch (error) {
+                if (error instanceof XlsxReadError) throw error
+                if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed', error)
+                throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} cannot be read: ${(error as Error).message}`, error)
+            }
+            position += length
+            yield chunk
+        }
+        if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
     }
 
     entryList(): ZipEntry[] {

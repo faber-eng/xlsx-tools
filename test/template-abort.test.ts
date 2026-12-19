@@ -7,6 +7,7 @@ import { Writable } from 'stream'
 import { openTemplate, openWorkbook, TemplateWriter, XlsxTemplate } from '../index'
 import { collect, simpleTemplate } from './support/build-template'
 import { writeHostileTemplate } from './support/hostile-templates'
+import { FileByteSource, RawReader } from '../src/zip-reader'
 
 const workFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-template-abort-'))
 const temporaryFolder = path.join(workFolder, 'tmp')
@@ -114,4 +115,43 @@ test('an abort during the tail of end() destroys the output, closes the template
     await assertUsable(template, [{ date: 1, item: 'a', qty: 1 }])
     await template.close()
     assert.deepEqual(fs.readdirSync(temporaryFolder), [])
+})
+
+async function countRawReaders(run: (counts: { opened: number, closed: number }) => Promise<void>): Promise<{ opened: number, closed: number }> {
+    const prototype = FileByteSource.prototype
+    const original = prototype.openReader
+    const counts = { opened: 0, closed: 0 }
+    prototype.openReader = async function (this: FileByteSource): Promise<RawReader> {
+        const reader = await original.call(this)
+        counts.opened++
+        const close = reader.close.bind(reader)
+        reader.close = async () => { await close(); counts.closed++ }
+        return reader
+    }
+    try {
+        await run(counts)
+    } finally {
+        prototype.openReader = original
+    }
+    return counts
+}
+
+test('the raw copy keeps one file handle for a fill and closes it after end() and after an abort', async () => {
+    const template = await openTemplate(hostileFile('parts', rawCopyParts))
+    const finished = await countRawReaders(async () => {
+        const writer = template.createWriter(collect().stream)
+        await writer.writeObjects(ROWS)
+        await writer.end()
+    })
+    assert.deepEqual(finished, { opened: 1, closed: 1 })
+    const aborted = await countRawReaders(async counts => {
+        let writer: TemplateWriter | undefined
+        const output = new TriggerOutput((_chunk, writes) => writes === 60, () => { void writer?.abort(new Error('stop in the copy')) })
+        writer = template.createWriter(output)
+        await assert.rejects(writer.writeObjects(ROWS))
+        await writer.abort().catch(() => {})
+        for (let attempt = 0; attempt < 100 && counts.closed === 0; attempt++) await new Promise(resolve => setTimeout(resolve, 10))
+    })
+    assert.deepEqual(aborted, { opened: 1, closed: 1 })
+    await template.close()
 })

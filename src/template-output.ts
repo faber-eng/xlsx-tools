@@ -2,7 +2,7 @@ import { ByteSink } from './byte-sink'
 import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
 import { MAX_ZIP32_BYTES } from './workbook-limits'
 import { RawZipEntry, ZipWriter, copyRawEntry, utf8Bytes } from './zip-writer'
-import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
+import { RawReader, StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 
 const PENDING_FLUSH_CHARS = 64 * 1024
 const MAX_QUEUED_BYTES = 128 * 1024
@@ -59,6 +59,7 @@ export class TemplateOutput {
     private readonly zip: ZipWriter
     private failure: Error | undefined
     private finished = false
+    private rawReader: Promise<RawReader> | undefined
 
     constructor(private readonly sink: ByteSink, private readonly background: boolean) {
         this.zip = new ZipWriter((error, chunk) => {
@@ -114,7 +115,9 @@ export class TemplateOutput {
 
     async copyRaw(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry): Promise<void> {
         const raw = new RawZipEntry(entry.name, entry.method, entry.crc, entry.size, entry.compressedSize)
-        await copyRawEntry(this.zip, raw, archive.rawChunks(entry, registry), () => this.settle(undefined))
+        this.throwFailure()
+        this.rawReader ??= archive.source.openReader()
+        await copyRawEntry(this.zip, raw, archive.rawChunks(entry, registry, await this.rawReader), () => this.settle(undefined))
         this.throwFailure()
     }
 
@@ -122,6 +125,7 @@ export class TemplateOutput {
         try {
             this.zip.end()
             this.throwFailure()
+            await this.closeRawReader()
             await this.sink.close()
         } catch (error) {
             await this.abort(error as Error).catch(() => {})
@@ -135,6 +139,16 @@ export class TemplateOutput {
         this.finished = true
         this.failure ??= error ?? new Error('The export was aborted')
         this.zip.terminate()
-        await this.sink.abort(error)
+        try {
+            await this.sink.abort(error)
+        } finally {
+            await this.closeRawReader().catch(() => {})
+        }
+    }
+
+    private async closeRawReader(): Promise<void> {
+        const opening = this.rawReader
+        this.rawReader = undefined
+        if (opening !== undefined) await (await opening).close()
     }
 }

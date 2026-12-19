@@ -73,6 +73,8 @@ Fuzz these cases:
 - The 1,000,000 row test takes about 7 seconds, so it is always on.
 - Examples compare `definedNames` too. A wrong `_fill_<n>` fails the check.
 
+The hostile template tests check the live heap after a forced collection and the exit of the child under `--max-old-space-size=48`. They do not check the peak `heapUsed`: that limit is for the old space only, so the peak also counts the young space. CI had a peak of 53 to 58 MB for the shared formula masters case, with no out-of-memory error.
+
 ## Decisions of the low findings
 
 - A cached value before the formula (`<c t="str"><v>old</v><f>B5</f></c>`): the rewriter keeps the cell tag back through the `<v>` start and end tags (`keepHeld`). When the `<f>` comes, it drops the text between the cell tag and the formula (`dropHeld`) and removes the `t` attribute. The rewriter throws `LIMIT` when the kept text is more than 4 MiB.

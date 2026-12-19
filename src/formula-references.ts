@@ -22,6 +22,7 @@ const PREFIX_PRESENT = 1
 const PREFIX_QUOTED = 2
 const PREFIX_EXTERNAL = 4
 const PREFIX_THREE_D = 8
+const PREFIX_ERROR = 16
 const MAX_REFERENCE_DIGITS = 7
 const REF_ERROR = '#REF!'
 
@@ -362,7 +363,6 @@ export function compileFormula(text: string, recordPrefixes = false): CompiledFo
     return { text, references: references.slice(0, used * STRIDE) }
 }
 
-/** Sets `prefixFound` to the sheet name text before the `!` that comes right before the reference at `index`. */
 function findPrefix(
     text: string, index: number, quotedStart: number, quotedEnd: number, bracketStart: number, bracketEnd: number,
     word1Start: number, word1End: number, word2Start: number, word2End: number
@@ -386,7 +386,12 @@ function findPrefix(
         prefixFound.flags = flags
         return
     }
-    if (word1End !== bang) return
+    if (word1End !== bang) {
+        prefixFound.start = bang
+        prefixFound.end = bang
+        prefixFound.flags = PREFIX_PRESENT | PREFIX_ERROR
+        return
+    }
     let start = word1Start
     let flags = PREFIX_PRESENT
     if (bracketEnd === start) {
@@ -483,6 +488,7 @@ export class RowInsertPlan {
     readonly cumulative: Float64Array
     readonly targetName: string
     threeDHit = false
+    formulaTooLong = false
     threeDIncludesTarget: ((first: string, last: string) => boolean) | undefined
 
     constructor(points: readonly InsertPoint[], targetName: string) {
@@ -502,12 +508,10 @@ export class RowInsertPlan {
         }
     }
 
-    /** The number of points with a row less than `row`. */
     countBefore(row: number): number {
         return this.countThrough(row - 1)
     }
 
-    /** The number of points with a row of `row` or less. */
     countThrough(row: number): number {
         const rows = this.rows
         let low = 0
@@ -530,20 +534,62 @@ function unquoteSheetName(text: string): string {
     return text.indexOf("''") === -1 ? text : text.split("''").join("'")
 }
 
+function lowerCode(code: number): number {
+    if (code >= 65 && code <= 90) return code + 32
+    if (code < 128) return code
+    const lower = String.fromCharCode(code).toLowerCase()
+    return lower.length === 1 ? lower.charCodeAt(0) : code
+}
+
+/** Compares the sheet name in `text[start, end)` with a lower case name, without a copy. A quoted name has `''` for each `'`. */
+function sheetNameEquals(text: string, start: number, end: number, quoted: boolean, lowerName: string): boolean {
+    let position = quoted ? start + 1 : start
+    const stop = quoted ? end - 1 : end
+    const length = lowerName.length
+    let matched = 0
+    while (position < stop) {
+        const code = text.charCodeAt(position)
+        if (quoted && code === APOSTROPHE && text.charCodeAt(position + 1) === APOSTROPHE) position++
+        if (matched >= length || lowerCode(code) !== lowerName.charCodeAt(matched)) return false
+        matched++
+        position++
+    }
+    return matched === length
+}
+
+function sameSheetName(text: string, firstStart: number, firstEnd: number, firstQuoted: boolean, secondStart: number, secondEnd: number, secondQuoted: boolean): boolean {
+    let first = firstQuoted ? firstStart + 1 : firstStart
+    const firstStop = firstQuoted ? firstEnd - 1 : firstEnd
+    let second = secondQuoted ? secondStart + 1 : secondStart
+    const secondStop = secondQuoted ? secondEnd - 1 : secondEnd
+    while (first < firstStop && second < secondStop) {
+        let left = text.charCodeAt(first)
+        let right = text.charCodeAt(second)
+        if (firstQuoted && left === APOSTROPHE && text.charCodeAt(first + 1) === APOSTROPHE) first++
+        if (secondQuoted && right === APOSTROPHE && text.charCodeAt(second + 1) === APOSTROPHE) second++
+        left = lowerCode(left)
+        right = lowerCode(right)
+        if (left !== right) return false
+        first++
+        second++
+    }
+    return first >= firstStop && second >= secondStop
+}
+
 function prefixTargetsSheet(text: string, prefixes: Int32Array, reference: number, ownerIsTarget: boolean, plan: RowInsertPlan): boolean {
     const flags = prefixes[reference * PREFIX_STRIDE + 2]
     if ((flags & PREFIX_PRESENT) === 0) return ownerIsTarget
-    if ((flags & PREFIX_EXTERNAL) !== 0) return false
+    if ((flags & (PREFIX_EXTERNAL | PREFIX_ERROR)) !== 0) return false
     const start = prefixes[reference * PREFIX_STRIDE]
     const end = prefixes[reference * PREFIX_STRIDE + 1]
     const quoted = (flags & PREFIX_QUOTED) !== 0
-    const name = quoted ? unquoteSheetName(text.substring(start + 1, end - 1)) : text.substring(start, end)
     if ((flags & PREFIX_THREE_D) !== 0) {
+        const name = quoted ? unquoteSheetName(text.substring(start + 1, end - 1)) : text.substring(start, end)
         const colon = name.indexOf(':')
         if (plan.includesTarget(name.substring(0, colon), name.substring(colon + 1))) plan.threeDHit = true
         return false
     }
-    return name.toLowerCase() === plan.targetName
+    return sheetNameEquals(text, start, end, quoted, plan.targetName)
 }
 
 /** True when the single cell at `at` is the first end of `Sheet!A1:Sheet!A5`: a colon, then a cell with the same sheet name. */
@@ -554,16 +600,15 @@ function isLongRange(text: string, references: Int32Array, prefixes: Int32Array,
     const index = at / STRIDE
     const nextIndex = next / STRIDE
     const flags = prefixes[index * PREFIX_STRIDE + 2]
-    if ((flags & PREFIX_PRESENT) === 0 || flags !== prefixes[nextIndex * PREFIX_STRIDE + 2] || text.charCodeAt(firstEnd) !== COLON) return false
+    const nextFlags = prefixes[nextIndex * PREFIX_STRIDE + 2]
+    if ((flags & PREFIX_PRESENT) === 0 || (flags & ~PREFIX_QUOTED) !== (nextFlags & ~PREFIX_QUOTED) || text.charCodeAt(firstEnd) !== COLON) return false
     const secondPrefixStart = prefixes[nextIndex * PREFIX_STRIDE]
     if (secondPrefixStart !== firstEnd + 1) return false
-    const firstStart = prefixes[index * PREFIX_STRIDE]
-    const length = prefixes[index * PREFIX_STRIDE + 1] - firstStart
-    if (prefixes[nextIndex * PREFIX_STRIDE + 1] - secondPrefixStart !== length) return false
-    for (let offset = 0; offset < length; offset++) {
-        if (text.charCodeAt(firstStart + offset) !== text.charCodeAt(secondPrefixStart + offset)) return false
-    }
-    return true
+    return sameSheetName(
+        text,
+        prefixes[index * PREFIX_STRIDE], prefixes[index * PREFIX_STRIDE + 1], (flags & PREFIX_QUOTED) !== 0,
+        secondPrefixStart, prefixes[nextIndex * PREFIX_STRIDE + 1], (nextFlags & PREFIX_QUOTED) !== 0
+    )
 }
 
 /**
@@ -576,6 +621,9 @@ function isLongRange(text: string, references: Int32Array, prefixes: Int32Array,
  * at the last row of the sheet stays. Whole columns do not change. Whole rows follow the range rule. A row past the last row of the sheet
  * becomes `#REF!`. `insidePoint` is the index of the point whose template row owns the formula. The end of a range at that M does not grow,
  * and the caller then moves the result down with `shiftFormula`.
+ *
+ * A reference with `#REF!` before the `!` (a deleted sheet) never counts. A result over `MAX_FORMULA_CHARS` sets `plan.formulaTooLong`.
+ * The caller must then fail with `LIMIT`, as the reader does for a shared formula that grows too much.
  */
 export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, ownerIsTarget: boolean, insidePoint = -1): string {
     const prefixes = compiled.prefixes
@@ -634,7 +682,10 @@ export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, owner
         last = end
         changed = true
     }
-    return changed ? ownText(output + text.substring(last)) : text
+    if (!changed) return text
+    const result = output + text.substring(last)
+    if (result.length > MAX_FORMULA_CHARS) plan.formulaTooLong = true
+    return ownText(result)
 }
 
 function readPart(text: string, start: number, length: number, maxAbsolute: number): number {

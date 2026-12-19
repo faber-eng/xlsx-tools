@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import * as fs from 'fs'
 import * as path from 'path'
-import { compileFormula, insertRows, InsertPoint, RowInsertPlan, shiftFormula } from '../src/formula-references'
+import { compileFormula, insertRows, MAX_FORMULA_CHARS, InsertPoint, RowInsertPlan, shiftFormula } from '../src/formula-references'
 
 const MAX_ROW = 1048576
 const TARGET = 'Sheet1'
@@ -78,7 +78,12 @@ test('the long range form with the same sheet name on both ends follows the rang
     assert.equal(insert("'Sheet1'!A1:'Sheet1'!A5", area, false), "'Sheet1'!A1:'Sheet1'!A104")
     assert.equal(insert('Sheet1!A9:Sheet1!A5', area, false), 'Sheet1!A108:Sheet1!A5')
     assert.equal(insert('Sheet1!A1:Other!A5', area, false), 'Sheet1!A1:Other!A5')
-    assert.equal(insert('Sheet1!A1:sheet1!A5', area, false), 'Sheet1!A1:sheet1!A5')
+    assert.equal(insert('Sheet1!A1:sheet1!A5', area, false), 'Sheet1!A1:sheet1!A104')
+    assert.equal(insert("'Sheet1'!A1:Sheet1!A5", area, false), "'Sheet1'!A1:Sheet1!A104")
+    assert.equal(insert("Sheet1!A1:'sheet1'!A5", area, false), "Sheet1!A1:'sheet1'!A104")
+    assert.equal(insert("'it''s'!A1:'IT''S'!A5", area, false, -1, "it's"), "'it''s'!A1:'IT''S'!A104")
+    assert.equal(insert("'it''s'!A1:'it''x'!A5", area, false, -1, "it's"), "'it''s'!A1:'it''x'!A5")
+    assert.equal(insert("'it''s'!A1:'its'!A5", area, false, -1, "it's"), "'it''s'!A1:'its'!A5")
     assert.equal(insert('Other!A1:Other!A5', area, true), 'Other!A1:Other!A5')
     assert.equal(insert('Sheet1!A6:Sheet1!A1048576', [{ row: 5, extra: 2000000 }], false), 'Sheet1!#REF!')
     assert.equal(insert('SUM(Sheet1!A1:Sheet1!A5,Sheet1!B5)', area, false), 'SUM(Sheet1!A1:Sheet1!A104,Sheet1!B5)')
@@ -375,4 +380,36 @@ test('with no extra rows the text does not change', () => {
         }
         assert.equal(insert(text, [{ row: 5, extra: 0 }, { row: 9, extra: 0 }]), text)
     }
+})
+
+test('a sheet name is compared without case, with quotes and doubled apostrophes removed', () => {
+    assert.equal(insert("'sheet1'!A6", area, false), "'sheet1'!A105")
+    assert.equal(insert("'it''s a'!A6", area, false, -1, "It's A"), "'it''s a'!A105")
+    assert.equal(insert("'it''s'!A6", area, false, -1, "its"), "'it''s'!A6")
+    assert.equal(insert('Sheet1x!A6', area, false), 'Sheet1x!A6')
+    assert.equal(insert('Sheet!A6', area, false), 'Sheet!A6')
+    assert.equal(insert("'\u00dcber'!A6", area, false, -1, '\u00fcber'), "'\u00dcber'!A105")
+})
+
+test('a reference after #REF! (a deleted sheet) is not on the target sheet', () => {
+    assert.equal(insert('#REF!A6', area, true), '#REF!A6')
+    assert.equal(insert('#REF!A6+A6', area, true), '#REF!A6+A105')
+    assert.equal(insert('SUM(#REF!A6:A8)', area, true), 'SUM(#REF!A6:A8)')
+    assert.equal(insert('#REF!A6', area, false), '#REF!A6')
+})
+
+test('a formula that grows past the limit sets formulaTooLong', () => {
+    const text = 'A9+'.repeat(2047) + 'A9'
+    const plan = new RowInsertPlan([{ row: 5, extra: 1000000 }], TARGET)
+    const result = insertRows(compileFormula(text, true), plan, true)
+    assert.equal(text.length, 6143)
+    assert.equal(result.length, 18431)
+    assert.ok(result.length > MAX_FORMULA_CHARS)
+    assert.equal(plan.formulaTooLong, true)
+    const small = new RowInsertPlan(area, TARGET)
+    insertRows(compileFormula('A9+A9', true), small, true)
+    assert.equal(small.formulaTooLong, false)
+    const unchanged = new RowInsertPlan([{ row: 5, extra: 1000000 }], TARGET)
+    insertRows(compileFormula('A1+'.repeat(3000) + 'A1', true), unchanged, true)
+    assert.equal(unchanged.formulaTooLong, false)
 })

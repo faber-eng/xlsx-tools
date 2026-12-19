@@ -204,6 +204,13 @@ test('get returns the unprefixed attribute before a prefixed one with the same l
     assert.deepEqual(seen, ['B2', 'own', 'A1', undefined, 'B2', undefined, undefined, undefined])
 })
 
+test('getPrefixed returns the prefixed attribute before an unprefixed one', () => {
+    const seen: (string | undefined)[] = []
+    const handler: XmlHandler = { wantsText: false, open(_name, attributes) { seen.push(attributes.getPrefixed('id')) }, text() {}, close() {} }
+    new XmlScanner(handler, 'a.xml').write('<s id="own" r:id="rId1"/><s r:id="rId1" id="own"/><s id="own"/><s r:id="rId3"/><s a="1"/>')
+    assert.deepEqual(seen, ['rId1', 'rId1', 'own', 'rId3', undefined])
+})
+
 test('get keeps the old result for attributes without prefixes', () => {
     const attributes: string[] = []
     const handler: XmlHandler = { wantsText: false, open(_name, found) { attributes.push(found.get('r') ?? '-', found.get('t') ?? '-') }, text() {}, close() {} }

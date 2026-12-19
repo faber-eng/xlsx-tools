@@ -21,6 +21,17 @@ export class XmlAttributes {
         }
         return fallback
     }
+
+    /** For relationship attributes such as `r:id`: a prefixed attribute wins over an unprefixed one with the same local name. */
+    getPrefixed(name: string): string | undefined {
+        let fallback: string | undefined
+        for (let index = 0; index < this.count; index++) {
+            if (this.names[index] !== name) continue
+            if (this.prefixed[index]) return this.values[index]
+            if (fallback === undefined) fallback = this.values[index]
+        }
+        return fallback
+    }
 }
 
 export interface XmlHandler {

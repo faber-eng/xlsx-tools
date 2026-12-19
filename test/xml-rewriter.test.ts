@@ -323,3 +323,19 @@ test('an unprefixed attribute wins over a prefixed one with the same local name'
     assert.deepEqual(seen, ['B2', 'B2', 'A1'])
     assert.equal(await run('<c x:r="A1" r="B2"/>', { open(name, _attributes, edit) { if (name === 'c') edit.removeAttribute('r') } }), '<c x:r="A1"/>')
 })
+
+test('an edit with the prefixed choice goes to the prefixed attribute first', async () => {
+    const seen: (string | undefined)[] = []
+    const handler: XmlRewriteHandler = {
+        open(name, attributes, edit) {
+            if (name !== 'sheet') return
+            seen.push(attributes.getPrefixed('id'))
+            edit.setAttribute('id', 'rId9', true)
+        }
+    }
+    assert.equal(await run('<sheet id="rId2" r:id="rId1"/>', handler), '<sheet id="rId2" r:id="rId9"/>')
+    assert.equal(await run('<sheet r:id="rId1" id="rId2"/>', handler), '<sheet r:id="rId9" id="rId2"/>')
+    assert.equal(await run('<sheet id="rId2"/>', handler), '<sheet id="rId9"/>')
+    assert.deepEqual(seen, ['rId1', 'rId1', 'rId2'])
+    assert.equal(await run('<sheet id="rId2" r:id="rId1"/>', { open(name, _attributes, edit) { if (name === 'sheet') edit.removeAttribute('id', true) } }), '<sheet id="rId2"/>')
+})

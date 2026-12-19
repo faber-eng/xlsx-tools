@@ -32,6 +32,7 @@ function localOf(name: string): string {
 export class XmlTagEdit {
     names: string[] = []
     values: (string | undefined)[] = []
+    prefixedFirst: boolean[] = []
     before = ''
     after = ''
     mode = MODE_NONE
@@ -43,6 +44,7 @@ export class XmlTagEdit {
     reset(isOpen: boolean): void {
         this.names.length = 0
         this.values.length = 0
+        this.prefixedFirst.length = 0
         this.before = ''
         this.after = ''
         this.mode = MODE_NONE
@@ -52,16 +54,19 @@ export class XmlTagEdit {
     }
 
     /** Sets an attribute value. The value is plain text. The rewriter escapes it. The name is the local name of an old attribute, or the full name of a new one. */
-    setAttribute(name: string, value: string): void {
+    setAttribute(name: string, value: string, prefixed = false): void {
         this.requireOpen()
         this.names.push(name)
         this.values.push(value)
+        this.prefixedFirst.push(prefixed)
     }
 
-    removeAttribute(name: string): void {
+    /** With `prefixed` true, the edit goes to a prefixed attribute such as `r:id` before an unprefixed one with the same local name. */
+    removeAttribute(name: string, prefixed = false): void {
         this.requireOpen()
         this.names.push(name)
         this.values.push(undefined)
+        this.prefixedFirst.push(prefixed)
     }
 
     /** The text is plain. The rewriter escapes it. */
@@ -142,13 +147,20 @@ function attributeSpans(tag: string): { spans: AttributeSpan[], closeAt: number 
     }
 }
 
-function findSpan(spans: AttributeSpan[], name: string): AttributeSpan | undefined {
-    for (let index = 0; index < spans.length; index++) {
-        if (spans[index].name === name) return spans[index]
+function findSpan(spans: AttributeSpan[], name: string, prefixedFirst: boolean): AttributeSpan | undefined {
+    if (!prefixedFirst) {
+        for (let index = 0; index < spans.length; index++) {
+            if (spans[index].name === name) return spans[index]
+        }
     }
     for (let index = 0; index < spans.length; index++) {
         const span = spans[index]
-        if (localOf(span.name) === name && !span.name.startsWith('xmlns')) return span
+        if (span.name !== name && localOf(span.name) === name && !span.name.startsWith('xmlns')) return span
+    }
+    if (prefixedFirst) {
+        for (let index = 0; index < spans.length; index++) {
+            if (spans[index].name === name) return spans[index]
+        }
     }
     return undefined
 }
@@ -164,21 +176,21 @@ function escapeAttributeValue(value: string): string {
     return escaped.replace(/[\t\n\r']/g, character => character === '\t' ? '&#9;' : character === '\n' ? '&#10;' : character === '\r' ? '&#13;' : '&apos;')
 }
 
-function lastEditOf(names: string[], spans: AttributeSpan[], index: number): boolean {
-    const span = findSpan(spans, names[index])
+function lastEditOf(names: string[], prefixedFirst: boolean[], spans: AttributeSpan[], index: number): boolean {
+    const span = findSpan(spans, names[index], prefixedFirst[index])
     for (let later = index + 1; later < names.length; later++) {
-        if (span === undefined ? names[later] === names[index] : findSpan(spans, names[later]) === span) return false
+        if (span === undefined ? names[later] === names[index] : findSpan(spans, names[later], prefixedFirst[later]) === span) return false
     }
     return true
 }
 
-function rewriteTag(tag: string, names: string[], values: (string | undefined)[]): string {
+function rewriteTag(tag: string, names: string[], values: (string | undefined)[], prefixedFirst: boolean[]): string {
     const { spans, closeAt } = attributeSpans(tag)
     const replaced: { span: AttributeSpan, text: string | undefined }[] = []
     let added = ''
     for (let index = 0; index < names.length; index++) {
-        if (!lastEditOf(names, spans, index)) continue
-        const span = findSpan(spans, names[index])
+        if (!lastEditOf(names, prefixedFirst, spans, index)) continue
+        const span = findSpan(spans, names[index], prefixedFirst[index])
         const value = values[index]
         if (span === undefined) {
             if (value !== undefined) added += ` ${names[index]}="${escapeAttributeValue(value)}"`
@@ -329,7 +341,7 @@ export class XmlRewriter {
         this.output += edit.before
         let tag = this.window.substring(tokenStart - this.windowStart, tokenEnd - this.windowStart)
         const selfClosing = tag.charCodeAt(tag.length - 2) === SLASH
-        if (hasAttributeEdit) tag = rewriteTag(tag, edit.names, edit.values)
+        if (hasAttributeEdit) tag = rewriteTag(tag, edit.names, edit.values, edit.prefixedFirst)
         if (edit.mode === MODE_DROP) {
             this.skipTo(tokenEnd)
             this.dropDepth = 1

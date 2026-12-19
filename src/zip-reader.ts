@@ -29,6 +29,10 @@ export interface ZipEntry {
     dataStart?: number
 }
 
+function isAsciiLetter(code: number): boolean {
+    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
 function refuseUnsafeName(name: string): void {
     const length = name.length
     let segmentStart = 0
@@ -46,7 +50,7 @@ function refuseUnsafeName(name: string): void {
         if (segmentLength === 2 && name.charCodeAt(segmentStart) === 46 && name.charCodeAt(segmentStart + 1) === 46) {
             throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(name)} has a ".." part. A template cannot have this.`)
         }
-        if (segmentLength === 2 && segmentStart === 0 && name.charCodeAt(1) === 58) {
+        if (segmentStart === 0 && segmentLength >= 2 && name.charCodeAt(1) === 58 && isAsciiLetter(name.charCodeAt(0))) {
             throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(name)} is an absolute name. A template cannot have this.`)
         }
         segmentStart = index + 1

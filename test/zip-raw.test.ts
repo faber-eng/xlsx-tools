@@ -327,7 +327,7 @@ test('rawChunks throws after a failed validateForRawCopy', async () => {
 })
 
 test('validateForRawCopy refuses unsafe entry names', async () => {
-    const names = ['../x', 'a/../x', 'a/..', '/x', 'C:\\x', 'C:/x', 'a\\b', 'a\u0000b', 'a\u0001b', 'a\u007fb', 'a//b', '']
+    const names = ['../x', 'a/../x', 'a/..', '/x', 'C:\\x', 'C:/x', 'C:x', 'z:file.xml', 'C:xl/a.xml', 'a\\b', 'a\u0000b', 'a\u0001b', 'a\u007fb', 'a//b', '']
     for (const name of names) {
         const archive = await open(buildZip([{ name }, { name: 'ok' }]))
         await assert.rejects(archive.validateForRawCopy(), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_ZIP', JSON.stringify(name))

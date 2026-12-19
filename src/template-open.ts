@@ -66,6 +66,22 @@ const ACTIVE_PART_TYPES = new Set([
 ])
 const ACTIVE_PART_FOLDERS = ['xl/externallinks/', 'xl/activex/', 'xl/embeddings/', 'xl/querytables/', 'xl/macrosheets/', 'xl/dialogsheets/', 'xl/webextensions/']
 
+const MAX_ACTIVE_NAMES = 10
+const MAX_ACTIVE_OVERFLOW = 1000
+const IMAGE_RELATIONSHIP_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image'
+const MAX_CONTENT_ID_TARGET = 1024
+const FORBIDDEN_TARGET_CHARACTERS = /[\u0000-\u001f\u007f\\]/
+
+function isContentIdPicture(type: string, target: string): boolean {
+    return type === IMAGE_RELATIONSHIP_TYPE && target.length <= MAX_CONTENT_ID_TARGET &&
+        target.substring(0, 4).toLowerCase() === 'cid:' && !FORBIDDEN_TARGET_CHARACTERS.test(target)
+}
+
+function listActiveNames(found: string[], more: number): string {
+    const shown = found.join(', ')
+    return more > 0 ? `${shown} and ${more} more` : shown
+}
+
 function listNames(names: string[]): string {
     const shown = names.slice(0, MAX_LISTED_NAMES).join(', ')
     return names.length > MAX_LISTED_NAMES ? `${shown} and ${names.length - MAX_LISTED_NAMES} more` : shown
@@ -381,8 +397,14 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
 /** Refuses active content (external links, OLE objects, controls, data connections, macro sheets, web extensions, links to other files) unless the caller allows it. */
 export async function checkActiveContent(base: TemplateBase): Promise<void> {
     const found: string[] = []
+    const listed = new Set<string>()
+    const overflow = new Set<string>()
     const note = (text: string): void => {
-        if (found.length < MAX_LISTED_NAMES) found.push(text)
+        if (listed.has(text)) return
+        if (found.length < MAX_ACTIVE_NAMES) {
+            listed.add(text)
+            found.push(text)
+        } else if (overflow.size < MAX_ACTIVE_OVERFLOW) overflow.add(text)
     }
     for (const [part, type] of base.contentTypeOverrides) {
         if (ACTIVE_PART_TYPES.has(type.toLowerCase())) note(base.archive.find(part)?.name ?? part)
@@ -402,12 +424,12 @@ export async function checkActiveContent(base: TemplateBase): Promise<void> {
             const kind = relationship.type.substring(relationship.type.lastIndexOf('/') + 1)
             const lowerKind = kind.toLowerCase()
             if (ACTIVE_RELATIONSHIP_KINDS.has(lowerKind)) note(`${relationshipParts[index]} (${kind})`)
-            else if (relationship.external && lowerKind !== 'hyperlink') note(`${relationshipParts[index]} (a link to ${relationship.target.substring(0, 80)})`)
+            else if (relationship.external && lowerKind !== 'hyperlink' && !isContentIdPicture(relationship.type, relationship.target)) note(`${relationshipParts[index]} (a link to ${relationship.target.substring(0, 80)})`)
         }
     }
     if (found.length > 0) {
         throw new TemplateError('ACTIVE_CONTENT',
-            `The template has active content: ${listNames(found)}. External links, OLE objects, form controls, data connections, macro sheets, web extensions and links to other files can read other files, call other computers or start programs when a person opens the output. ` +
+            `The template has active content: ${listActiveNames(found, overflow.size)}. External links, OLE objects, form controls, data connections, macro sheets, web extensions and links to other files can read other files, call other computers or start programs when a person opens the output. ` +
             'Fix: remove them from the template. Or, when you trust the template, pass { allowActiveContent: true } to openTemplate. The library then copies them as they are.')
     }
 }

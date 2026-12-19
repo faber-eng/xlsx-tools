@@ -406,3 +406,74 @@ test('hyperlinks that keep one hyperlink stay, and hyperlinks with an unreadable
     const odd = await fill(oneSheet(rows, { tail: '<hyperlinks><hyperlink ref="A5" location="Data!A1"/><hyperlink ref="A:A" location="Data!A1"/></hyperlinks>' }), [{ a: 1 }, { a: 2 }])
     assert.match(tailOf(odd.files), /<hyperlinks><hyperlink ref="A:A"/)
 })
+
+function imageLink(target: string, type = 'image'): Buffer {
+    return activeCase({ 'xl/drawings/_rels/drawing1.xml.rels': rels(`<Relationship Id="rId1" Type="${REL_NS}/${type}" Target="${target}" TargetMode="External"/>`) })
+}
+
+test('active content message: a part appears once and the list stops at 10 names', async () => {
+    const duplicate = activeCase({
+        'xl/externalLinks/externalLink1.xml': '<externalLink/>',
+        'xl/externalLinks/externalLink2.xml': '<externalLink/>'
+    }, {
+        'xl/externalLinks/externalLink1.xml': `${CT}.spreadsheetml.externalLink+xml`,
+        'xl/externalLinks/externalLink2.xml': `${CT}.spreadsheetml.externalLink+xml`
+    })
+    await assert.rejects(openTemplate(duplicate), (error: TemplateError) => {
+        const list = error.message.split('active content: ')[1].split('. External links')[0]
+        const names = list.split(', ')
+        return error.code === 'ACTIVE_CONTENT' && names.length === new Set(names).size && names.length === 2
+    })
+
+    const parts: Record<string, string> = {}
+    const overrides: Record<string, string> = {}
+    for (let index = 1; index <= 15; index++) {
+        parts[`xl/externalLinks/externalLink${index}.xml`] = '<externalLink/>'
+        overrides[`xl/externalLinks/externalLink${index}.xml`] = `${CT}.spreadsheetml.externalLink+xml`
+    }
+    await assert.rejects(openTemplate(activeCase(parts, overrides)), (error: TemplateError) => {
+        const list = error.message.split('active content: ')[1].split('. External links')[0]
+        return error.code === 'ACTIVE_CONTENT' && list.endsWith(' and 5 more') && list.split(', ').length === 10 && error.message.includes('Fix: remove them')
+    })
+})
+
+test('cid: link on an image opens and fills', async () => {
+    for (const target of ['cid:image002.png@01D8FD9C.F41DAA60', 'CID:image002.png']) {
+        const result = await fill(imageLink(target), [{ x: 'a' }])
+        assert.ok(result.files['xl/drawings/_rels/drawing1.xml.rels'].includes(target))
+    }
+})
+
+test('cid: link is refused on other types and with a bad target', async () => {
+    const refused = [
+        imageLink('cid:object1', 'oleObject'),
+        imageLink('cid:x', 'hlinkClick'),
+        imageLink('cid:x', 'video'),
+        imageLink('cid:x', 'audio'),
+        imageLink('file:///x.png'),
+        imageLink('\\\\host\\share\\x.png'),
+        imageLink('http://x/y.png'),
+        imageLink(' cid:x.png'),
+        imageLink('&#9;cid:x.png'),
+        imageLink('&#10;cid:x.png'),
+        imageLink('cid:x&#9;.png'),
+        imageLink('cid:x\\y.png'),
+        imageLink('%63id:x.png'),
+        imageLink(`cid:${'a'.repeat(1030)}`)
+    ]
+    for (const source of refused) {
+        await assert.rejects(openTemplate(source), (error: TemplateError) => error.code === 'ACTIVE_CONTENT')
+    }
+})
+
+test('external image targets: only cid: is allowed', async () => {
+    const schemes = ['file:///x.png', '\\\\host\\share\\x.png', '//host/x.png', 'http://x/y.png', 'https://x/y.png', 'ftp://x/y.png', 'smb://x/y.png',
+        'mhtml:x', 'ms-excel:x', 'javascript:x', 'data:image/png;base64,AA', '../x.png', 'x.png', '']
+    for (const target of schemes) {
+        await assert.rejects(openTemplate(imageLink(target)), (error: TemplateError) => error.code === 'ACTIVE_CONTENT', target)
+    }
+    for (const target of ['cid:x', 'CID:x']) {
+        const template = await openTemplate(imageLink(target))
+        await template.close()
+    }
+})

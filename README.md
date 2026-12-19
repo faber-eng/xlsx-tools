@@ -847,7 +847,7 @@ A cell that has its `<v>` value before its `<f>` formula fails with `BAD_XML` wh
 
 - external links, OLE objects, ActiveX and form controls, data connections and query tables
 - Excel 4.0 macro sheets, dialog sheets and web extensions (task panes)
-- each relationship with `TargetMode="External"`, for example a linked picture or the external data of a chart. A hyperlink to a web page or a file is the only external relationship that the library allows.
+- each relationship with `TargetMode="External"`, for example a linked picture or the external data of a chart. A hyperlink to a web page or a file is the only external relationship that the library allows. The one other exception is a picture link with a `cid:` target (a leftover of a pasted email): it cannot reach the network or a file. The picture does not show, as in the template.
 
 The library compares the relationship types without regard to the letter case. Such a file can read other files or call other computers when a person opens the output. Pass `allowActiveContent: true` to `openTemplate` when you trust the template. The library then copies these parts as they are. The template can also fail with an `XlsxReadError`, for example for a file with a password or a file that is not an `.xlsx` file.
 

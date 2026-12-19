@@ -82,3 +82,5 @@ Fuzz these cases:
 - The scan reads names `_fill_` with up to 15 digits. The writer gives `LIMIT` when a new name would need a number of 1e15 or more.
 - `remainingRows` is exact after the first write. Before it, it is `maxRows` when the library does not know the areas.
 - A `hyperlinks` element with no remaining child is also dropped when the writer adds a new `mergeCells` element. The rewriter can pause before a tag and drop it.
+- An external picture link with a `cid:` target is not active content, because `cid:` cannot reach the network or a file; 7 of 234 real files had it. The message of `ACTIVE_CONTENT` lists each part one time, 10 names at most.
+- The `cid:` exception is narrow: the type is exactly the image relationship type, the target starts with `cid:` at character 0 (ASCII case fold), has no control character or backslash and has 1,024 characters at most. The output keeps the relationship as it is.

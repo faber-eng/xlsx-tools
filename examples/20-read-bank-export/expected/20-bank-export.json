@@ -1,0 +1,29 @@
+{
+  "bank-html.xls": {
+    "format": "html",
+    "rows": [
+      "row 1: string \"Date\" | string \"Description\" | string \"Debit\" | string \"Credit\" | string \"Balance\"",
+      "row 2: Date 2026-11-03 | string \"Salary November\" | null | number 3200 | number 5200",
+      "row 3: Date 2026-11-04 | string \"Rent\" | number 1250 | null | number 3950",
+      "row 4: Date 2026-11-07 | string \"Grocery store\" | number 86.4 | null | number 3863.6"
+    ]
+  },
+  "bank-spreadsheetml.xls": {
+    "format": "spreadsheetml",
+    "rows": [
+      "row 1: string \"Date\" | string \"Description\" | string \"Debit\" | string \"Credit\" | string \"Balance\"",
+      "row 2: Date 2026-11-03 | string \"Salary November\" | null | number 3200 | number 5200",
+      "row 3: Date 2026-11-04 | string \"Rent\" | number 1250 | null | number 3950",
+      "row 4: Date 2026-11-07 | string \"Grocery store\" | number 86.4 | null | number 3863.6"
+    ]
+  },
+  "bank-tab.xls": {
+    "format": "tsv",
+    "rows": [
+      "row 1: string \"Date\" | string \"Description\" | string \"Debit\" | string \"Credit\" | string \"Balance\"",
+      "row 2: Date 2026-11-03 | string \"Salary November\" | null | number 3200 | number 5200",
+      "row 3: Date 2026-11-04 | string \"Rent\" | number 1250 | null | number 3950",
+      "row 4: Date 2026-11-07 | string \"Grocery store\" | number 86.4 | null | number 3863.6"
+    ]
+  }
+}

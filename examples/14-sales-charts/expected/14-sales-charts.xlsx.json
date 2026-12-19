@@ -1,0 +1,97 @@
+{
+  "sheets": [
+    {
+      "name": "Summary",
+      "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "Sales by region, January to June"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Sales",
+      "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "Month",
+            "North",
+            "South",
+            "West"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            "Jan",
+            120,
+            95,
+            70
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            "Feb",
+            135,
+            100,
+            82
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            "Mar",
+            150,
+            110,
+            90
+          ]
+        },
+        {
+          "number": 5,
+          "values": [
+            "Apr",
+            142,
+            125,
+            96
+          ]
+        },
+        {
+          "number": 6,
+          "values": [
+            "May",
+            160,
+            130,
+            104
+          ]
+        },
+        {
+          "number": 7,
+          "values": [
+            "Jun",
+            175,
+            138,
+            118
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 2,
+  "pictures": 0
+}

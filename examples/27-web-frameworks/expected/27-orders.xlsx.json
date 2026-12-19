@@ -1,0 +1,307 @@
+{
+  "sheets": [
+    {
+      "name": "Orders",
+      "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [
+        "x 0 y 1 frozen"
+      ],
+      "autoFilters": [],
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "ID",
+            "Customer",
+            "Amount"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            1,
+            "Customer 1",
+            7.35
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            2,
+            "Customer 2",
+            14.7
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            3,
+            "Customer 3",
+            22.05
+          ]
+        },
+        {
+          "number": 5,
+          "values": [
+            4,
+            "Customer 4",
+            29.4
+          ]
+        },
+        {
+          "number": 6,
+          "values": [
+            5,
+            "Customer 0",
+            36.75
+          ]
+        },
+        {
+          "number": 7,
+          "values": [
+            6,
+            "Customer 1",
+            44.1
+          ]
+        },
+        {
+          "number": 8,
+          "values": [
+            7,
+            "Customer 2",
+            51.45
+          ]
+        },
+        {
+          "number": 9,
+          "values": [
+            8,
+            "Customer 3",
+            58.8
+          ]
+        },
+        {
+          "number": 10,
+          "values": [
+            9,
+            "Customer 4",
+            66.15
+          ]
+        },
+        {
+          "number": 11,
+          "values": [
+            10,
+            "Customer 0",
+            73.5
+          ]
+        },
+        {
+          "number": 12,
+          "values": [
+            11,
+            "Customer 1",
+            80.85
+          ]
+        },
+        {
+          "number": 13,
+          "values": [
+            12,
+            "Customer 2",
+            88.2
+          ]
+        },
+        {
+          "number": 14,
+          "values": [
+            13,
+            "Customer 3",
+            95.55
+          ]
+        },
+        {
+          "number": 15,
+          "values": [
+            14,
+            "Customer 4",
+            102.9
+          ]
+        },
+        {
+          "number": 16,
+          "values": [
+            15,
+            "Customer 0",
+            110.25
+          ]
+        },
+        {
+          "number": 17,
+          "values": [
+            16,
+            "Customer 1",
+            117.6
+          ]
+        },
+        {
+          "number": 18,
+          "values": [
+            17,
+            "Customer 2",
+            124.95
+          ]
+        },
+        {
+          "number": 19,
+          "values": [
+            18,
+            "Customer 3",
+            132.3
+          ]
+        },
+        {
+          "number": 20,
+          "values": [
+            19,
+            "Customer 4",
+            139.65
+          ]
+        },
+        {
+          "number": 21,
+          "values": [
+            20,
+            "Customer 0",
+            147
+          ]
+        },
+        {
+          "number": 22,
+          "values": [
+            21,
+            "Customer 1",
+            154.35
+          ]
+        },
+        {
+          "number": 23,
+          "values": [
+            22,
+            "Customer 2",
+            161.7
+          ]
+        },
+        {
+          "number": 24,
+          "values": [
+            23,
+            "Customer 3",
+            169.05
+          ]
+        },
+        {
+          "number": 25,
+          "values": [
+            24,
+            "Customer 4",
+            176.4
+          ]
+        },
+        {
+          "number": 26,
+          "values": [
+            25,
+            "Customer 0",
+            183.75
+          ]
+        },
+        {
+          "number": 27,
+          "values": [
+            26,
+            "Customer 1",
+            191.1
+          ]
+        },
+        {
+          "number": 28,
+          "values": [
+            27,
+            "Customer 2",
+            198.45
+          ]
+        },
+        {
+          "number": 29,
+          "values": [
+            28,
+            "Customer 3",
+            205.8
+          ]
+        },
+        {
+          "number": 30,
+          "values": [
+            29,
+            "Customer 4",
+            213.15
+          ]
+        },
+        {
+          "number": 31,
+          "values": [
+            30,
+            "Customer 0",
+            220.5
+          ]
+        },
+        {
+          "number": 32,
+          "values": [
+            31,
+            "Customer 1",
+            227.85
+          ]
+        },
+        {
+          "number": 33,
+          "values": [
+            32,
+            "Customer 2",
+            235.2
+          ]
+        },
+        {
+          "number": 34,
+          "values": [
+            33,
+            "Customer 3",
+            242.55
+          ]
+        },
+        {
+          "number": 35,
+          "values": [
+            34,
+            "Customer 4",
+            249.9
+          ]
+        },
+        {
+          "number": 36,
+          "values": [
+            35,
+            "Customer 0",
+            257.25
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

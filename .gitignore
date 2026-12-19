@@ -37,6 +37,8 @@ logs
 
 !test/fixtures/**/*.xlsx
 !test/fixtures/**/*.xls
+!examples/*/input/*.xlsx
+!examples/*/input/*.xls
 
 # Example output
 examples/output/

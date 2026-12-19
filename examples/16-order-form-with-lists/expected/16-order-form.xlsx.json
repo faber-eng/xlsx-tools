@@ -1,0 +1,110 @@
+{
+  "sheets": [
+    {
+      "name": "Orders",
+      "state": "visible",
+      "merged": [],
+      "validations": [
+        "list C2:C7"
+      ],
+      "hyperlinks": [],
+      "frozenPanes": [
+        "x 0 y 1 frozen"
+      ],
+      "autoFilters": [
+        "A1:E7"
+      ],
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "Order",
+            "Customer",
+            "Status",
+            "Amount",
+            "Order page"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            "SO-1001",
+            "Nusa Trading",
+            "Open",
+            3597,
+            {
+              "formula": "HYPERLINK(\"https://example.com/orders/SO-1001\",\"Open\")",
+              "result": "Open"
+            }
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            "SO-1002",
+            "Kopi Hijau",
+            "Shipped",
+            648.5,
+            {
+              "formula": "HYPERLINK(\"https://example.com/orders/SO-1002\",\"Open\")",
+              "result": "Open"
+            }
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            "SO-1003",
+            "Laut Biru",
+            "Open",
+            1113.5,
+            {
+              "formula": "HYPERLINK(\"https://example.com/orders/SO-1003\",\"Open\")",
+              "result": "Open"
+            }
+          ]
+        },
+        {
+          "number": 5,
+          "values": [
+            "SO-1004",
+            "Sinar Mas Kecil",
+            "Cancelled",
+            1319.4,
+            {
+              "formula": "HYPERLINK(\"https://example.com/orders/SO-1004\",\"Open\")",
+              "result": "Open"
+            }
+          ]
+        },
+        {
+          "number": 6,
+          "values": [
+            "SO-1005",
+            "Tani Makmur",
+            "Shipped",
+            275,
+            {
+              "formula": "HYPERLINK(\"https://example.com/orders/SO-1005\",\"Open\")",
+              "result": "Open"
+            }
+          ]
+        },
+        {
+          "number": 7,
+          "values": [
+            null,
+            "Total",
+            null,
+            {
+              "formula": "SUM(D2:D6)",
+              "result": 6953.4
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

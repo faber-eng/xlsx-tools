@@ -1,0 +1,89 @@
+{
+  "sheets": [
+    {
+      "name": "Quote",
+      "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "Item",
+            "Quantity",
+            "Unit price",
+            "Line total",
+            "With tax"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            "Pump",
+            3,
+            150,
+            {
+              "formula": "B2*C2",
+              "result": 450
+            },
+            {
+              "formula": "D2:D4*1.1",
+              "result": 495,
+              "array": "E2:E4"
+            }
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            "Valve",
+            10,
+            14,
+            {
+              "formula": "B3*C3",
+              "result": 140
+            },
+            154
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            "Filter",
+            6,
+            30,
+            {
+              "formula": "B4*C4",
+              "result": 180
+            },
+            198
+          ]
+        },
+        {
+          "number": 5,
+          "values": [
+            "Total",
+            {
+              "formula": "SUM(B2:B4)",
+              "result": 19
+            },
+            null,
+            {
+              "formula": "SUM(D2:D4)",
+              "result": 770
+            },
+            {
+              "formula": "SUM(E2:E4)",
+              "result": 847
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

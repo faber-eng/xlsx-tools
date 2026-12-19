@@ -28,7 +28,8 @@
         "prepublishOnly": "npm run build",
         "test": "node -r ts-node/register --test \"test/**/*.test.ts\"",
         "bench": "node -r ts-node/register/transpile-only bench/memory.ts",
-        "examples:check": "tsc -p examples/tsconfig.json"
+        "examples:check": "tsc -p examples/tsconfig.json",
+        "examples:verify": "node -r ts-node/register/transpile-only examples/verify.ts"
     },
     "devDependencies": {
         "@types/node": "^20.0.0",

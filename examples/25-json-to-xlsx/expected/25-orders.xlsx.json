@@ -1,0 +1,59 @@
+{
+  "sheets": [
+    {
+      "name": "Orders",
+      "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [
+        "x 0 y 1 frozen"
+      ],
+      "autoFilters": [],
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "Order",
+            "Customer",
+            "Placed",
+            "Total",
+            "Paid"
+          ]
+        },
+        {
+          "number": 2,
+          "values": [
+            1,
+            "Acme",
+            "2026-11-03T00:00:00.000Z",
+            1250.5,
+            true
+          ]
+        },
+        {
+          "number": 3,
+          "values": [
+            2,
+            "Birch Ltd",
+            "2026-11-07T14:30:00.000Z",
+            89,
+            false
+          ]
+        },
+        {
+          "number": 4,
+          "values": [
+            3,
+            "Cedar & Co",
+            "2026-11-12T00:00:00.000Z",
+            null,
+            true
+          ]
+        }
+      ]
+    }
+  ],
+  "charts": 0,
+  "pictures": 0
+}

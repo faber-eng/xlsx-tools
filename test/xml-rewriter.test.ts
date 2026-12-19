@@ -1,15 +1,15 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { rewriteXml, XmlRewriter, XmlRewriteHandler, XmlTagEdit, XML_OUTPUT_BUFFER_CHARS } from '../src/xml-rewriter'
+import { rewriteXml, XmlRewriter, XmlRewriteHandler, XmlTagEdit, XML_OUTPUT_BUFFER_CHARS, MAX_HELD_CHARS } from '../src/xml-rewriter'
 import { XlsxReadError } from '../src/xlsx-read-error'
 
 async function* split(bytes: Buffer, size: number): AsyncGenerator<Uint8Array> {
     for (let at = 0; at < bytes.length; at += size) yield bytes.subarray(at, Math.min(at + size, bytes.length))
 }
 
-async function run(xml: string, handler: XmlRewriteHandler, size = 1 << 20): Promise<string> {
+async function run(xml: string, handler: XmlRewriteHandler, size = 1 << 20, maxHeldChars?: number): Promise<string> {
     const parts: Buffer[] = []
-    await rewriteXml(split(Buffer.from(xml), size), handler, 'test.xml', bytes => { parts.push(Buffer.from(bytes)) })
+    await rewriteXml(split(Buffer.from(xml), size), handler, 'test.xml', bytes => { parts.push(Buffer.from(bytes)) }, maxHeldChars)
     return Buffer.concat(parts).toString('utf8')
 }
 
@@ -461,4 +461,72 @@ test('holdForChild with edits of the same tag keeps the attribute edits and the 
         }
     }
     for (const size of [1, 4, 1 << 20]) assert.equal(await run('<r><c r="A1" t="str">\n  <f>x</f></c></r>', handler, size), '<r><c r="Z9">\n  <f>x</f></c></r>', `size ${size}`)
+})
+
+const HELD_FILLERS: Record<string, (length: number) => string> = {
+    comments: length => '<!--' + 'x'.repeat(length - 7) + '-->',
+    manyComments: length => '<!--c-->'.repeat(Math.floor(length / 8)),
+    instructions: length => '<?p ' + 'x'.repeat(length - 6) + '?>',
+    manyInstructions: length => '<?p?>'.repeat(Math.floor(length / 5)),
+    cdata: length => '<![CDATA[' + 'x'.repeat(length - 12) + ']]>',
+    whitespace: length => ' \n'.repeat(Math.floor(length / 2)),
+    text: length => 'ab'.repeat(Math.floor(length / 2))
+}
+
+function heldWithFiller(filler: string): string {
+    return `<r><c r="A1" t="str" s="1">${filler}<f>x</f><v>1</v></c><c r="B1"/></r>`
+}
+
+test('a held tag followed by a long run of non-element tokens is a LIMIT error, and a run under the limit is correct', async () => {
+    const limit = 3000
+    const expected = (filler: string): string => `<r><c r="A1" s="1">${filler}<f>x</f></c><c r="B1"/></r>`
+    for (const [kind, make] of Object.entries(HELD_FILLERS)) {
+        for (const size of [1, 3, 4096, 65536]) {
+            const under = make(limit - 200)
+            assert.equal(await run(heldWithFiller(under), heldHandler(), size, limit), expected(under), `${kind} under, size ${size}`)
+            await assert.rejects(
+                () => run(heldWithFiller(make(limit + 200)), heldHandler(), size, limit),
+                (error: XlsxReadError) => error.code === 'LIMIT' && error.message.includes(`more than ${limit} characters after a held tag`),
+                `${kind} over, size ${size}`
+            )
+        }
+    }
+})
+
+test('the held tag limit is 4 MiB, and one large block cannot pass it', async () => {
+    assert.equal(MAX_HELD_CHARS, 4 * 1048576)
+    const over = heldWithFiller(HELD_FILLERS.manyComments(MAX_HELD_CHARS + 1000))
+    for (const size of [4096, 65536, over.length]) {
+        await assert.rejects(() => run(over, heldHandler(), size), (error: XlsxReadError) => error.code === 'LIMIT' && error.message.includes(`more than ${MAX_HELD_CHARS} characters after a held tag`), `size ${size}`)
+    }
+    const under = HELD_FILLERS.manyComments(MAX_HELD_CHARS - 100000)
+    const output = await run(heldWithFiller(under), heldHandler(), 65536)
+    assert.equal(output, `<r><c r="A1" s="1">${under}<f>x</f></c><c r="B1"/></r>`)
+})
+
+test('the window stays under the limit while a tag is held, with the check at each write', () => {
+    const limit = 5000
+    const block = 700
+    const rewriter = new XmlRewriter(heldHandler(), 'test.xml', limit)
+    rewriter.write('<r><c r="A1" t="str">')
+    let largest = 0
+    assert.throws(() => {
+        for (let count = 0; count < 1000; count++) {
+            rewriter.write('<!--' + 'x'.repeat(block - 7) + '-->')
+            largest = Math.max(largest, rewriter.windowLength)
+        }
+    }, (error: XlsxReadError) => error.code === 'LIMIT')
+    assert.ok(largest <= limit, `window ${largest}`)
+})
+
+test('a tag that pauses the rewriter cannot grow the window: the scanner refuses a write until resume', () => {
+    const handler: XmlRewriteHandler = { open(name, _attributes, edit) { if (name === 'c') edit.pauseBefore() } }
+    const rewriter = new XmlRewriter(handler, 'test.xml', 5000)
+    rewriter.write('<r><c r="A1"/>')
+    assert.equal(rewriter.paused, true)
+    assert.throws(() => rewriter.write('<!--c-->'), /paused/)
+})
+
+test('holdForChild with a held self-closing tag and a drop still give the old output', async () => {
+    assert.equal(await run(HELD_XML, heldHandler(), 1, 100), '<r><c r="A1" s="1"> <f>x</f></c><c r="B1" t="str"><v>keep</v></c><c r="C1" t="b"/><c r="D1" t="e"></c></r>')
 })

@@ -1756,6 +1756,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Custom number formats of the template | 65,536 | fixed | `LIMIT` |
 | Columns of a table | 16,384 | fixed | `LIMIT` |
 | One XML token of a template part (for example the text of a formula) | 1,048,576 characters | fixed | `LIMIT` |
+| Text, comments and processing instructions between a cell tag and its formula, when the cell has a cached value type | 4,194,304 characters | fixed | `LIMIT` |
 | Hidden names for formulas that depend on the rows | 65,536 | fixed | `LIMIT` |
 | Formula text, also after the rows move. This includes defined names, charts and tables, and the check is at `openTemplate`. | 8,192 characters | fixed | `LIMIT` |
 | Shared formula masters that are open at one time in a sheet with an area | 65,536, 32 MiB | fixed | `LIMIT` |

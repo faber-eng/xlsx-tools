@@ -106,7 +106,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Dropdown lists | Yes, items or a formula | No | 255 characters of items, or `listFormula`. | [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists) |
 | Pictures | PNG, JPEG, GIF | Ignored | In a cell or on the sheet. 16 MiB for each picture. 100,000 in each workbook. | [Pictures](#pictures) |
 | Charts | Column, bar, line, pie | Ignored | 255 series. 64 charts on a sheet. No cached values. | [Charts](#charts) |
-| Templates | Fill a marked row of a styled file, single values, several areas, totals above the rows | No | Charts, pictures, tables and formulas stay. 200,000 rows with a 48 MB heap. | [Fill a template](#fill-a-template) |
+| Templates | Fill a marked row of a styled file, single values, several areas, totals above the rows | No | Charts, pictures, tables and formulas stay. The memory does not grow with the rows. | [Fill a template](#fill-a-template) |
 | Many sheets | Yes, any tab order, also hidden sheets (`state`) | Yes, by name or index, with `state` | You write one sheet at a time. | [More than one sheet](#more-than-one-sheet) |
 | Sheet layout | Freeze rows, filter buttons, column widths, wrap, row height | No | The writer calculates widths from the first 1,000 rows. | [Sheet layout](#sheet-layout) |
 | Column width | Calculated from the content: wide characters count 2, the longest line, the text of the number format, the font size. A `colspan` cell does not count. `autoWidth: false` turns it off. `maxColumnWidth` sets the maximum. | No | 10 to 50 characters by default. Fixed widths always win. | [Column widths](#column-widths) |
@@ -726,6 +726,10 @@ After 1,000 lines, the file looks like this:
 
 One `openTemplate` call can serve many writers. Each `createWriter` makes one file. Call `template.close()` when you finish.
 
+#### No rows
+
+If you write no row, the file still has the template row. The cells of the markers are empty, and the cells with a formula or a constant keep them. The rows below do not move. `end()` gives `rows: 0`, `movedRows: 0`, and `firstRow` and `lastRow` of the template row (row 6 in the example above). Each item of `areas` has `rows: 0`. An area that you did not write to also has `rows: 0` and keeps its template row. A formula that sums the area reads this one row. It gives the sum of the empty row, which is 0.
+
 #### Make your own template in Excel
 
 1. Make the sheet as you want it to look. Put the title, the header, the totals and the charts where you want them.
@@ -736,7 +740,7 @@ One `openTemplate` call can serve many writers. Each `createWriter` makes one fi
 The rules for a marker:
 
 - The cell holds only the marker. `{{date}}` is a marker. `Date: {{date}}`, `{{ date }}` and `{{first}} {{last}}` are not markers. The library does not support a marker inside a text.
-- The key has 1 to 255 characters. It has no `{`, no `}` and no control character.
+- The key has no `{`, no `}` and no control character. The key length has a limit. See [Limits](#limits).
 - The marker is text. It can be a shared string, an inline string or a text result.
 - One key can be in more than one column of the area row. Each of these columns gets the value, with the style of its own cell. A formula such as `=B6` in the area row also repeats a value.
 - The markers of the area are in one row. If your template has no marker, `openTemplate` fails with `NO_AREA`.
@@ -775,11 +779,11 @@ await writer.end()
 
 - Fill the areas in the order of the sheets: first the tab order, then from the top to the bottom of each sheet. If you write to an earlier area after a later area, the writer fails with `AREA_ORDER`.
 - Each area moves everything below it. The rows of the area `costs` start at row 8 plus the extra rows of the area `sales`. The references follow.
-- An area that gets no rows has one empty row, the template row.
+- An area that gets no rows keeps its template row. See [No rows](#no-rows).
 - With one area, `writer.writeObjects` works as before. With more areas, it fails with `BAD_AREA`. Use `writer.area(name)`.
 - Areas on two sheets work. Areas side by side in the same rows do not work (`BAD_AREA`).
 - `template.areas` lists the areas (name, sheet, row, keys) when the markers alone decide them. It is empty when the areas depend on `values`. It is also empty for a template with named areas and a plain `{{key}}` row. The plain row can be a single value.
-- `template.markers` lists each `{{key}}` cell as `{ key, area, sheet, cell }`, for example `{ key: 'items.price', area: 'items', sheet: 'Data', cell: 'C5' }`. `area` is the text before the first dot, or `null`. The list never depends on `values`, and it has 16,384 items at most. Use it when `areas` is empty.
+- `template.markers` lists each `{{key}}` cell as `{ key, area, sheet, cell }`, for example `{ key: 'items.price', area: 'items', sheet: 'Data', cell: 'C5' }`. `area` is the text before the first dot, or `null`. The list never depends on `values`. Use it when `areas` is empty. The number of markers has a limit. See [Limits](#limits).
 
 #### A total above the data
 
@@ -795,7 +799,7 @@ The library writes a hidden name in place of each reference that depends on the 
 
 - A reference in the area row must have an absolute row (`$D$7`) when it refers to a row below the area. A relative reference such as `D7` would need a different name for each new row. The library refuses it with `UNSUPPORTED_FEATURE`, at `openTemplate` or, when the areas depend on `values`, at the first write.
 - A formula below the area, and in other parts (charts, tables, other sheets, defined names), has no hidden name. The library writes it after the rows, with the final numbers.
-- The library uses the names `_fill_1`, `_fill_2` and so on. A template that has names like this gets higher numbers. A file can have 65,536 hidden names. Equal references share one name.
+- The library uses the names `_fill_1`, `_fill_2` and so on. A template that has names like this gets higher numbers. Equal references share one name. The number of hidden names has a limit. See [Limits](#limits).
 - The library does not write the results of formulas. Excel and LibreOffice calculate all formulas when a person opens the file. Excel then asks to save the file when the person closes it.
 - The output has no old result of a formula. The library removes the stored result and the stored type of each formula cell. This is true for the sheet of the area and for each other sheet that has a formula. It does this on each fill. It also does this when you write 0 or 1 rows. A reader gets no value for a formula cell, and never the value that the template had. The library copies a sheet without a formula as it is.
 - In a cell formula or a defined name, a reference to one cell in the area row does not grow. Write `SUM(E5:E5)`. `SUM(E5)` does not grow.
@@ -819,14 +823,23 @@ The library refuses a template when it cannot move something. So it never writes
 
 - a 3-D reference such as `SUM(Sheet1:Sheet3!A1)` that includes the sheet of an area
 - an array formula over more than one cell in the area row
-- a vertical merge that crosses the area row
-- a comment at or below the area
-- a sparkline at or below the area
-- a query table, and a pivot cache that reads a sheet with an area
-- an OLE object or a form control on the sheet of an area
+- the attribute `vm` or `cm` (a rich value or a dynamic array) in a cell of the area row
+- a data table (what-if analysis, a formula with `t="dataTable"`) on the sheet of an area
+- a comment or a threaded comment at or below the area row
+- a sparkline at or below the area row
+- a query table
+- a relationship of the sheet of an area to a pivot table, a query table, an OLE object or a form control (`pivotTable`, `queryTable`, `oleObject`, `ctrlProp`, `control` or `activeXControl`)
+- an `oleObjects` or `controls` element on the sheet of an area
+- a `scenarios` or `dataConsolidate` element on the sheet of an area
+- a pivot cache that reads the sheet of an area
 - a chart of a new type (waterfall, histogram, funnel, map) that reads the sheet of an area
-- an empty `<mergeCells/>` element on the sheet of an area
+- a second, empty `<mergeCells/>` element on the sheet of an area when the fill adds merges
 - a conditional format or a validation with a relative reference to an area on a later sheet. Excel moves a relative reference for each cell of the range, but the library can write only one hidden name. Use an absolute reference, or put the area on an earlier sheet.
+- a formula in the area row with a relative reference to a row below the area. Use an absolute reference.
+
+A vertical merge that crosses the area row fails with `BAD_AREA`. A table, or a range in an extension of the sheet, that would lie below the last row after the rows move fails with `LIMIT`.
+
+The library does not move a reference that you write as text, for example in `INDIRECT("D6")` or in the text of a cell. It does not move the references of `OFFSET` either. Excel does not move these references. After the rows move, such a formula can point to another cell. Use a normal reference, or a defined name.
 
 Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A template with active content fails with `ACTIVE_CONTENT`. The library reads all relationship parts of the file (`*.rels`), also those of charts, drawings and the package. Active content is:
 
@@ -840,7 +853,7 @@ A row with `header: true` throws an error. The header is in the template.
 
 #### Memory
 
-The memory does not grow with the number of rows. One test writes 200,000 rows into a template with a chart, a table, conditional formats, data validations and merged cells. The JavaScript heap limit is 48 MB. The peak of the heap is 24.4 MB, and the heap after a garbage collection stays at about 9 MB. A second test writes 100,000 rows into each of two areas, with the same limit. The library holds the template row, the list of hidden names, one block of rows and the small tables of the template. See the [limits](#limits).
+The memory does not grow with the number of rows. The library holds the template row, the list of hidden names, one block of rows and the small tables of the template. See [Memory of templates](#memory-of-templates) and the [limits](#limits).
 
 ### Write a CSV file
 
@@ -1730,14 +1743,23 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | **Templates** | | | |
 | Template source | 64 MiB | `maxSourceBytes` | `LIMIT` |
 | Inflated bytes in one pass (open, and each fill) | 256 MiB | `maxUncompressedBytes` | `LIMIT` |
+| Zip entries in the template | 20,000 | fixed | `LIMIT` |
+| Content type overrides | 40,000 | fixed | `LIMIT` |
 | `{{key}}` cells in the workbook | 16,384 | fixed | `LIMIT` |
-| Key of a marker | 255 characters | fixed | not a marker |
+| Key of a marker | 255 characters | fixed | Not a marker |
 | Areas | 64 | fixed | `LIMIT` |
 | Text in the area row (formulas, constants, keys) | 1,048,576 characters | fixed | `LIMIT` |
+| Style text of the area row that the library keeps (`alignment` and `protection` elements) | 1,048,576 characters | fixed | `LIMIT` |
 | Cell styles of the template | 65,490 | fixed | `LIMIT` |
+| Custom number formats of the template | 65,536 | fixed | `LIMIT` |
+| Columns of a table | 16,384 | fixed | `LIMIT` |
+| One XML token of a template part (for example the text of a formula) | 1,048,576 characters | fixed | `LIMIT` |
 | Hidden names for formulas that depend on the rows | 65,536 | fixed | `LIMIT` |
-| Formula text, also after the rows move. This includes defined names, charts and tables, and the check is at `openTemplate`. | 8,192 | fixed | `LIMIT` |
+| Formula text, also after the rows move. This includes defined names, charts and tables, and the check is at `openTemplate`. | 8,192 characters | fixed | `LIMIT` |
+| Shared formula masters that are open at one time in a sheet with an area | 65,536, 32 MiB | fixed | `LIMIT` |
 | Characters that the library adds to one sheet when it gives each cell of a shared formula its own formula | `maxUncompressedBytes` (256 MiB) | `maxUncompressedBytes` | `LIMIT` |
+| Hyperlink ranges that the library tracks for the rows that leave the sheet | 100,000 | fixed | Past it, the `hyperlinks` element stays. |
+| Table or extension range that lies below the last row after the rows move | 1,048,576 rows | fixed | `LIMIT` |
 | Merged cells in each sheet, with the repeated merges | 1,048,576 | fixed | `WorkbookLimitError` |
 | Rows in the sheet with the areas | 1,048,576 | `maxRows` | `SheetRowLimitError` |
 | **Conversions** | | | |
@@ -2075,6 +2097,25 @@ The pre-pass reads the file one time at open. It finds the sheets and, for Sprea
 A row with a value in the last column has 16,384 slots. The time to give out a row follows the number of slots, not the size of the input. The queue pause keeps the memory flat, and a caller that needs a hard cap counts the cells in its loop.
 
 The memory tests read 262,144 rows of HTML and of SpreadsheetML with a 48 MB heap limit, with a fast and with a slow loop. The heap after a garbage collection does not grow from the first sample to the last. Other tests use a 32 MB heap limit. They read 100,000 rows with 10 cells each (1,000,000 tiny cells). They read a 50 MB `data:` URI. They read an unclosed comment, `<script>` and `<style>` of 40 MB. They read 100,000 nested `<div>` tags.
+
+### Memory of templates
+
+The tests use a JavaScript heap limit of 48 MB. They measure the live heap after a garbage collection.
+
+| Test | Result |
+|---|---|
+| 1,000,000 rows into a template with a chart, a table and conditional formats | The peak of the heap is 24.7 MB. The live heap stays between 8.1 and 9.7 MB. |
+| 200,000 rows into the same template | The peak is 24.4 MB. The live heap stays at about 9 MB. |
+| 100,000 rows into each of two areas, with a hidden name above the first area | The live heap stays flat. |
+| The output stops for 400 ms in the middle of 200,000 rows | The live heap stays between 9.1 and 9.4 MB. The output queue holds 21,706 bytes at most. The caller writes no row while the output stops. |
+| A template with 1,000,000 shared strings | The library never loads them. The live heap is 8.8 MB at most. |
+| A template with 500,000 rows above the area | The live heap is 9.2 MB at most. |
+| A template with 100,000 defined names | The live heap is 8.9 MB at most. |
+| A template with 19,990 extra parts | The live heap is 23.2 MB. The zip directory of the template has about 800 bytes for each entry. |
+| A template with 60,000 shared formula masters that are open at one time | The live heap is 36.5 MB at most, about 475 bytes for each master. It is 7.9 MB after the sheet. |
+| A template row of 16,384 cells with formulas of 8,000 characters | `openTemplate` fails with `LIMIT`. The peak of the heap is 14.9 MB. |
+
+Each test leaves no temporary file. The shared formula masters are the one part that grows with the template, up to the limit. See [Limits](#limits).
 
 ### Memory of the conversions
 

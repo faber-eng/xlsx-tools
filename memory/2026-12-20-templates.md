@@ -64,3 +64,11 @@ Fuzz these cases:
 - `UNKNOWN_KEYS` is a new code for an object that has keys and no key of the area. `NO_KEYS` stays for an area without keys. A table area matches an object key to a column exactly first. Then it matches without regard to case, when exactly one spelling of that name is in the area. `KeyLookup` keeps the matched name for each column, so a row costs one property test for each column.
 - One fold of sheet names: `foldName` of `formula-references.ts` (one UTF-16 unit at a time). `sheetKey` is the same function.
 - `PlanSet.move` compiles a formula again only when an earlier sheet changed the text.
+
+## Tests of review round 1 (findings 3 and 8)
+
+- The memory tests for hostile templates build each template part by part (`test/support/hostile-templates.ts`), so the test process does not hold the template. The child process opens the file with a 48 MB heap.
+- 60,000 open shared formula masters use 36.5 MB of live heap, about 475 bytes for each master. The test uses 60,000 and not 65,000, because 65,000 masters leave a margin of only 9 MB. The byte estimate of the table (about 424 bytes for this formula) is close to the real size.
+- 19,990 extra parts take 5.7 seconds to copy on Windows, because each raw copy opens its own file stream. The live heap is 23 MB. We did not change this.
+- The 1,000,000 row test takes about 7 seconds, so it is always on.
+- Examples compare `definedNames` too. A wrong `_fill_<n>` fails the check.

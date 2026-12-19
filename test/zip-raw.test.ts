@@ -9,9 +9,12 @@ import * as path from 'path'
 import { BufferByteSource, FileByteSource, StreamRegistry, ZipArchive } from '../src/zip-reader'
 import { copyRawEntry, RawZipEntry, ZipWriter } from '../src/zip-writer'
 import { XlsxReadError } from '../src/xlsx-read-error'
+import { openTemplate } from '../index'
+import { simpleTemplate } from './support/build-template'
 
 interface RawSpec {
     name: string
+    nameBytes?: Buffer
     data?: Buffer
     method?: number
     flags?: number
@@ -26,7 +29,7 @@ interface RawSpec {
 
 function localBytes(spec: RawSpec): Buffer {
     const data = spec.data ?? Buffer.from('hello')
-    const name = Buffer.from(spec.name)
+    const name = spec.nameBytes ?? Buffer.from(spec.name)
     const local = Buffer.alloc(30)
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt16LE(20, 4)
@@ -48,7 +51,7 @@ function buildZip(specs: RawSpec[], reverseDirectory = false): Buffer {
     let offset = 0
     for (const spec of specs) {
         const data = spec.data ?? Buffer.from('hello')
-        const name = Buffer.from(spec.name)
+        const name = spec.nameBytes ?? Buffer.from(spec.name)
         const method = spec.method ?? 0
         const start = offset
         const bytes = localBytes(spec)
@@ -337,4 +340,49 @@ test('validateForRawCopy refuses unsafe entry names', async () => {
 test('validateForRawCopy accepts normal names, dots inside names and directory entries', async () => {
     const archive = await open(buildZip([{ name: 'xl/worksheets/sheet1.xml' }, { name: 'xl/' }, { name: 'a..b/c.d' }, { name: '[Content_Types].xml' }]))
     await archive.validateForRawCopy()
+})
+
+test('validateForRawCopy refuses an entry name that is not valid UTF-8', async () => {
+    const names: Buffer[] = [Buffer.from([0x61, 0xe2, 0x82]), Buffer.from([0x61, 0xff]), Buffer.from([0x64, 0xff, 0xfe, 0x2e, 0x78, 0x6d, 0x6c])]
+    for (const nameBytes of names) {
+        const bytes = buildZip([{ name: 'x', nameBytes }])
+        const archive = await open(bytes)
+        assert.ok(archive.find(nameBytes.toString('utf8')))
+        await refuses(bytes, 'BAD_ZIP', /^The zip entry name ".*\ufffd.*" is not valid UTF-8\. Save the file again in Excel\.$/)
+    }
+})
+
+test('validateForRawCopy refuses overlong forms, surrogates and code points above U+10FFFF', async () => {
+    const names: number[][] = [[0xc0, 0x80], [0xe0, 0x80, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80]]
+    for (const tail of names) {
+        for (const flags of [0, 0x800]) {
+            const nameBytes = Buffer.from([0x61, ...tail])
+            await refuses(buildZip([{ name: 'x', nameBytes, flags }]), 'BAD_ZIP', /is not valid UTF-8\. Save the file again in Excel\.$/)
+        }
+    }
+})
+
+test('the exact message for a bad name', async () => {
+    await refuses(buildZip([{ name: 'x', nameBytes: Buffer.from([0x61, 0xff]) }]), 'BAD_ZIP', /^The zip entry name "a\ufffd" is not valid UTF-8\. Save the file again in Excel\.$/)
+})
+
+test('validateForRawCopy accepts a valid non-ASCII name and a real U+FFFD', async () => {
+    await (await open(buildZip([{ name: 'xl/日本.xml' }, { name: 'xl/\ufffd.xml' }]))).validateForRawCopy()
+})
+
+test('openTemplate refuses a template with an entry name that is not valid UTF-8', async () => {
+    const bytes = Buffer.from(await simpleTemplate())
+    const marker = Buffer.from('sheet1.xml')
+    let found = 0
+    for (let at = bytes.indexOf(marker); at !== -1; at = bytes.indexOf(marker, at + 1)) {
+        bytes[at + marker.length - 1] = 0xff
+        found++
+    }
+    assert.ok(found >= 2)
+    await assert.rejects(openTemplate(bytes), (error: unknown) => {
+        assert.ok(error instanceof XlsxReadError)
+        assert.equal(error.code, 'BAD_ZIP')
+        assert.match(error.message, /is not valid UTF-8\. Save the file again in Excel\.$/)
+        return true
+    })
 })

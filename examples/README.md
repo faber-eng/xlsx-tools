@@ -53,6 +53,7 @@ The examples import from `../../index`. In your application, import from `@faber
 | [25-json-to-xlsx](25-json-to-xlsx/README.md) | Convert JSON and NDJSON to `.xlsx`, and handle the errors. |
 | [26-stop-export-on-timeout](26-stop-export-on-timeout/README.md) | Stop an export with an `AbortSignal` and leave no partial file. |
 | [27-web-frameworks](27-web-frameworks/README.md) | Send an `.xlsx` file from Node.js, Express, Fastify, Hono, Next.js and Bun. |
+| [28-fill-template](28-fill-template/README.md) | Fill an invoice template: single values, a row of lines, a total below and a total above the lines. |
 
 ## The sample data
 

@@ -122,4 +122,4 @@ Bun.serve({
 
 The file `expected/27-orders.xlsx.json` has the cell values of the downloaded file. Run `npm run examples:verify` to compare them. The code blocks in this file are not run in CI.
 
-Previous: [26-stop-export-on-timeout](../26-stop-export-on-timeout/README.md)
+Previous: [26-stop-export-on-timeout](../26-stop-export-on-timeout/README.md). Next: [28-fill-template](../28-fill-template/README.md)

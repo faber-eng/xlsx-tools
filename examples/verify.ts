@@ -26,7 +26,8 @@ const checkedOutputs: Record<string, string[]> = {
     '24-workbook-to-json': ['24-orders.json', '24-orders.ndjson'],
     '25-json-to-xlsx': ['25-orders.xlsx', '25-events.xlsx', '25-errors.json'],
     '26-stop-export-on-timeout': ['26-stop-export.json', '26-orders.xlsx'],
-    '27-web-frameworks': ['27-orders.xlsx']
+    '27-web-frameworks': ['27-orders.xlsx'],
+    '28-fill-template': ['28-invoice.xlsx']
 }
 
 const update = process.argv.includes('--update')
@@ -106,7 +107,17 @@ function describeFeatures(entries: Record<string, Uint8Array>, sheetPath: string
     return { merged, validations, hyperlinks, frozenPanes: panes, autoFilters: filters }
 }
 
-/** The cell values and features of each sheet, as this library reads them, with the number of charts and pictures. */
+function describeDefinedNames(entries: Record<string, Uint8Array>): string[] {
+    const names: string[] = []
+    for (const match of entryText(entries, 'xl/workbook.xml').matchAll(/<definedName(\s[^>]*)>([^<]*)<\/definedName>/g)) {
+        const scope = attributeOf(match[1], 'localSheetId')
+        const hidden = attributeOf(match[1], 'hidden') === '1' ? ' hidden' : ''
+        names.push(`${attributeOf(match[1], 'name') ?? ''}${scope === undefined ? '' : ` sheet ${scope}`}${hidden} = ${match[2]}`)
+    }
+    return names
+}
+
+/** The cell values and features of each sheet, as this library reads them, with the number of charts and pictures, and the defined names. */
 async function describeWorkbook(file: string): Promise<Buffer> {
     const bytes = fs.readFileSync(file)
     const entries = unzipSync(bytes)
@@ -122,7 +133,8 @@ async function describeWorkbook(file: string): Promise<Buffer> {
     } finally {
         await workbook.close()
     }
-    const description = { sheets, charts: countParts(entries, 'xl/charts/'), pictures: countParts(entries, 'xl/media/') }
+    const definedNames = describeDefinedNames(entries)
+    const description = { sheets, charts: countParts(entries, 'xl/charts/'), pictures: countParts(entries, 'xl/media/'), ...(definedNames.length > 0 ? { definedNames } : {}) }
     return Buffer.from(JSON.stringify(description, null, 2) + '\n')
 }
 

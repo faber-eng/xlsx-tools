@@ -1,0 +1,270 @@
+import { StringDecoder } from 'string_decoder'
+import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS } from './read-styles'
+import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
+import { MAX_NAME_FORMULA_CHARS, MAX_PLACEHOLDER_STRINGS, MAX_RAW_XF_CHARS, MAX_TEMPLATE_CELLXFS, PLACEHOLDER_PATTERN, RawXf } from './template-plan'
+import { TemplateError } from './template-error'
+import { parseCellPosition, cellPosition } from './template-refs'
+import { PlanSet, mentionsSheet } from './template-plan-set'
+import { StreamRegistry, ZipArchive } from './zip-reader'
+import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
+import { XlsxReadError } from './xlsx-read-error'
+
+export const MAX_CONTENT_TYPE_OVERRIDES = 40000
+const MAX_SI_TEXT_CHARS = 260
+
+/** Reads the parts that are not worksheets. */
+export async function scanPart(archive: ZipArchive, name: string, registry: StreamRegistry, handler: XmlHandler, required = true): Promise<boolean> {
+    const entry = archive.find(name)
+    if (entry === undefined) {
+        if (required) throw new XlsxReadError('MISSING_PART', `The part ${name} is not in the file`)
+        return false
+    }
+    const scanner = new XmlScanner(handler, entry.name)
+    const decoder = new StringDecoder('utf8')
+    const chunks = archive.chunks(entry, registry)
+    try {
+        for await (const chunk of chunks) scanner.write(decoder.write(chunk))
+        scanner.write(decoder.end())
+        scanner.end()
+    } finally {
+        await chunks.return(undefined)
+    }
+    return true
+}
+
+export class ContentTypesScan implements XmlHandler {
+    wantsText = false
+    readonly overrides = new Map<string, string>()
+
+    open(name: string, attributes: XmlAttributes): void {
+        if (name !== 'Override') return
+        if (this.overrides.size >= MAX_CONTENT_TYPE_OVERRIDES) throw new XlsxReadError('LIMIT', `[Content_Types].xml has more than ${MAX_CONTENT_TYPE_OVERRIDES} overrides`)
+        const part = attributes.get('PartName') ?? ''
+        const type = attributes.get('ContentType') ?? ''
+        this.overrides.set(part.startsWith('/') ? part.substring(1).toLowerCase() : part.toLowerCase(), type)
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
+}
+
+/** Finds the shared strings that hold only a `{{key}}` text. A text of more than 260 characters cannot be one. */
+export class PlaceholderScan implements XmlHandler {
+    wantsText = false
+    readonly found = new Map<number, string>()
+    private index = -1
+    private buffer = ''
+    private tooLong = false
+    private inItem = false
+    private phonetic = 0
+
+    open(name: string): void {
+        if (name === 'si') {
+            this.index++
+            this.inItem = true
+            this.buffer = ''
+            this.tooLong = false
+            this.phonetic = 0
+        } else if (name === 'rPh') {
+            this.phonetic++
+        } else if (name === 't' && this.inItem && this.phonetic === 0) {
+            this.wantsText = true
+        }
+    }
+
+    text(text: string): void {
+        if (this.tooLong) return
+        this.buffer += text
+        if (this.buffer.length > MAX_SI_TEXT_CHARS) {
+            this.tooLong = true
+            this.buffer = ''
+        }
+    }
+
+    close(name: string): void {
+        if (name === 't') {
+            this.wantsText = false
+        } else if (name === 'rPh') {
+            this.phonetic--
+        } else if (name === 'si') {
+            this.inItem = false
+            if (this.tooLong || this.buffer.length < 5) return
+            const match = PLACEHOLDER_PATTERN.exec(this.buffer)
+            if (match === null) return
+            if (this.found.size >= MAX_PLACEHOLDER_STRINGS) throw new XlsxReadError('LIMIT', `The shared strings have more than ${MAX_PLACEHOLDER_STRINGS} {{key}} texts`)
+            this.found.set(this.index, match[1])
+        }
+    }
+}
+
+export class StylesScan implements XmlHandler {
+    wantsText = false
+    readonly dates = new DateStyleFlags()
+    readonly rawXf = new Map<number, RawXf>()
+    maxNumberFormatId = 163
+    hasNumberFormats = false
+    cellXfCount = 0
+    private readonly customFormats = new Map<number, boolean>()
+    private inFormats = false
+    private inCellXfs = false
+    private current: RawXf | undefined
+    private rawChars = 0
+
+    constructor(private readonly wanted: ReadonlySet<number>) {}
+
+    open(name: string, attributes: XmlAttributes): void {
+        if (name === 'numFmts') {
+            this.inFormats = true
+            this.hasNumberFormats = true
+        } else if (name === 'numFmt' && this.inFormats) {
+            if (this.customFormats.size >= MAX_CUSTOM_NUMBER_FORMATS) throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_CUSTOM_NUMBER_FORMATS} number formats`)
+            const id = Number(attributes.get('numFmtId'))
+            this.customFormats.set(id, isDateFormatCode(attributes.get('formatCode') ?? ''))
+            if (id > this.maxNumberFormatId) this.maxNumberFormatId = id
+        } else if (name === 'cellXfs') {
+            this.inCellXfs = true
+        } else if (this.inCellXfs && name === 'xf') {
+            const index = this.cellXfCount++
+            if (this.cellXfCount > MAX_TEMPLATE_CELLXFS) throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_TEMPLATE_CELLXFS} cell styles`)
+            const id = Number(attributes.get('numFmtId') ?? 0)
+            const custom = this.customFormats.get(id)
+            this.dates.add(custom === undefined ? isBuiltinDateFormat(id) : custom)
+            if (this.wanted.has(index)) {
+                const attributeList: [string, string][] = []
+                for (let position = 0; position < attributes.count; position++) attributeList.push([attributes.names[position], attributes.values[position]])
+                this.current = { attributes: attributeList, children: '' }
+                this.rawChars += 64
+                this.rawXf.set(index, this.current)
+            } else {
+                this.current = undefined
+            }
+        } else if (this.inCellXfs && this.current !== undefined && (name === 'alignment' || name === 'protection')) {
+            let element = `<${name}`
+            for (let position = 0; position < attributes.count; position++) element += ` ${attributes.names[position]}="${escapeAttribute(attributes.values[position])}"`
+            element += '/>'
+            this.current.children += element
+            this.rawChars += element.length
+        }
+        if (this.rawChars > MAX_RAW_XF_CHARS) throw new XlsxReadError('LIMIT', `The cell styles of the area row have more than ${MAX_RAW_XF_CHARS} characters`)
+    }
+
+    text(_text: string): void {}
+
+    close(name: string): void {
+        if (name === 'numFmts') this.inFormats = false
+        else if (name === 'cellXfs') this.inCellXfs = false
+    }
+}
+
+function escapeAttribute(value: string): string {
+    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+}
+
+export class TableScan implements XmlHandler {
+    wantsText = false
+    name = ''
+    displayName = ''
+    ref = ''
+    headerRowCount = 1
+    totalsRowCount = 0
+    tableType = ''
+    readonly columns: string[] = []
+
+    open(name: string, attributes: XmlAttributes): void {
+        if (name === 'table') {
+            this.name = attributes.get('name') ?? ''
+            this.displayName = attributes.get('displayName') ?? this.name
+            this.ref = attributes.get('ref') ?? ''
+            this.headerRowCount = Number(attributes.get('headerRowCount') ?? 1)
+            this.totalsRowCount = Number(attributes.get('totalsRowCount') ?? 0)
+            this.tableType = attributes.get('tableType') ?? ''
+        } else if (name === 'tableColumn') {
+            if (this.columns.length >= 16384) throw new XlsxReadError('LIMIT', 'A table has more than 16384 columns')
+            this.columns.push(attributes.get('name') ?? '')
+        }
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
+}
+
+/** Reads the text of the elements with the given local names as formulas and checks them against an insert of rows. `owner` is the sheet of the part, or -1. */
+export class FormulaTextScan implements XmlHandler {
+    wantsText = false
+    affected = false
+    mentions = false
+    private buffer = ''
+    private active = false
+
+    constructor(
+        private readonly names: ReadonlySet<string>, private readonly plans: PlanSet, private readonly owner: number, private readonly where: string,
+        private readonly sheetKeys: readonly string[] = []
+    ) {}
+
+    open(name: string): void {
+        if (!this.names.has(name)) return
+        this.active = true
+        this.buffer = ''
+        this.wantsText = true
+    }
+
+    text(text: string): void {
+        this.buffer += text
+        if (this.buffer.length > MAX_XML_TOKEN_CHARS) throw new XlsxReadError('LIMIT', 'A formula text is too long')
+    }
+
+    close(name: string): void {
+        if (!this.active || !this.names.has(name)) return
+        this.active = false
+        this.wantsText = false
+        const text = this.buffer
+        this.buffer = ''
+        if (text.length > MAX_NAME_FORMULA_CHARS) throw new XlsxReadError('LIMIT', `A formula in ${this.where} is longer than ${MAX_NAME_FORMULA_CHARS} characters`)
+        if (text.length === 0 || (text.indexOf('!') === -1 && this.owner < 0)) return
+        if (!this.mentions && mentionsSheet(text, this.sheetKeys)) this.mentions = true
+        if (this.plans.move(text, this.owner, `part ${this.where}`) !== text) this.affected = true
+    }
+}
+
+/** Finds the largest number of the names `_fill_<n>` in a workbook. Table names share the name space of the defined names, so the caller also gives these to `observe`. */
+export class HiddenNameScan implements XmlHandler {
+    wantsText = false
+    largest = 0
+
+    open(name: string, attributes: XmlAttributes): void {
+        if (name !== 'definedName') return
+        this.observe(attributes.get('name') ?? '')
+    }
+
+    observe(name: string): void {
+        const match = /^_fill_(\d{1,9})$/i.exec(name)
+        if (match !== null) this.largest = Math.max(this.largest, Number(match[1]))
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
+}
+
+/** Reads one attribute of the elements with one local name. */
+export class AttributeScan implements XmlHandler {
+    wantsText = false
+
+    constructor(private readonly element: string, private readonly attribute: string, private readonly onValue: (value: string) => void) {}
+
+    open(name: string, attributes: XmlAttributes): void {
+        if (name !== this.element) return
+        const value = attributes.get(this.attribute)
+        if (value !== undefined) this.onValue(value)
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
+}
+
+export function refuseCommentsBelow(part: string, reference: string, areaRow: number, sheetName: string): void {
+    if (!parseCellPosition(reference)) return
+    if (cellPosition.row >= areaRow) {
+        throw new TemplateError('UNSUPPORTED_FEATURE',
+            `The sheet "${sheetName}" has a comment in ${reference}, at or below the area row ${areaRow} (${part}). The library cannot move comments. Fix: remove the comment, or move it above the area.`)
+    }
+}

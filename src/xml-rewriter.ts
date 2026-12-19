@@ -40,6 +40,10 @@ export class XmlTagEdit {
     transform: ((text: string) => string) | undefined
     maxChars = MAX_XML_TOKEN_CHARS
     isOpen = true
+    holdTag = false
+    holdChild = false
+    heldRemovals: string[] = []
+    tagSource: (() => string) | undefined
 
     reset(isOpen: boolean): void {
         this.names.length = 0
@@ -51,6 +55,48 @@ export class XmlTagEdit {
         this.content = ''
         this.transform = undefined
         this.isOpen = isOpen
+        this.holdTag = false
+        this.holdChild = false
+        this.heldRemovals.length = 0
+    }
+
+    /** The text of the tag that the scanner just read, as it is in the input. */
+    rawTag(): string {
+        return this.tagSource!()
+    }
+
+    /**
+     * Splits the tag that the scanner just read around the value of one attribute, so that `prefix + value + suffix` is the tag with another value.
+     * A tag without the attribute gets it at the end of the attribute list.
+     */
+    tagAround(name: string): { prefix: string, suffix: string } {
+        const tag = this.rawTag()
+        const { spans, closeAt } = attributeSpans(tag)
+        const span = findSpan(spans, name, false)
+        if (span === undefined) return { prefix: `${tag.substring(0, closeAt)} ${name}="`, suffix: '"' + tag.substring(closeAt) }
+        return { prefix: tag.substring(0, span.valueStart), suffix: tag.substring(span.valueEnd) }
+    }
+
+    /**
+     * Pauses the scanner before this tag. The output holds everything before the tag and not the tag, so the owner can write
+     * output at this place and then call `resume`. Do not combine it with another edit of the same tag.
+     */
+    pauseBefore(): void {
+        this.holdTag = true
+    }
+
+    /**
+     * Keeps this start tag back until the next start or end tag. In that event, `removeHeldAttribute` can still change the held tag. It has no effect
+     * on a self-closing tag. Do not combine it with another edit of the same tag.
+     */
+    holdForChild(): void {
+        this.requireOpen()
+        this.holdChild = true
+    }
+
+    /** Removes an attribute from the tag that `holdForChild` kept back. */
+    removeHeldAttribute(name: string): void {
+        this.heldRemovals.push(name)
     }
 
     /** Sets an attribute value. The value is plain text. The rewriter escapes it. The name is the local name of an old attribute, or the full name of a new one. */
@@ -229,8 +275,10 @@ export class XmlRewriter {
     private output = ''
     private dropDepth = 0
     private mode = MODE_NONE
+    private holdOffset = -1
     private selfClosing = false
     private deferredTag: string | undefined
+    private heldTag: string | undefined
     private deferredAfter = ''
     private qualifiedName = ''
     private captured = ''
@@ -249,6 +297,7 @@ export class XmlRewriter {
             close(name) { self.onClose(name) }
         }
         this.scanner = new XmlScanner(this.events, partName)
+        this.edit.tagSource = () => this.window.substring(this.scanner.tokenStart - this.windowStart, this.scanner.tokenEnd - this.windowStart)
     }
 
     get paused(): boolean {
@@ -266,6 +315,7 @@ export class XmlRewriter {
     }
 
     resume(): void {
+        this.holdOffset = -1
         this.events.pauseRequested = false
         this.scanner.resume()
         this.settle()
@@ -286,8 +336,11 @@ export class XmlRewriter {
 
     private settle(): void {
         const consumed = this.scanner.pendingStart - this.windowStart
-        if (this.dropDepth === 0) this.copyTo(this.scanner.pendingStart)
-        else if (consumed > this.cursor) this.cursor = consumed
+        if (this.dropDepth > 0) {
+            if (consumed > this.cursor) this.cursor = consumed
+        } else if (this.heldTag === undefined) {
+            this.copyTo(this.holdOffset >= 0 ? this.holdOffset : this.scanner.pendingStart)
+        }
         this.window = this.window.substring(this.cursor)
         this.windowStart += this.cursor
         this.cursor = 0
@@ -332,10 +385,26 @@ export class XmlRewriter {
         edit.reset(true)
         this.handler.open?.(name, attributes, edit)
         this.events.wantsText = this.handler.wantsText === true
+        this.flushHeld()
         const scanner = this.scanner
         const tokenStart = scanner.tokenStart
         const tokenEnd = scanner.tokenEnd
         const hasAttributeEdit = edit.names.length > 0
+        if (edit.holdTag) {
+            this.copyTo(tokenStart)
+            this.holdOffset = tokenStart
+            this.events.pauseRequested = true
+            return
+        }
+        if (edit.holdChild && edit.mode === MODE_NONE && this.window.charCodeAt(tokenEnd - this.windowStart - 2) !== SLASH) {
+            this.copyTo(tokenStart)
+            this.output += edit.before
+            let held = this.window.substring(tokenStart - this.windowStart, tokenEnd - this.windowStart)
+            if (hasAttributeEdit) held = rewriteTag(held, edit.names, edit.values, edit.prefixedFirst)
+            this.heldTag = held
+            this.skipTo(tokenEnd)
+            return
+        }
         if (!hasAttributeEdit && edit.before === '' && edit.after === '' && edit.mode === MODE_NONE) return
         this.copyTo(tokenStart)
         this.output += edit.before
@@ -376,6 +445,15 @@ export class XmlRewriter {
         this.checkFull()
     }
 
+    private flushHeld(): void {
+        if (this.heldTag === undefined) return
+        const removals = this.edit.heldRemovals
+        let tag = this.heldTag
+        this.heldTag = undefined
+        if (removals.length > 0) tag = rewriteTag(tag, removals, new Array(removals.length).fill(undefined), new Array(removals.length).fill(false))
+        this.output += tag
+    }
+
     private onClose(name: string): void {
         if (this.dropDepth > 0) {
             this.dropDepth--
@@ -386,13 +464,21 @@ export class XmlRewriter {
         edit.reset(false)
         this.handler.close?.(name, edit)
         this.events.wantsText = this.handler.wantsText === true
+        this.flushHeld()
         const deferred = this.deferredTag
         const deferredAfter = this.deferredAfter
         this.deferredTag = undefined
         this.deferredAfter = ''
-        if (edit.before === '' && edit.after === '' && deferred === undefined) return
         const tokenStart = this.scanner.tokenStart
         const tokenEnd = this.scanner.tokenEnd
+        if (edit.holdTag) {
+            if (deferred !== undefined) this.output += deferred + deferredAfter
+            else this.copyTo(tokenStart)
+            this.holdOffset = tokenStart
+            this.events.pauseRequested = true
+            return
+        }
+        if (edit.before === '' && edit.after === '' && deferred === undefined) return
         if (deferred !== undefined) {
             if (edit.before === '') {
                 this.output += deferred + deferredAfter

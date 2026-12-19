@@ -72,3 +72,5 @@ Fuzz these cases:
 - 19,990 extra parts take 5.7 seconds to copy on Windows, because each raw copy opens its own file stream. The live heap is 23 MB. We did not change this.
 - The 1,000,000 row test takes about 7 seconds, so it is always on.
 - Examples compare `definedNames` too. A wrong `_fill_<n>` fails the check.
+
+The hostile template tests check the live heap after a forced collection and the exit of the child under `--max-old-space-size=48`. They do not check the peak `heapUsed`: that limit is for the old space only, so the peak also counts the young space. CI had a peak of 53 to 58 MB for the shared formula masters case, with no out-of-memory error.

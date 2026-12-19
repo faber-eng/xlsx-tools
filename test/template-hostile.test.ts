@@ -60,7 +60,6 @@ function assertBounded(result: ChildResult, maxLiveMB: number): void {
     assert.ok(steady.length >= 3, `only ${steady.length} samples`)
     assert.ok(Math.max(...steady) - Math.min(...steady) < 3, `heap changed from ${Math.min(...steady)} to ${Math.max(...steady)} MB`)
     assert.ok(Math.max(...result.afterGcMB) < maxLiveMB, `live heap ${Math.max(...result.afterGcMB)} MB`)
-    assert.ok(result.peakHeapMB < heapLimitMB + 2, `peak heap ${result.peakHeapMB} MB`)
 }
 
 async function countRows(file: string): Promise<number> {

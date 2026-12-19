@@ -35,14 +35,20 @@ const collectGarbage = findCollector()
 interface QueueWatch {
     largestQueue: number
     largestBuffers: number
+    baselineBuffers: number
     calls: number
     entries: BackgroundZipDeflate[]
     stop: () => void
 }
 
+// arrayBuffers also counts buffers that are freed but not collected, so the sample follows a forced collection.
 // A mock of node:test keeps every argument, so these tests patch the method and restore it themselves.
 function watchQueue(): QueueWatch {
-    const watch: QueueWatch = { largestQueue: 0, largestBuffers: 0, calls: 0, entries: [], stop: () => undefined }
+    const watch: QueueWatch = { largestQueue: 0, largestBuffers: 0, baselineBuffers: 0, calls: 0, entries: [], stop: () => undefined }
+    if (collectGarbage !== undefined) {
+        collectGarbage()
+        watch.baselineBuffers = process.memoryUsage().arrayBuffers
+    }
     const prototype = BackgroundZipDeflate.prototype as any
     const original = prototype.process
     prototype.process = function (this: BackgroundZipDeflate, ...args: unknown[]) {
@@ -56,6 +62,12 @@ function watchQueue(): QueueWatch {
     }
     watch.stop = () => { prototype.process = original }
     return watch
+}
+
+function bufferGrowth(watch: QueueWatch): number {
+    assert.ok(collectGarbage !== undefined, 'no garbage collector to sample after')
+    assert.ok(watch.calls >= 16, `only ${watch.calls} queue calls, so no buffer sample`)
+    return watch.largestBuffers - watch.baselineBuffers
 }
 
 function syncInputSizes(): number[] {
@@ -322,13 +334,11 @@ test('the size limit of an entry stops the writer before more data is queued', a
 test('a slow output with back pressure stays bounded and finishes', async () => {
     let largest = 0
     let written = 0
-    let largestBuffers = 0
     const slow = new Writable({
         highWaterMark: 4096,
         write(chunk, _encoding, callback) {
             written += chunk.length
             largest = Math.max(largest, slow.writableLength)
-            largestBuffers = Math.max(largestBuffers, process.memoryUsage().arrayBuffers)
             setTimeout(callback, 1)
         }
     })
@@ -342,7 +352,7 @@ test('a slow output with back pressure stays bounded and finishes', async () => 
     assert.ok(written > 500000)
     assert.ok(largest < 8 * MEGABYTE, `the output queue reached ${largest} bytes`)
     assert.ok(watch.largestQueue <= 512 * 1024, `the queue reached ${watch.largestQueue} bytes`)
-    assert.ok(largestBuffers < 48 * MEGABYTE, `external buffers reached ${largestBuffers} bytes`)
+    assert.ok(bufferGrowth(watch) < 16 * MEGABYTE, `external buffers grew by ${bufferGrowth(watch)} bytes`)
     assert.ok(process.memoryUsage().heapUsed - before < 64 * MEGABYTE)
 })
 
@@ -367,7 +377,7 @@ test('wide cells keep the queue of uncompressed XML bounded', async () => {
     }
     const oneRow = 64 * 32767 + 64 * 40
     assert.ok(watch.largestQueue <= 128 * 1024 + oneRow + 64 * 1024, `the queue reached ${watch.largestQueue} bytes`)
-    assert.ok(watch.largestBuffers < 32 * MEGABYTE, `external buffers reached ${watch.largestBuffers} bytes`)
+    assert.ok(bufferGrowth(watch) < 32 * MEGABYTE, `external buffers grew by ${bufferGrowth(watch)} bytes`)
 })
 
 test('skipRows inside an open rowspan keeps the queue bounded', async () => {
@@ -387,7 +397,7 @@ test('skipRows inside an open rowspan keeps the queue bounded', async () => {
         watch.stop()
     }
     assert.ok(watch.largestQueue <= 128 * 1024 + 64 * 1024, `the queue reached ${watch.largestQueue} bytes`)
-    assert.ok(watch.largestBuffers < 16 * MEGABYTE, `external buffers reached ${watch.largestBuffers} bytes`)
+    assert.ok(bufferGrowth(watch) < 16 * MEGABYTE, `external buffers grew by ${bufferGrowth(watch)} bytes`)
     const rows = await readRows(target).toArray({ maxRows: skipped + 2 })
     assert.equal(rows.length, skipped + 1)
 })

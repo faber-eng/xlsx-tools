@@ -15,6 +15,23 @@ Date: 2026-12-20. Branch `feat/template-v1`.
 - Active content (external links, OLE, ActiveX and form controls, connections, query tables) gives `ACTIVE_CONTENT`. `allowActiveContent: true` copies the parts.
 - The template code never reads a relationship id attribute. It finds parts through the rels parts with the P0 handlers. The only `get('id')` is the row break `brk id`. So the `getPrefixed` rule needs no change.
 
+## Decisions of the security review
+
+- A shared formula that starts in the area row: the row leaves the output, so the scan records the masters of the area row. `SheetFill` loads them into its table before it drops the row. The cells below the row keep their formulas.
+- A conditional format or a validation with a relative reference (row or column) to an area on a later sheet: `UNSUPPORTED_FEATURE`, at `openTemplate`. A hidden name is one absolute reference, but Excel moves a relative reference for each cell of the range. The library writes sheets in order, so it cannot write small elements later without a second pass. A sparkline range is one fixed range, so it keeps its hidden name.
+- A hyperlink `location` goes through the same formula move as a formula. The scan marks a sheet as changed when the `location` has a sheet name.
+- The unsharing of shared formulas adds text. The sum of the added characters in one sheet may not be more than `maxUncompressedBytes`. The input of one sheet is also under this budget, so the output of a sheet is at most twice the budget. The limit has no floor, so a small budget also stops a small bomb. The scan at open and the fill use the same table, so the error comes at `openTemplate`.
+- Active content: the library reads every `*.rels` part. It refuses each relationship with `TargetMode="External"`, except a hyperlink, and each active type. It compares the type in lower case. The content types and the folder names (macro sheets, dialog sheets, web extensions) are in the check.
+- Each analysis of the areas uses `withInflateBudget`, so a fill with other value keys does not use the budget of `openTemplate`.
+- `prepare` does not analyze the areas when the template has plain `{{key}}` markers next to named areas. A plain marker can be a single value. The check waits for `createWriter`.
+- The tag of the area row is split around the value of `r` by the XML rewriter (`tagAround`). It uses the attribute spans of the rewriter, not a pattern, so `r = "5"`, single quotes and prefixed attributes work. A tag without `r` gets it at the end.
+- The library drops a range that moves past the last row. The scan records the first rows of the merges and the validations that start below the last used row. Only these can leave the sheet. The writer subtracts them from the `count` of `mergeCells` and `dataValidations`. The library also drops a `dataValidations` element that has no validation left. A range in an extension (`xm:sqref`) or a table that leaves the sheet gives `LIMIT`.
+- Formula text over 8,192 characters in a defined name, a chart or a table gives `LIMIT` at open. The check runs before the test for `!`.
+- The table names and the display names count when the library picks the number of the first hidden name.
+- `writeObjects` reads only own properties of an object, so `{{constructor}}` and `{{__proto__}}` do not read from the prototype.
+- `deriveAreas` checks `MAX_AREAS` before it compares the pairs of areas.
+- The fuzz test counts the live heap after a forced garbage collection every 10 mutants. The limit is 32 MB. The measured peak is 4.4 MB. A leak makes the number grow, and the timing of the garbage collector does not.
+
 ## Numbers
 
 - P1a: 200,000 rows into one area, 48 MB heap: peak 24.4 MB, flat at about 9 MB after a garbage collection.

@@ -778,7 +778,7 @@ await writer.end()
 - An area that gets no rows has one empty row, the template row.
 - With one area, `writer.writeObjects` works as before. With more areas, it fails with `BAD_AREA`. Use `writer.area(name)`.
 - Areas on two sheets work. Areas side by side in the same rows do not work (`BAD_AREA`).
-- `template.areas` lists the areas (name, sheet, row, keys) when the markers alone decide them. It is empty when the areas depend on `values`.
+- `template.areas` lists the areas (name, sheet, row, keys) when the markers alone decide them. It is empty when the areas depend on `values`. It is also empty for a template with named areas and a plain `{{key}}` row. The plain row can be a single value.
 
 #### A total above the data
 
@@ -823,8 +823,15 @@ The library refuses a template when it cannot move something. So it never writes
 - an OLE object or a form control on the sheet of an area
 - a chart of a new type (waterfall, histogram, funnel, map) that reads the sheet of an area
 - an empty `<mergeCells/>` element on the sheet of an area
+- a conditional format or a validation with a relative reference to an area on a later sheet. Excel moves a relative reference for each cell of the range, but the library can write only one hidden name. Use an absolute reference, or put the area on an earlier sheet.
 
-Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A template with external links, OLE objects, form controls or data connections fails with `ACTIVE_CONTENT`. Such a file can read other files when a person opens the output. Pass `allowActiveContent: true` to `openTemplate` when you trust the template. The library then copies these parts as they are. The template can also fail with an `XlsxReadError`, for example for a file with a password or a file that is not an `.xlsx` file.
+Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A template with active content fails with `ACTIVE_CONTENT`. The library reads all relationship parts of the file (`*.rels`), also those of charts, drawings and the package. Active content is:
+
+- external links, OLE objects, ActiveX and form controls, data connections and query tables
+- Excel 4.0 macro sheets, dialog sheets and web extensions (task panes)
+- each relationship with `TargetMode="External"`, for example a linked picture or the external data of a chart. A hyperlink to a web page or a file is the only external relationship that the library allows.
+
+The library compares the relationship types without regard to the letter case. Such a file can read other files or call other computers when a person opens the output. Pass `allowActiveContent: true` to `openTemplate` when you trust the template. The library then copies these parts as they are. The template can also fail with an `XlsxReadError`, for example for a file with a password or a file that is not an `.xlsx` file.
 
 A row with `header: true` throws an error. The header is in the template.
 
@@ -1445,7 +1452,7 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `maxUncompressedBytes` | 256 MiB | The most bytes that one pass over the template can inflate. Each fill has its own budget. |
 | `sheet` | all sheets | Only this sheet can hold an area. A `{{key}}` cell on another sheet is a single value. |
 | `area` | the `{{key}}` row | `{ table: 'Sales' }` or `{ sheet: 'Data', cell: 'A5' }`. With this option, the one area has this place, and every other `{{key}}` cell is a single value. |
-| `allowActiveContent` | `false` | Copy external links, OLE objects, form controls and data connections as they are. Without it, a template with such a part fails with `ACTIVE_CONTENT`. |
+| `allowActiveContent` | `false` | Copy external links, OLE objects, form controls, data connections, macro sheets, web extensions and external relationships (other than hyperlinks) as they are. Without it, a template with such a part fails with `ACTIVE_CONTENT`. |
 
 `openTemplate` reads and checks everything that it can before an output exists. A bad template fails here, and no output file exists. When the areas depend on the option `values` of `createWriter`, the library cannot check the rows of the areas yet. It checks them at the first write, and the error comes from `writeRows`, `writeObjects`, `writeChunk` or `end`.
 
@@ -1631,7 +1638,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `NO_KEYS` | `writeObjects` on an area that has no keys (a cell area, or a row of text). | Put `{{key}}` in the cells of the area row, name a table, or use `writeRows`. |
 | | `UNSUPPORTED_FEATURE` | A feature that the library cannot move when it adds rows. Also a 3-D reference over an area sheet. Also a relative reference to a row below the area in the area row. See [Fill a template](#fill-a-template). | Do what the message says. Remove the feature, use one reference for each sheet, or use an absolute reference. |
 | | `MACROS` | The template is `.xlsm` or `.xltm`, or it has a `vbaProject.bin` part. | Save the template as `.xlsx` or `.xltx` without macros. |
-| | `ACTIVE_CONTENT` | The template has external links, OLE objects, form controls or data connections. | Remove them. Or pass `allowActiveContent: true` when you trust the template. |
+| | `ACTIVE_CONTENT` | The template has external links, OLE objects, form controls, data connections, macro sheets, web extensions or a relationship to another file. | Remove them. Or pass `allowActiveContent: true` when you trust the template. |
 | | `MISSING_VALUE` | A `{{key}}` cell outside the area has no value in `values`. `createWriter` throws it before it makes the output. | Pass the key in `values`, or remove the cell. |
 | | `AREA_ORDER` | You wrote to an earlier area after a later area. | Fill the areas in the order of the sheets. |
 | **Writer** | | | |
@@ -1724,7 +1731,8 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Text in the area row (formulas, constants, keys) | 1,048,576 characters | fixed | `LIMIT` |
 | Cell styles of the template | 65,490 | fixed | `LIMIT` |
 | Hidden names for formulas that depend on the rows | 65,536 | fixed | `LIMIT` |
-| Formula text, also after the rows move | 8,192 | fixed | `LIMIT` |
+| Formula text, also after the rows move. This includes defined names, charts and tables, and the check is at `openTemplate`. | 8,192 | fixed | `LIMIT` |
+| Characters that the library adds to one sheet when it gives each cell of a shared formula its own formula | `maxUncompressedBytes` (256 MiB) | `maxUncompressedBytes` | `LIMIT` |
 | Merged cells in each sheet, with the repeated merges | 1,048,576 | fixed | `WorkbookLimitError` |
 | Rows in the sheet with the areas | 1,048,576 | `maxRows` | `SheetRowLimitError` |
 | **Conversions** | | | |

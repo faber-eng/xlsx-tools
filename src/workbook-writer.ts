@@ -366,6 +366,16 @@ function formulaCell(reference: string, styleIndex: number, cell: GridCell, form
     return `${start} t="${cell.errorResult === true ? 'e' : 'str'}">${formulaXml}<v>${escapeXml(cellText(value))}</v></c>`
 }
 
+/** The `<c>` element of one cell. The row writer and the template writer both use it, so they write the same bytes. */
+export function cellXml(reference: string, styleIndex: number, cell: GridCell): string {
+    const value = cell.value
+    if (cell.formula !== undefined) return formulaCell(reference, styleIndex, cell, cell.formula, value)
+    if (value === null || value === '') return `<c r="${reference}" s="${styleIndex}"/>`
+    if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${reference}" s="${styleIndex}"><v>${value}</v></c>`
+    if (typeof value === 'boolean') return `<c r="${reference}" s="${styleIndex}" t="b"><v>${value ? 1 : 0}</v></c>`
+    return `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cellText(value))}</t></is></c>`
+}
+
 function dataValidationsXml(sheet: OpenSheet, lastRow: number): string {
     let items = ''
     let count = 0
@@ -1117,20 +1127,9 @@ export class WorkbookStreamWriter {
             if (cell.omitted === true) continue
             const reference = cellReference(rowIndex, columnIndex)
             const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
-            const value = cell.value
             if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2, lastRow: cell.listLastRow }
-            if (cell.formula !== undefined) {
-                this.hasFormulas = true
-                xml += formulaCell(reference, styleIndex, cell, cell.formula, value)
-            } else if (value === null || value === '') {
-                xml += `<c r="${reference}" s="${styleIndex}"/>`
-            } else if (typeof value === 'number' && Number.isFinite(value)) {
-                xml += `<c r="${reference}" s="${styleIndex}"><v>${value}</v></c>`
-            } else if (typeof value === 'boolean') {
-                xml += `<c r="${reference}" s="${styleIndex}" t="b"><v>${value ? 1 : 0}</v></c>`
-            } else {
-                xml += `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cellText(value))}</t></is></c>`
-            }
+            if (cell.formula !== undefined) this.hasFormulas = true
+            xml += cellXml(reference, styleIndex, cell)
             if (xml.length >= ROW_PIECE_LENGTH) {
                 this.append(xml)
                 xml = ''

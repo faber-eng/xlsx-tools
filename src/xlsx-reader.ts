@@ -174,7 +174,7 @@ class WorkbookHandler implements XmlHandler {
             this.sheets.push({
                 name,
                 state: state === 'hidden' || state === 'veryHidden' ? state : 'visible',
-                relationshipId: attributes.get('id') ?? ''
+                relationshipId: attributes.getPrefixed('id') ?? ''
             })
         } else if (name === 'workbookPr') {
             const value = attributes.get('date1904')

@@ -234,6 +234,20 @@ test('chart sheets and sheets with no part are listed with their type, and the d
     assert.deepEqual(await collect(file), [{ number: 1, values: [5] }])
 })
 
+test('a sheet element with id and r:id reads the relationship from r:id', async () => {
+    const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const file = buildXlsx(sheetXml('<row r="1"><c r="A1"><v>7</v></c></row>'), {
+        extraParts: {
+            'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Data" sheetId="1" id="rId2" r:id="rId1"/></sheets></workbook>`,
+            'xl/_rels/workbook.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/>` +
+                `<Relationship Id="rId2" Type="${rel}/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>`
+        }
+    })
+    assert.deepEqual(await collect(file), [{ number: 1, values: [7] }])
+})
+
 const fixtureCases = ['hand-namespaced-deflate', 'hand-stored', 'hand-zip64', 'hand-descriptors']
 for (const name of fixtureCases) {
     test(`fixture ${name}: prefixes, rich text, escapes, 1904 dates, absolute targets`, async () => {

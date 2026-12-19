@@ -1,5 +1,6 @@
 import { crc32 } from './crc32'
 import { WorkbookLimitError } from './workbook-limits'
+import { XlsxReadError } from './xlsx-read-error'
 
 export const ZIP32_LIMIT = 0xFFFFFFFF
 export const ZIP_ENTRY_COUNT_LIMIT = 0xFFFF
@@ -238,21 +239,23 @@ export class ZipWriter {
     private state = STATE_OPEN
     private emitted = 0
     private active = 0
+    /** The last error that `add` or `end` reported through `ondata`, so a caller that awaits can throw it. */
+    failure: Error | undefined
 
     constructor(private readonly ondata: (error: Error | null, chunk: Uint8Array) => void) {}
 
     add(entry: ZipEntryStream): void {
         if (this.state !== STATE_OPEN) {
-            this.ondata(new Error('The zip is finished. Add entries before end().'), new Uint8Array(0))
+            this.report(new Error('The zip is finished. Add entries before end().'))
             return
         }
         if (this.records.length > 0 && !this.records[this.records.length - 1].done) {
-            this.ondata(new Error(`Cannot add the zip entry "${entry.filename}" while the entry "${this.records[this.records.length - 1].entry.filename}" is open. End the open entry first.`), new Uint8Array(0))
+            this.report(new Error(`Cannot add the zip entry "${entry.filename}" while the entry "${this.records[this.records.length - 1].entry.filename}" is open. End the open entry first.`))
             return
         }
         const name = utf8Bytes(entry.filename)
         if (name.length > 0xFFFF) {
-            this.ondata(new Error(`The zip entry name "${entry.filename}" is more than 65,535 bytes.`), new Uint8Array(0))
+            this.report(new Error(`The zip entry name "${entry.filename}" is more than 65,535 bytes.`))
             return
         }
         const record: EntryRecord = { entry, name, dosTime: dosDateTime(Date.now()), queue: [], compressedSize: 0, started: false, done: false, offset: 0 }
@@ -264,11 +267,16 @@ export class ZipWriter {
 
     end(): void {
         if (this.state !== STATE_OPEN) {
-            this.ondata(new Error('The zip is finished. Call end() one time.'), new Uint8Array(0))
+            this.report(new Error('The zip is finished. Call end() one time.'))
             return
         }
         this.state = STATE_ENDING
         this.flush()
+    }
+
+    private report(error: Error): void {
+        this.failure = error
+        this.ondata(error, new Uint8Array(0))
     }
 
     terminate(): void {
@@ -354,4 +362,41 @@ export class ZipWriter {
         this.emitted += output.length
         this.ondata(null, output)
     }
+}
+
+/**
+ * An entry whose bytes are already compressed (method 0 or 8). `push` passes the bytes on as they are and does not compute a CRC.
+ * The CRC-32 and the size of the uncompressed data come from the source zip. The entry checks the compressed size at the final push.
+ */
+export class RawZipEntry extends ZipEntryStream {
+    private pushed = 0
+
+    constructor(filename: string, method: number, crc: number, size: number, private readonly compressedSize: number) {
+        super(filename)
+        if (method !== 0 && method !== 8) throw new XlsxReadError('UNSUPPORTED', `The zip entry ${filename} uses compression method ${method}. A raw copy needs method 0 or 8.`)
+        this.compression = method
+        this.crc = crc
+        this.size = size
+    }
+
+    push(chunk: Uint8Array, final = false): void {
+        if (!this.ondata) throw new Error('Add the entry to a zip before you push data')
+        this.pushed += chunk.length
+        if (this.pushed > this.compressedSize || (final && this.pushed !== this.compressedSize)) {
+            throw new XlsxReadError('BAD_ZIP', `The raw zip entry "${this.filename}" got ${this.pushed} bytes, but it must have ${this.compressedSize}`)
+        }
+        this.process(chunk, final)
+    }
+}
+
+/** Adds a raw entry and copies its chunks. It waits for `flushed` after each chunk, so a slow output slows the read. */
+export async function copyRawEntry(zip: ZipWriter, entry: RawZipEntry, chunks: AsyncIterable<Uint8Array>, flushed: () => Promise<void>): Promise<void> {
+    zip.add(entry)
+    if (entry.ondata === undefined) throw zip.failure ?? new Error(`The zip did not accept the entry "${entry.filename}"`)
+    for await (const chunk of chunks) {
+        entry.push(chunk, false)
+        await flushed()
+    }
+    entry.push(new Uint8Array(0), true)
+    await flushed()
 }

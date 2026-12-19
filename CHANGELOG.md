@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## Unreleased
+
+### Fixed
+
+- The reader now uses the plain attribute when an element has the same attribute with and without a prefix, for example `r` and `x:r`. For relationship ids it uses the `r:id` attribute.
+
 ## 0.27.2 (2026-12-19)
 
 ### Fixed

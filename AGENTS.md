@@ -72,13 +72,14 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/tsv-reader.ts` | `TsvWorkbookReader`: tab-separated text, with the CSV parser. |
 | `src/zip-writer.ts` | `ZipWriter` and `ZipEntryStream`: the streaming zip writer. A data descriptor for each entry, UTF-8 names, Zip64 in the directory and for an entry made with `zip64: true`. |
 | `src/crc32.ts` | CRC-32: `zlib.crc32`, or a table version that reads 8 bytes in each step. |
-| `src/zip-reader.ts` | Reads the zip directory (with Zip64) and streams one entry. Stops an entry that inflates past its declared size. |
+| `src/zip-reader.ts` | Reads the zip directory (with Zip64) and streams one entry. Stops an entry that inflates past its declared size. `validateForRawCopy` and `rawChunks` give the compressed bytes of an entry for a template. They refuse unsafe names, shared bytes, encryption and Zip64. |
 | `src/xml-scanner.ts` | The small XML scanner. Keeps only an incomplete token (1,048,576 characters at most). No DTD. 256 levels of nesting. It pauses on request and can skip to an end tag. |
+| `src/xml-rewriter.ts` | `XmlRewriter` and `rewriteXml`: copies an XML part. It changes only what a handler names: an attribute, the content of an element, a whole element, or raw text near a tag. It uses `xml-scanner.ts`. The output buffer is 64 KiB, and the scanner pauses when it is full. |
 | `src/sheet-rows.ts` | Turns `sheetData` events into rows and cell values. |
 | `src/shared-strings.ts` | The packed shared string table with a byte limit. |
 | `src/read-styles.ts` | One byte for each cell style: is it a date. |
 | `src/array-areas.ts` | The array range rules (top left cell, size, no overlap, no formula inside) for the writer and the readers. One number for each column. |
-| `src/formula-references.ts` | The formula tokenizer: finds each A1 reference, shifts a shared formula to its cell, converts R1C1 to A1, counts the bytes of a compiled formula. |
+| `src/formula-references.ts` | The formula tokenizer: finds each A1 reference, shifts a shared formula to its cell, converts R1C1 to A1, counts the bytes of a compiled formula. `insertRows` moves the references for the rows that a template inserts. |
 | `src/object-values.ts` | `FormulaValue`, `LinkValue`, `ImageValue` and the helpers `formula`, `link` and `image`. The reader gives a `FormulaValue` with `formulas: true`. |
 | `src/read-values.ts` | Date formats, serial numbers, `_xHHHH_` escapes. |
 | `src/xlsx-read-error.ts` | `XlsxReadError` and its codes. |
@@ -118,6 +119,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 - `test/text-detect.test.ts`, `html-reader.test.ts`, `spreadsheetml-reader.test.ts`, `tsv-reader.test.ts`, `html-tokenizer.test.ts`, `xml-scanner.test.ts` and `html-entities.test.ts` test the text readers. `text-parity.test.ts` compares SpreadsheetML with the `.xlsx` files that Excel 2016 saved. `text-reader-safety.test.ts` has the hostile files and the 48 MB memory tests. `max-cells.test.ts` tests the `maxCells` limit with a hostile file of each format. `text-fuzz.test.ts` mutates the fixtures with a fixed seed. `TEXT_FUZZ_ITERATIONS` sets the number of mutants (default 1,500). `test/fixtures/read/make-text-fixtures.ps1` needs Excel and makes the files in `test/fixtures/read/text/`. `make-hand-text-fixtures.js` makes the small hand-made files. With `encoded-samples.js` it also makes the files in `text/encodings/`. Each encoding has an HTML, a SpreadsheetML and a tab-separated file, with a character across the 64 KiB block.
 - `test/convert-*.test.ts` test the conversions. `convert-memory.test.ts` runs 200,000 rows each way with a 48 MB heap. It also stops the destination for 400 ms. `convert-cli.test.ts` compiles `cli.ts` and runs it, also with a closed reader (EPIPE).
 - `test/zip-writer.test.ts` tests the zip writer: CRC-32 values, round trips with `src/zip-reader.ts` and `fflate` (a `devDependency`, used by many tests to unzip), UTF-8 names, empty entries, and the Zip64 records. `test/html-rows.test.ts` tests the HTML input of the writer.
+- `test/xml-rewriter.test.ts` tests the rewriter with many block sizes. `test/zip-raw.test.ts` tests the raw copy of zip entries and the zip checks of a template. `test/formula-insert-rows.test.ts` tests `insertRows` against an independent oracle and the corpus `test/formula-insert-rows-corpus.json`.
 - `test/charts.test.ts` and `test/chart-security.test.ts` test the chart XML, the ranges, the limits and the temporary files. `test/chart-memory.test.ts` writes 1,000,000 rows with 4 charts with a 48 MB heap. `test/excel/make-chart-fixtures.ts` and `test/excel/check-charts.ps1` open every chart type in Excel and check the fix log, `ChartType` and the point count. They need Excel and do not run with `npm test`.
 - The layout test splits the same rows into batches of different sizes. The output must be the same for all sizes.
 

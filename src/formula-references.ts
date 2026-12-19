@@ -17,6 +17,12 @@ const RANGE_START = 4
 const RANGE_END = 8
 
 const STRIDE = 6
+const PREFIX_STRIDE = 3
+const PREFIX_PRESENT = 1
+const PREFIX_QUOTED = 2
+const PREFIX_EXTERNAL = 4
+const PREFIX_THREE_D = 8
+const PREFIX_ERROR = 16
 const MAX_REFERENCE_DIGITS = 7
 const REF_ERROR = '#REF!'
 
@@ -41,9 +47,12 @@ export interface CompiledFormula {
     readonly text: string
     /** Six integers for each reference: kind, start, end, column, row, flags. */
     readonly references: Int32Array
+    /** Only with `compileFormula(text, true)`. Three integers for each reference: start and end of the sheet name text before the `!`, and the PREFIX flags. */
+    readonly prefixes?: Int32Array
 }
 
 const found = { kind: 0, end: 0, column: 0, row: 0, flags: 0 }
+const prefixFound = { start: 0, end: 0, flags: 0 }
 let partValue = 0
 let partAbsolute = false
 let resolvedColumn = 0
@@ -238,20 +247,39 @@ function grow(references: Int32Array): Int32Array {
  * Finds the cell references in an A1 formula. One pass, no regular expression, no recursion, linear time, and it never throws.
  * Strings, quoted sheet names, bracket text (structured references, external books), error literals and numbers are not references.
  * The caller enforces `MAX_FORMULA_CHARS`.
+ * With `recordPrefixes` (template mode) the result also has the span of the sheet name before each `!`. The reader does not use this, so its memory does not grow.
  */
-export function compileFormula(text: string): CompiledFormula {
+export function compileFormula(text: string, recordPrefixes = false): CompiledFormula {
     const length = text.length
     let references: Int32Array = new Int32Array(STRIDE * 8)
+    let prefixes: Int32Array | undefined = recordPrefixes ? new Int32Array(PREFIX_STRIDE * 8) : undefined
+    let quotedStart = -1
+    let quotedEnd = -1
+    let bracketStart = -1
+    let bracketEnd = -1
+    let word0Start = -1
+    let word0End = -1
+    let word1Start = -1
+    let word1End = -1
+    let word2Start = -1
+    let word2End = -1
     let used = 0
     let index = 0
     while (index < length) {
         const code = text.charCodeAt(index)
         if (code === QUOTE || code === APOSTROPHE) {
+            const quoteStart = index
             index = skipQuoted(text, index, code === QUOTE ? '"' : "'", length)
+            if (recordPrefixes && code === APOSTROPHE) {
+                quotedStart = quoteStart
+                quotedEnd = index
+            }
             continue
         }
         if (code === OPEN_BRACKET) {
+            if (recordPrefixes) bracketStart = index
             index = skipBrackets(text, index, length)
+            if (recordPrefixes) bracketEnd = index
             continue
         }
         if (code === HASH) {
@@ -262,6 +290,14 @@ export function compileFormula(text: string): CompiledFormula {
         if (first === -1) {
             index++
             continue
+        }
+        if (recordPrefixes) {
+            word2Start = word1Start
+            word2End = word1End
+            word1Start = word0Start
+            word1End = word0End
+            word0Start = index
+            word0End = first
         }
         if (index > 0 && isNameNeighbour(text.charCodeAt(index - 1))) {
             index = first
@@ -289,6 +325,18 @@ export function compileFormula(text: string): CompiledFormula {
             continue
         }
         if ((used + 2) * STRIDE > references.length) references = grow(references)
+        if (prefixes !== undefined) {
+            if ((used + 2) * PREFIX_STRIDE > prefixes.length) prefixes = grow(prefixes)
+            findPrefix(text, index, quotedStart, quotedEnd, bracketStart, bracketEnd, word1Start, word1End, word2Start, word2End)
+            prefixes[used * PREFIX_STRIDE] = prefixFound.start
+            prefixes[used * PREFIX_STRIDE + 1] = prefixFound.end
+            prefixes[used * PREFIX_STRIDE + 2] = prefixFound.flags
+            if (paired) {
+                prefixes[(used + 1) * PREFIX_STRIDE] = 0
+                prefixes[(used + 1) * PREFIX_STRIDE + 1] = 0
+                prefixes[(used + 1) * PREFIX_STRIDE + 2] = 0
+            }
+        }
         let at = used * STRIDE
         references[at] = kind
         references[at + 1] = index
@@ -308,8 +356,58 @@ export function compileFormula(text: string): CompiledFormula {
             used++
         }
         index = end
+        word0Start = -1
+        word0End = -1
     }
+    if (prefixes !== undefined) return { text, references: references.slice(0, used * STRIDE), prefixes: prefixes.slice(0, used * PREFIX_STRIDE) }
     return { text, references: references.slice(0, used * STRIDE) }
+}
+
+function findPrefix(
+    text: string, index: number, quotedStart: number, quotedEnd: number, bracketStart: number, bracketEnd: number,
+    word1Start: number, word1End: number, word2Start: number, word2End: number
+): void {
+    prefixFound.flags = 0
+    if (index === 0 || text.charCodeAt(index - 1) !== BANG) return
+    const bang = index - 1
+    if (quotedEnd === bang) {
+        let flags = PREFIX_PRESENT | PREFIX_QUOTED
+        let hasColon = false
+        let hasBracket = false
+        for (let position = quotedStart + 1; position < bang; position++) {
+            const code = text.charCodeAt(position)
+            if (code === COLON) hasColon = true
+            else if (code === OPEN_BRACKET) hasBracket = true
+        }
+        if (hasBracket) flags |= PREFIX_EXTERNAL
+        else if (hasColon) flags |= PREFIX_THREE_D
+        prefixFound.start = quotedStart
+        prefixFound.end = bang
+        prefixFound.flags = flags
+        return
+    }
+    if (word1End !== bang) {
+        prefixFound.start = bang
+        prefixFound.end = bang
+        prefixFound.flags = PREFIX_PRESENT | PREFIX_ERROR
+        return
+    }
+    let start = word1Start
+    let flags = PREFIX_PRESENT
+    if (bracketEnd === start) {
+        start = bracketStart
+        flags |= PREFIX_EXTERNAL
+    } else if (start > 0 && text.charCodeAt(start - 1) === COLON && word2End === start - 1) {
+        start = word2Start
+        flags |= PREFIX_THREE_D
+        if (bracketEnd === start) {
+            start = bracketStart
+            flags |= PREFIX_EXTERNAL
+        }
+    }
+    prefixFound.start = start
+    prefixFound.end = bang
+    prefixFound.flags = flags
 }
 
 /** The memory that a compiled formula holds, by the rule of the shared formula table: 2 bytes for each character, 24 for each reference, 320 for the entry. */
@@ -370,6 +468,231 @@ export function shiftFormula(compiled: CompiledFormula, rowOffset: number, colum
         last = end
     }
     return ownText(output + text.substring(last))
+}
+
+export interface InsertPoint {
+    /** The row of the template row (M), from 1, in the rows of the template. */
+    row: number
+    /** The number of rows that go in after it (D). */
+    extra: number
+}
+
+/**
+ * The insert points of one fill, sorted by row, with the sums that the rule needs. The rows are the rows of the template, so several
+ * points compose. `threeDHit` becomes true when a 3-D reference includes the target sheet. Such a reference is not changed. The caller
+ * must refuse it, and it can set `threeDIncludesTarget` when it knows the order of the sheets. Without it, a 3-D reference includes the
+ * target sheet only when one of its two ends has the name of the target.
+ */
+export class RowInsertPlan {
+    readonly rows: Int32Array
+    readonly cumulative: Float64Array
+    readonly targetName: string
+    threeDHit = false
+    formulaTooLong = false
+    threeDIncludesTarget: ((first: string, last: string) => boolean) | undefined
+
+    constructor(points: readonly InsertPoint[], targetName: string) {
+        this.rows = new Int32Array(points.length)
+        this.cumulative = new Float64Array(points.length + 1)
+        this.targetName = foldName(targetName)
+        let previous = 0
+        for (let index = 0; index < points.length; index++) {
+            const point = points[index]
+            if (!Number.isInteger(point.row) || point.row <= previous || point.row > MAX_ROW) {
+                throw new Error('The insert points need rows from 1 to 1,048,576 in strict ascending order')
+            }
+            if (!Number.isInteger(point.extra) || point.extra < 0) throw new Error('The insert points need a number of extra rows of 0 or more')
+            this.rows[index] = point.row
+            this.cumulative[index + 1] = this.cumulative[index] + point.extra
+            previous = point.row
+        }
+    }
+
+    countBefore(row: number): number {
+        return this.countThrough(row - 1)
+    }
+
+    countThrough(row: number): number {
+        const rows = this.rows
+        let low = 0
+        let high = rows.length
+        while (low < high) {
+            const middle = (low + high) >>> 1
+            if (rows[middle] <= row) low = middle + 1
+            else high = middle
+        }
+        return low
+    }
+
+    includesTarget(first: string, last: string): boolean {
+        if (this.threeDIncludesTarget !== undefined) return this.threeDIncludesTarget(first, last)
+        return foldName(first) === this.targetName || foldName(last) === this.targetName
+    }
+}
+
+function unquoteSheetName(text: string): string {
+    return text.indexOf("''") === -1 ? text : text.split("''").join("'")
+}
+
+function lowerCode(code: number): number {
+    if (code >= 65 && code <= 90) return code + 32
+    if (code < 128) return code
+    const lower = String.fromCharCode(code).toLowerCase()
+    return lower.length === 1 ? lower.charCodeAt(0) : code
+}
+
+/** Folds one UTF-16 unit at a time, as `sheetNameEquals` does, so both sides of a comparison use one rule. */
+function foldName(name: string): string {
+    let folded = ''
+    for (let index = 0; index < name.length; index++) folded += String.fromCharCode(lowerCode(name.charCodeAt(index)))
+    return folded
+}
+
+/** Compares the sheet name in `text[start, end)` with a lower case name, without a copy. A quoted name has `''` for each `'`. */
+function sheetNameEquals(text: string, start: number, end: number, quoted: boolean, lowerName: string): boolean {
+    let position = quoted ? start + 1 : start
+    const stop = quoted ? end - 1 : end
+    const length = lowerName.length
+    let matched = 0
+    while (position < stop) {
+        const code = text.charCodeAt(position)
+        if (quoted && code === APOSTROPHE && text.charCodeAt(position + 1) === APOSTROPHE) position++
+        if (matched >= length || lowerCode(code) !== lowerName.charCodeAt(matched)) return false
+        matched++
+        position++
+    }
+    return matched === length
+}
+
+function sameSheetName(text: string, firstStart: number, firstEnd: number, firstQuoted: boolean, secondStart: number, secondEnd: number, secondQuoted: boolean): boolean {
+    let first = firstQuoted ? firstStart + 1 : firstStart
+    const firstStop = firstQuoted ? firstEnd - 1 : firstEnd
+    let second = secondQuoted ? secondStart + 1 : secondStart
+    const secondStop = secondQuoted ? secondEnd - 1 : secondEnd
+    while (first < firstStop && second < secondStop) {
+        let left = text.charCodeAt(first)
+        let right = text.charCodeAt(second)
+        if (firstQuoted && left === APOSTROPHE && text.charCodeAt(first + 1) === APOSTROPHE) first++
+        if (secondQuoted && right === APOSTROPHE && text.charCodeAt(second + 1) === APOSTROPHE) second++
+        left = lowerCode(left)
+        right = lowerCode(right)
+        if (left !== right) return false
+        first++
+        second++
+    }
+    return first >= firstStop && second >= secondStop
+}
+
+function prefixTargetsSheet(text: string, prefixes: Int32Array, reference: number, ownerIsTarget: boolean, plan: RowInsertPlan): boolean {
+    const flags = prefixes[reference * PREFIX_STRIDE + 2]
+    if ((flags & PREFIX_PRESENT) === 0) return ownerIsTarget
+    if ((flags & (PREFIX_EXTERNAL | PREFIX_ERROR)) !== 0) return false
+    const start = prefixes[reference * PREFIX_STRIDE]
+    const end = prefixes[reference * PREFIX_STRIDE + 1]
+    const quoted = (flags & PREFIX_QUOTED) !== 0
+    if ((flags & PREFIX_THREE_D) !== 0) {
+        const name = quoted ? unquoteSheetName(text.substring(start + 1, end - 1)) : text.substring(start, end)
+        const colon = name.indexOf(':')
+        if (plan.includesTarget(name.substring(0, colon), name.substring(colon + 1))) plan.threeDHit = true
+        return false
+    }
+    return sheetNameEquals(text, start, end, quoted, plan.targetName)
+}
+
+/** True when the single cell at `at` is the first end of `Sheet!A1:Sheet!A5`: a colon, then a cell with the same sheet name. */
+function isLongRange(text: string, references: Int32Array, prefixes: Int32Array, at: number, total: number): boolean {
+    const next = at + STRIDE
+    if (next >= total || references[next] !== KIND_CELL || (references[next + 5] & (RANGE_START | RANGE_END)) !== 0) return false
+    const firstEnd = references[at + 2]
+    const index = at / STRIDE
+    const nextIndex = next / STRIDE
+    const flags = prefixes[index * PREFIX_STRIDE + 2]
+    const nextFlags = prefixes[nextIndex * PREFIX_STRIDE + 2]
+    if ((flags & PREFIX_PRESENT) === 0 || (flags & ~PREFIX_QUOTED) !== (nextFlags & ~PREFIX_QUOTED) || text.charCodeAt(firstEnd) !== COLON) return false
+    const secondPrefixStart = prefixes[nextIndex * PREFIX_STRIDE]
+    if (secondPrefixStart !== firstEnd + 1) return false
+    return sameSheetName(
+        text,
+        prefixes[index * PREFIX_STRIDE], prefixes[index * PREFIX_STRIDE + 1], (flags & PREFIX_QUOTED) !== 0,
+        secondPrefixStart, prefixes[nextIndex * PREFIX_STRIDE + 1], (nextFlags & PREFIX_QUOTED) !== 0
+    )
+}
+
+/**
+ * Applies the rule of an insert of rows to the references of a formula (rule T of the template design). `compiled` must come from
+ * `compileFormula(text, true)`. A reference counts when it has no sheet name and `ownerIsTarget` is true, or when its sheet name is the target
+ * sheet. External and 3-D references do not change. One pass, linear time, and it never throws for a formula.
+ *
+ * With the points (M, D) of the plan, a cell in row r goes to r + the sum of D of the points with M < r. The start of a range
+ * follows the same rule. The end of a range r2 goes to r2 + the sum of D of the points with M <= r2, so a range that holds M grows. An end
+ * at the last row of the sheet stays. Whole columns do not change. Whole rows follow the range rule. A row past the last row of the sheet
+ * becomes `#REF!`. `insidePoint` is the index of the point whose template row owns the formula. The end of a range at that M does not grow,
+ * and the caller then moves the result down with `shiftFormula`.
+ *
+ * A reference with `#REF!` before the `!` (a deleted sheet) never counts. A result over `MAX_FORMULA_CHARS` sets `plan.formulaTooLong`.
+ * The caller must then fail with `LIMIT`, as the reader does for a shared formula that grows too much.
+ */
+export function insertRows(compiled: CompiledFormula, plan: RowInsertPlan, ownerIsTarget: boolean, insidePoint = -1): string {
+    const prefixes = compiled.prefixes
+    if (prefixes === undefined) throw new Error('insertRows needs a formula from compileFormula(text, true)')
+    const references = compiled.references
+    const text = compiled.text
+    const total = references.length
+    const cumulative = plan.cumulative
+    let output = ''
+    let last = 0
+    let changed = false
+    for (let at = 0; at < total; at += STRIDE) {
+        const kind = references[at]
+        const flags = references[at + 5]
+        const isRange = (flags & RANGE_START) !== 0
+        if (kind === KIND_COLUMN || !prefixTargetsSheet(text, prefixes, at / STRIDE, ownerIsTarget, plan)) {
+            if (isRange) at += STRIDE
+            continue
+        }
+        const start = references[at + 1]
+        const longForm = !isRange && kind === KIND_CELL && isLongRange(text, references, prefixes, at, total)
+        if (!isRange && !longForm) {
+            const row = references[at + 4]
+            const moved = row + cumulative[plan.countBefore(row)]
+            if (moved === row) continue
+            output += text.substring(last, start) + (moved > MAX_ROW ? REF_ERROR : formatReference(kind, references[at + 3], moved, flags))
+            last = references[at + 2]
+            changed = true
+            continue
+        }
+        const firstEnd = references[at + 2]
+        const firstColumn = references[at + 3]
+        const firstRow = references[at + 4]
+        at += STRIDE
+        const joiner = text.substring(firstEnd, references[at + 1])
+        const end = references[at + 2]
+        const secondRow = references[at + 4]
+        const low = firstRow <= secondRow ? firstRow : secondRow
+        const high = firstRow <= secondRow ? secondRow : firstRow
+        let through = plan.countThrough(high)
+        if (insidePoint >= 0 && through > 0 && insidePoint === through - 1 && plan.rows[insidePoint] === high) through--
+        const newLow = low + cumulative[plan.countBefore(low)]
+        const newHigh = high === MAX_ROW ? high : high + cumulative[through]
+        if (newLow === low && newHigh === high) continue
+        let replacement: string
+        if (newLow > MAX_ROW || newHigh > MAX_ROW) {
+            replacement = REF_ERROR
+        } else {
+            const newFirst = firstRow <= secondRow ? newLow : newHigh
+            const newSecond = firstRow <= secondRow ? newHigh : newLow
+            const firstText = newFirst === firstRow ? text.substring(start, firstEnd) : formatReference(kind, firstColumn, newFirst, flags)
+            const secondText = newSecond === secondRow ? text.substring(references[at + 1], end) : formatReference(kind, references[at + 3], newSecond, references[at + 5])
+            replacement = firstText + joiner + secondText
+        }
+        output += text.substring(last, start) + replacement
+        last = end
+        changed = true
+    }
+    if (!changed) return text
+    const result = output + text.substring(last)
+    if (result.length > MAX_FORMULA_CHARS) plan.formulaTooLong = true
+    return ownText(result)
 }
 
 function readPart(text: string, start: number, length: number, maxAbsolute: number): number {

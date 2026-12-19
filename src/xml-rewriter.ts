@@ -1,0 +1,485 @@
+import { StringDecoder } from 'string_decoder'
+import { escapeXml } from './xml'
+import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlScanner } from './xml-scanner'
+import { XlsxReadError } from './xlsx-read-error'
+
+export const XML_OUTPUT_BUFFER_CHARS = 65536
+
+const SLASH = 47
+const SPACE = 32
+const TAB = 9
+const LINE_FEED = 10
+const CARRIAGE_RETURN = 13
+const GREATER = 62
+const EQUALS = 61
+const QUOTE = 34
+const APOSTROPHE = 39
+
+const MODE_NONE = 0
+const MODE_DROP = 1
+const MODE_REPLACE = 2
+const MODE_TRANSFORM = 3
+
+function isSpace(code: number): boolean {
+    return code === SPACE || code === LINE_FEED || code === CARRIAGE_RETURN || code === TAB
+}
+
+function localOf(name: string): string {
+    const colon = name.indexOf(':')
+    return colon === -1 ? name : name.substring(colon + 1)
+}
+
+export class XmlTagEdit {
+    names: string[] = []
+    values: (string | undefined)[] = []
+    prefixedFirst: boolean[] = []
+    before = ''
+    after = ''
+    mode = MODE_NONE
+    content = ''
+    transform: ((text: string) => string) | undefined
+    maxChars = MAX_XML_TOKEN_CHARS
+    isOpen = true
+
+    reset(isOpen: boolean): void {
+        this.names.length = 0
+        this.values.length = 0
+        this.prefixedFirst.length = 0
+        this.before = ''
+        this.after = ''
+        this.mode = MODE_NONE
+        this.content = ''
+        this.transform = undefined
+        this.isOpen = isOpen
+    }
+
+    /** Sets an attribute value. The value is plain text. The rewriter escapes it. The name is the local name of an old attribute, or the full name of a new one. */
+    setAttribute(name: string, value: string, prefixed = false): void {
+        this.requireOpen()
+        this.names.push(name)
+        this.values.push(value)
+        this.prefixedFirst.push(prefixed)
+    }
+
+    /** With `prefixed` true, the edit goes to a prefixed attribute such as `r:id` before an unprefixed one with the same local name. */
+    removeAttribute(name: string, prefixed = false): void {
+        this.requireOpen()
+        this.names.push(name)
+        this.values.push(undefined)
+        this.prefixedFirst.push(prefixed)
+    }
+
+    /** The text is plain. The rewriter escapes it. */
+    replaceContent(text: string): void {
+        this.requireContentEdit()
+        this.mode = MODE_REPLACE
+        this.content = text
+    }
+
+    /** `change` gets the decoded text of the element. More than `maxChars` characters is a `LIMIT` error. */
+    transformContent(change: (text: string) => string, maxChars = MAX_XML_TOKEN_CHARS): void {
+        this.requireContentEdit()
+        this.mode = MODE_TRANSFORM
+        this.transform = change
+        this.maxChars = maxChars
+    }
+
+    /** Drops the element with all its content. The handler gets no `close` call for a dropped element. */
+    drop(): void {
+        this.requireContentEdit()
+        this.mode = MODE_DROP
+    }
+
+    insertBefore(xml: string): void {
+        this.before += xml
+    }
+
+    insertAfter(xml: string): void {
+        this.after += xml
+    }
+
+    private requireOpen(): void {
+        if (!this.isOpen) throw new Error('Only insertBefore and insertAfter work on an end tag')
+    }
+
+    private requireContentEdit(): void {
+        this.requireOpen()
+        if (this.mode !== MODE_NONE) throw new Error('An element can have only one of replaceContent, transformContent and drop')
+    }
+}
+
+export interface XmlRewriteHandler {
+    wantsText?: boolean
+    open?(name: string, attributes: XmlAttributes, edit: XmlTagEdit): void
+    text?(text: string): void
+    close?(name: string, edit: XmlTagEdit): void
+}
+
+interface AttributeSpan {
+    name: string
+    start: number
+    valueStart: number
+    valueEnd: number
+    end: number
+}
+
+function attributeSpans(tag: string): { spans: AttributeSpan[], closeAt: number } {
+    const spans: AttributeSpan[] = []
+    const length = tag.length
+    let index = 1
+    while (index < length && !isSpace(tag.charCodeAt(index)) && tag.charCodeAt(index) !== SLASH && tag.charCodeAt(index) !== GREATER) index++
+    for (;;) {
+        const start = index
+        while (index < length && isSpace(tag.charCodeAt(index))) index++
+        const code = tag.charCodeAt(index)
+        if (index >= length || code === GREATER || code === SLASH) return { spans, closeAt: index }
+        const nameStart = index
+        while (index < length && tag.charCodeAt(index) !== EQUALS && !isSpace(tag.charCodeAt(index))) index++
+        const name = tag.substring(nameStart, index)
+        while (index < length && isSpace(tag.charCodeAt(index))) index++
+        index++
+        while (index < length && isSpace(tag.charCodeAt(index))) index++
+        const quote = tag.charCodeAt(index)
+        if (quote !== QUOTE && quote !== APOSTROPHE) return { spans, closeAt: length }
+        const close = tag.indexOf(quote === QUOTE ? '"' : "'", index + 1)
+        spans.push({ name, start, valueStart: index + 1, valueEnd: close, end: close + 1 })
+        index = close + 1
+    }
+}
+
+function findSpan(spans: AttributeSpan[], name: string, prefixedFirst: boolean): AttributeSpan | undefined {
+    if (!prefixedFirst) {
+        for (let index = 0; index < spans.length; index++) {
+            if (spans[index].name === name) return spans[index]
+        }
+    }
+    for (let index = 0; index < spans.length; index++) {
+        const span = spans[index]
+        if (span.name !== name && localOf(span.name) === name && !span.name.startsWith('xmlns')) return span
+    }
+    if (prefixedFirst) {
+        for (let index = 0; index < spans.length; index++) {
+            if (spans[index].name === name) return spans[index]
+        }
+    }
+    return undefined
+}
+
+function qualifiedNameOf(tag: string): string {
+    let end = 1
+    while (end < tag.length && !isSpace(tag.charCodeAt(end)) && tag.charCodeAt(end) !== SLASH && tag.charCodeAt(end) !== GREATER) end++
+    return tag.substring(1, end)
+}
+
+function escapeAttributeValue(value: string): string {
+    const escaped = escapeXml(value)
+    return escaped.replace(/[\t\n\r']/g, character => character === '\t' ? '&#9;' : character === '\n' ? '&#10;' : character === '\r' ? '&#13;' : '&apos;')
+}
+
+function lastEditOf(names: string[], prefixedFirst: boolean[], spans: AttributeSpan[], index: number): boolean {
+    const span = findSpan(spans, names[index], prefixedFirst[index])
+    for (let later = index + 1; later < names.length; later++) {
+        if (span === undefined ? names[later] === names[index] : findSpan(spans, names[later], prefixedFirst[later]) === span) return false
+    }
+    return true
+}
+
+function rewriteTag(tag: string, names: string[], values: (string | undefined)[], prefixedFirst: boolean[]): string {
+    const { spans, closeAt } = attributeSpans(tag)
+    const replaced: { span: AttributeSpan, text: string | undefined }[] = []
+    let added = ''
+    for (let index = 0; index < names.length; index++) {
+        if (!lastEditOf(names, prefixedFirst, spans, index)) continue
+        const span = findSpan(spans, names[index], prefixedFirst[index])
+        const value = values[index]
+        if (span === undefined) {
+            if (value !== undefined) added += ` ${names[index]}="${escapeAttributeValue(value)}"`
+            continue
+        }
+        replaced.push({ span, text: value })
+    }
+    replaced.sort((left, right) => left.span.start - right.span.start)
+    let output = ''
+    let last = 0
+    for (let index = 0; index < replaced.length; index++) {
+        const { span, text } = replaced[index]
+        if (span.start < last) continue
+        if (text === undefined) {
+            output += tag.substring(last, span.start)
+        } else {
+            output += tag.substring(last, span.valueStart) + escapeAttributeValue(text) + tag.substring(span.valueEnd, span.end)
+        }
+        last = span.end
+    }
+    output += tag.substring(last, closeAt) + added + tag.substring(closeAt)
+    return output
+}
+
+/**
+ * Copies an XML text and changes only the places that a handler names: an attribute value, the content of an element, a whole
+ * element, or raw text before or after a tag. The text between the tokens goes out as it is. It keeps one input block, one incomplete
+ * token and an output buffer of 64 KiB. The scanner pauses when the output buffer is full, so the caller can drain it with `takeOutput`.
+ */
+export class XmlRewriter {
+    private readonly scanner: XmlScanner
+    private readonly edit = new XmlTagEdit()
+    private window = ''
+    private windowStart = 0
+    private cursor = 0
+    private output = ''
+    private dropDepth = 0
+    private mode = MODE_NONE
+    private selfClosing = false
+    private deferredTag: string | undefined
+    private deferredAfter = ''
+    private qualifiedName = ''
+    private captured = ''
+    private transform: ((text: string) => string) | undefined
+    private content = ''
+    private maxChars = MAX_XML_TOKEN_CHARS
+    readonly events: { wantsText: boolean, pauseRequested: boolean, open(name: string, attributes: XmlAttributes): void, text(text: string): void, close(name: string): void }
+
+    constructor(private readonly handler: XmlRewriteHandler, partName: string) {
+        const self = this
+        this.events = {
+            wantsText: handler.wantsText === true,
+            pauseRequested: false,
+            open(name, attributes) { self.onOpen(name, attributes) },
+            text(text) { self.onText(text) },
+            close(name) { self.onClose(name) }
+        }
+        this.scanner = new XmlScanner(this.events, partName)
+    }
+
+    get paused(): boolean {
+        return this.scanner.paused
+    }
+
+    get outputLength(): number {
+        return this.output.length
+    }
+
+    write(block: string): void {
+        this.window += block
+        this.scanner.write(block)
+        this.settle()
+    }
+
+    resume(): void {
+        this.events.pauseRequested = false
+        this.scanner.resume()
+        this.settle()
+    }
+
+    end(): void {
+        this.scanner.end()
+        this.output += this.window.substring(this.cursor)
+        this.window = ''
+        this.cursor = 0
+    }
+
+    takeOutput(): string {
+        const text = this.output
+        this.output = ''
+        return text
+    }
+
+    private settle(): void {
+        const consumed = this.scanner.pendingStart - this.windowStart
+        if (this.dropDepth === 0) this.copyTo(this.scanner.pendingStart)
+        else if (consumed > this.cursor) this.cursor = consumed
+        this.window = this.window.substring(this.cursor)
+        this.windowStart += this.cursor
+        this.cursor = 0
+    }
+
+    private copyTo(offset: number): void {
+        const end = offset - this.windowStart
+        if (end > this.cursor) {
+            this.output += this.window.substring(this.cursor, end)
+            this.cursor = end
+        }
+    }
+
+    private skipTo(offset: number): void {
+        const end = offset - this.windowStart
+        if (end > this.cursor) this.cursor = end
+    }
+
+    private checkFull(): void {
+        if (this.output.length >= XML_OUTPUT_BUFFER_CHARS) this.events.pauseRequested = true
+    }
+
+    private onText(text: string): void {
+        if (this.dropDepth > 0) {
+            if (this.mode === MODE_TRANSFORM) {
+                this.captured += text
+                if (this.captured.length > this.maxChars) {
+                    throw new XlsxReadError('LIMIT', `An element has more than ${this.maxChars} characters of text`)
+                }
+            }
+            return
+        }
+        this.handler.text?.(text)
+    }
+
+    private onOpen(name: string, attributes: XmlAttributes): void {
+        if (this.dropDepth > 0) {
+            this.dropDepth++
+            return
+        }
+        const edit = this.edit
+        edit.reset(true)
+        this.handler.open?.(name, attributes, edit)
+        this.events.wantsText = this.handler.wantsText === true
+        const scanner = this.scanner
+        const tokenStart = scanner.tokenStart
+        const tokenEnd = scanner.tokenEnd
+        const hasAttributeEdit = edit.names.length > 0
+        if (!hasAttributeEdit && edit.before === '' && edit.after === '' && edit.mode === MODE_NONE) return
+        this.copyTo(tokenStart)
+        this.output += edit.before
+        let tag = this.window.substring(tokenStart - this.windowStart, tokenEnd - this.windowStart)
+        const selfClosing = tag.charCodeAt(tag.length - 2) === SLASH
+        if (hasAttributeEdit) tag = rewriteTag(tag, edit.names, edit.values, edit.prefixedFirst)
+        if (edit.mode === MODE_DROP) {
+            this.skipTo(tokenEnd)
+            this.dropDepth = 1
+            this.mode = MODE_DROP
+            this.output += edit.after
+            this.checkFull()
+            return
+        }
+        if (edit.mode === MODE_REPLACE || edit.mode === MODE_TRANSFORM) {
+            this.selfClosing = selfClosing
+            this.qualifiedName = qualifiedNameOf(tag)
+            if (selfClosing) tag = tag.substring(0, tag.length - 2) + '>'
+            this.output += tag + edit.after
+            this.skipTo(tokenEnd)
+            this.dropDepth = 1
+            this.mode = edit.mode
+            this.captured = ''
+            this.transform = edit.transform
+            this.content = edit.content
+            this.maxChars = edit.maxChars
+            this.events.wantsText = edit.mode === MODE_TRANSFORM || this.handler.wantsText === true
+            this.checkFull()
+            return
+        }
+        this.skipTo(tokenEnd)
+        if (selfClosing) {
+            this.deferredTag = tag
+            this.deferredAfter = edit.after
+            return
+        }
+        this.output += tag + edit.after
+        this.checkFull()
+    }
+
+    private onClose(name: string): void {
+        if (this.dropDepth > 0) {
+            this.dropDepth--
+            if (this.dropDepth === 0) this.endDrop(name)
+            return
+        }
+        const edit = this.edit
+        edit.reset(false)
+        this.handler.close?.(name, edit)
+        this.events.wantsText = this.handler.wantsText === true
+        const deferred = this.deferredTag
+        const deferredAfter = this.deferredAfter
+        this.deferredTag = undefined
+        this.deferredAfter = ''
+        if (edit.before === '' && edit.after === '' && deferred === undefined) return
+        const tokenStart = this.scanner.tokenStart
+        const tokenEnd = this.scanner.tokenEnd
+        if (deferred !== undefined) {
+            if (edit.before === '') {
+                this.output += deferred + deferredAfter
+            } else {
+                this.output += deferred.substring(0, deferred.length - 2) + '>' + deferredAfter + edit.before + `</${qualifiedNameOf(deferred)}>`
+            }
+        } else if (edit.before !== '') {
+            this.copyTo(tokenStart)
+            const selfClosing = this.window.charCodeAt(tokenStart - this.windowStart + 1) !== SLASH
+            if (selfClosing) {
+                const tag = this.window.substring(tokenStart - this.windowStart, tokenEnd - this.windowStart)
+                this.output += tag.substring(0, tag.length - 2) + '>' + edit.before + `</${qualifiedNameOf(tag)}>`
+                this.skipTo(tokenEnd)
+            } else {
+                this.output += edit.before
+            }
+        }
+        if (edit.after !== '') {
+            this.copyTo(tokenEnd)
+            this.output += edit.after
+        }
+        this.checkFull()
+    }
+
+    private endDrop(name: string): void {
+        const tokenStart = this.scanner.tokenStart
+        const tokenEnd = this.scanner.tokenEnd
+        const mode = this.mode
+        this.mode = MODE_NONE
+        if (mode === MODE_DROP) {
+            this.skipTo(tokenEnd)
+        } else {
+            const content = mode === MODE_TRANSFORM ? this.transform!(this.captured) : this.content
+            this.captured = ''
+            this.output += escapeXml(content)
+            const edit = this.edit
+            edit.reset(false)
+            this.handler.close?.(name, edit)
+            this.events.wantsText = this.handler.wantsText === true
+            if (this.selfClosing) {
+                this.output += edit.before + `</${this.qualifiedName}>` + edit.after
+            } else {
+                this.skipTo(tokenStart)
+                this.output += edit.before
+                if (edit.after !== '') {
+                    this.copyTo(tokenEnd)
+                    this.output += edit.after
+                }
+            }
+        }
+        this.checkFull()
+    }
+}
+
+/**
+ * Rewrites an XML part from a stream of UTF-8 bytes. `write` gets the output in pieces of about 64 KiB and the rewriter waits for it,
+ * so a slow output slows the read. Bytes that are not valid UTF-8 become U+FFFD.
+ */
+export async function rewriteXml(
+    chunks: AsyncIterable<Uint8Array>,
+    handler: XmlRewriteHandler,
+    partName: string,
+    write: (bytes: Uint8Array) => void | Promise<void>
+): Promise<void> {
+    const rewriter = new XmlRewriter(handler, partName)
+    const decoder = new StringDecoder('utf8')
+    const flush = async (force: boolean): Promise<void> => {
+        if (rewriter.outputLength >= XML_OUTPUT_BUFFER_CHARS || (force && rewriter.outputLength > 0)) {
+            await write(Buffer.from(rewriter.takeOutput(), 'utf8'))
+        }
+    }
+    const drain = async (): Promise<void> => {
+        while (rewriter.paused) {
+            await flush(true)
+            rewriter.resume()
+        }
+        await flush(false)
+    }
+    for await (const chunk of chunks) {
+        rewriter.write(decoder.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)))
+        await drain()
+    }
+    const rest = decoder.end()
+    if (rest.length > 0) {
+        rewriter.write(rest)
+        await drain()
+    }
+    rewriter.end()
+    await flush(true)
+}

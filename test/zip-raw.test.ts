@@ -149,6 +149,7 @@ test('rawChunks yields the compressed bytes in blocks of 64 KiB at most', async 
     for (let index = 0; index < plain.length; index++) plain[index] = (index * 2654435761) >>> 24
     const compressed = zlib.deflateRawSync(plain, { level: 0 })
     const archive = await open(buildZip([{ name: 'big', data: compressed, method: 8, crc: crc32(plain), size: plain.length }]))
+    await archive.validateForRawCopy()
     const entry = archive.find('big')!
     const blocks: Buffer[] = []
     for await (const block of archive.rawChunks(entry, registry())) {
@@ -161,6 +162,7 @@ test('rawChunks yields the compressed bytes in blocks of 64 KiB at most', async 
 
 test('rawChunks stops when the registry is closed', async () => {
     const archive = await open(buildZip([{ name: 'a' }]))
+    await archive.validateForRawCopy()
     const closed: StreamRegistry = { streams: new Set(), closed: true }
     await assert.rejects(async () => {
         for await (const block of archive.rawChunks(archive.find('a')!, closed)) assert.ok(block)
@@ -176,6 +178,7 @@ test('copyRawEntry copies stored and deflated entries with the same CRC and size
         { name: 'empty.txt', data: Buffer.alloc(0) }
     ])
     const archive = await open(source)
+    await archive.validateForRawCopy()
     const parts: Uint8Array[] = []
     const zip = new ZipWriter((error, chunk) => {
         if (error) throw error
@@ -266,6 +269,7 @@ test('validateForRawCopy refuses a local header with a bad signature', async () 
 
 test('copyRawEntry throws the error of the zip when it does not accept the entry', async () => {
     const archive = await open(buildZip([{ name: 'a' }, { name: 'b' }]))
+    await archive.validateForRawCopy()
     const zip = new ZipWriter(() => {})
     zip.add(new RawZipEntry('open', 0, 0, 0, 0))
     const entry = archive.find('b')!
@@ -303,4 +307,34 @@ test('a template with 20,000 entries opens and validates from a file within 2 se
     } finally {
         fs.rmSync(directory, { recursive: true, force: true })
     }
+})
+
+test('rawChunks throws when validateForRawCopy did not finish', async () => {
+    const archive = await open(buildZip([{ name: 'a' }]))
+    await assert.rejects(async () => {
+        for await (const block of archive.rawChunks(archive.find('a')!, registry())) assert.ok(block)
+    }, /validateForRawCopy/)
+    await archive.validateForRawCopy()
+    for await (const block of archive.rawChunks(archive.find('a')!, registry())) assert.ok(block)
+})
+
+test('rawChunks throws after a failed validateForRawCopy', async () => {
+    const archive = await open(buildZip([{ name: 'a' }, { name: 'A' }]))
+    await assert.rejects(archive.validateForRawCopy())
+    await assert.rejects(async () => {
+        for await (const block of archive.rawChunks(archive.find('a')!, registry())) assert.ok(block)
+    }, /validateForRawCopy/)
+})
+
+test('validateForRawCopy refuses unsafe entry names', async () => {
+    const names = ['../x', 'a/../x', 'a/..', '/x', 'C:\\x', 'C:/x', 'a\\b', 'a\u0000b', 'a\u0001b', 'a\u007fb', 'a//b', '']
+    for (const name of names) {
+        const archive = await open(buildZip([{ name }, { name: 'ok' }]))
+        await assert.rejects(archive.validateForRawCopy(), (error: unknown) => error instanceof XlsxReadError && error.code === 'BAD_ZIP', JSON.stringify(name))
+    }
+})
+
+test('validateForRawCopy accepts normal names, dots inside names and directory entries', async () => {
+    const archive = await open(buildZip([{ name: 'xl/worksheets/sheet1.xml' }, { name: 'xl/' }, { name: 'a..b/c.d' }, { name: '[Content_Types].xml' }]))
+    await archive.validateForRawCopy()
 })

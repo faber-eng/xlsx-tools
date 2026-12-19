@@ -29,6 +29,30 @@ export interface ZipEntry {
     dataStart?: number
 }
 
+function refuseUnsafeName(name: string): void {
+    const length = name.length
+    let segmentStart = 0
+    for (let index = 0; index <= length; index++) {
+        const code = index < length ? name.charCodeAt(index) : 47
+        if (code < 32 || code === 127 || code === 92) {
+            throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(name)} has a backslash or a control character. A template cannot have this.`)
+        }
+        if (code !== 47) continue
+        const segmentLength = index - segmentStart
+        const isLast = index === length
+        if (segmentLength === 0 && !(isLast && index > 0 && segmentStart === index)) {
+            throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(name)} is an absolute name or has an empty part. A template cannot have this.`)
+        }
+        if (segmentLength === 2 && name.charCodeAt(segmentStart) === 46 && name.charCodeAt(segmentStart + 1) === 46) {
+            throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(name)} has a ".." part. A template cannot have this.`)
+        }
+        if (segmentLength === 2 && segmentStart === 0 && name.charCodeAt(1) === 58) {
+            throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(name)} is an absolute name. A template cannot have this.`)
+        }
+        segmentStart = index + 1
+    }
+}
+
 export interface ByteSource {
     readonly size: number
     read(position: number, length: number): Promise<Buffer>
@@ -250,12 +274,15 @@ export class ZipArchive {
     /** The first entry name that repeats an earlier name, without regard to case. The normal reader keeps the first copy. */
     firstDuplicateName: string | undefined
 
+    private rawCopyValidated = false
+
     /**
      * The checks that only a template needs, because it copies compressed bytes without an inflate. The normal reader does not call this.
      * It refuses a repeated name, Zip64 values, encryption, a method other than 0 and 8, entries that share bytes of the file,
      * and a total of compressed bytes that is larger than the file.
      */
     async validateForRawCopy(): Promise<void> {
+        this.rawCopyValidated = false
         if (this.firstDuplicateName !== undefined) {
             throw new XlsxReadError('BAD_ZIP', `The zip file has more than one entry named ${this.firstDuplicateName} (names are not case sensitive). A template cannot have this.`)
         }
@@ -267,6 +294,7 @@ export class ZipArchive {
         let totalCompressed = 0
         for (let index = 0; index < count; index++) {
             const entry = entries[index]
+            refuseUnsafeName(entry.name)
             if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)
             if (entry.method !== 0 && entry.method !== 8) {
                 throw new XlsxReadError('UNSUPPORTED', `The zip entry ${entry.name} uses compression method ${entry.method}. A template can have only methods 0 and 8.`)
@@ -303,25 +331,23 @@ export class ZipArchive {
             previousEnd = dataEnd
             entry.dataStart = dataStart
         }
+        this.rawCopyValidated = true
     }
 
     /**
      * Yields the compressed bytes of one entry in blocks of 64 KiB at most, as they are in the file. It does not inflate and does
-     * not check the CRC-32. The caller must call `validateForRawCopy` first. The bytes are not counted against `maxUncompressedBytes`,
+     * not check the CRC-32. It throws unless `validateForRawCopy` finished first. The bytes are not counted against `maxUncompressedBytes`,
      * because nothing inflates. The total is at most the size of the file.
      */
     async *rawChunks(entry: ZipEntry, registry: StreamRegistry): AsyncGenerator<Buffer, void, undefined> {
+        if (!this.rawCopyValidated) throw new Error('rawChunks needs validateForRawCopy to finish first')
         if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)
         if (entry.method !== 0 && entry.method !== 8) {
             throw new XlsxReadError('UNSUPPORTED', `The zip entry ${entry.name} uses compression method ${entry.method}. The reader supports only methods 0 and 8.`)
         }
         if (entry.compressedSize === 0) return
-        let dataStart = entry.dataStart
-        if (dataStart === undefined) {
-            const header = await this.source.read(entry.headerOffset, 30)
-            if (header.readUInt32LE(0) !== LOCAL_SIGNATURE) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} has an invalid header`)
-            dataStart = entry.headerOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28)
-        }
+        const dataStart = entry.dataStart
+        if (dataStart === undefined) throw new Error('rawChunks needs an entry of this archive')
         const dataEnd = dataStart + entry.compressedSize - 1
         if (dataEnd >= this.source.size) throw new XlsxReadError('BAD_ZIP', `The zip entry ${entry.name} is larger than the file`)
         if (registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')

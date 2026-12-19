@@ -119,3 +119,20 @@ export function fullTemplate(options: FullTemplateOptions = {}): Buffer {
         }
     })
 }
+
+/** A template with two areas on one sheet, a total above the first area (a hidden name) and a total below each area. */
+export function twoAreaTemplate(): Buffer {
+    const rows = `<row r="1"><c r="A1"><f>SUM(B5:B5)+SUM(B10:B10)</f></c></row>`
+        + `<row r="5">${inline('A5', '{{sales.item}}')}${inline('B5', '{{sales.amount}}')}<c r="C5"><f>B5/$B$6</f></c></row>`
+        + `<row r="6">${inline('A6', 'Sales total')}<c r="B6"><f>SUM(B5:B5)</f></c></row>`
+        + `<row r="10">${inline('A10', '{{costs.item}}')}${inline('B10', '{{costs.amount}}')}</row>`
+        + `<row r="11">${inline('A11', 'Costs total')}<c r="B11"><f>SUM(B10:B10)</f></c></row>`
+    return buildPackage({
+        overrides: { 'xl/worksheets/sheet1.xml': `${CT}.spreadsheetml.worksheet+xml` },
+        parts: {
+            'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns="${MAIN_NS}" xmlns:r="${REL_NS}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="191029"/></workbook>`,
+            'xl/_rels/workbook.xml.rels': rels(`<Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/>`),
+            'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData>${rows}</sheetData></worksheet>`
+        }
+    })
+}

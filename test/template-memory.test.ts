@@ -21,17 +21,29 @@ before(() => {
     assert.equal(compile.status, 0, compile.stdout + compile.stderr)
 })
 
-test(`${rowCount} rows into a template with a chart, a table and conditional formatting complete with a ${heapLimitMB} MB heap limit and no temporary files left`, () => {
+function runChild(mode: string): { rows: number, afterGcMB: number[], peakHeapMB: number } {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-template-memory-'))
     const child = spawnSync(process.execPath, [
         `--max-old-space-size=${heapLimitMB}`, '--expose-gc',
-        path.join(compiledDirectory, 'bench', 'template-memory.js'), String(rowCount), path.join(folder, 'out.xlsx')
+        path.join(compiledDirectory, 'bench', 'template-memory.js'), String(rowCount), path.join(folder, 'out.xlsx'), mode
     ], { encoding: 'utf8', timeout: 300000, env: { ...process.env, TMPDIR: folder, TEMP: folder, TMP: folder } })
     assert.equal(child.status, 0, child.stderr)
-    const result = JSON.parse(child.stdout.trim().split('\n').pop() as string)
+    assert.deepEqual(fs.readdirSync(folder), ['out.xlsx'])
+    fs.rmSync(folder, { recursive: true, force: true })
+    return JSON.parse(child.stdout.trim().split('\n').pop() as string)
+}
+
+function assertFlat(result: { rows: number, afterGcMB: number[] }): void {
     assert.equal(result.rows, rowCount)
-    const steady = (result.afterGcMB as number[]).slice(1)
+    const steady = result.afterGcMB.slice(1)
     assert.ok(steady.length >= 4, `only ${steady.length} samples`)
     assert.ok(Math.max(...steady) - Math.min(...steady) < 6, `heap changed from ${Math.min(...steady)} to ${Math.max(...steady)} MB`)
-    assert.deepEqual(fs.readdirSync(folder), ['out.xlsx'])
+}
+
+test(`${rowCount} rows into a template with a chart, a table and conditional formatting complete with a ${heapLimitMB} MB heap limit and no temporary files left`, () => {
+    assertFlat(runChild('one'))
+})
+
+test(`${rowCount} rows into two areas with a hidden name above them complete with a ${heapLimitMB} MB heap limit and no temporary files left`, () => {
+    assertFlat(runChild('two'))
 })

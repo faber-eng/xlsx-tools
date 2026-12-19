@@ -188,7 +188,7 @@ export class PlanSet {
                 if (template && rowRelative) {
                     throw new TemplateError('UNSUPPORTED_FEATURE',
                         `The ${where} is in the area row and has a relative reference to a row below the area (${absolute.replace(/\$/g, '')}). ` +
-                        'The library writes the new rows before it knows how many there are, so each new row would need its own hidden name. Fix: use an absolute reference, for example $D$6.')
+                        'The library writes the new rows before it knows how many there are, so each new row would need its own hidden name. Fix: use an absolute reference, for example ' + absolute + '.')
                 }
                 const prefix = sheetText ?? ownerText
                 return names.nameFor(prefix === undefined ? absolute : `${prefix}!${absolute}`)

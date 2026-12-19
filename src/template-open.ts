@@ -361,13 +361,13 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
 export async function checkActiveContent(base: TemplateBase): Promise<void> {
     const found: string[] = []
     for (const [part, type] of base.contentTypeOverrides) {
-        if (ACTIVE_PART_TYPES.indexOf(type) !== -1 && found.length < MAX_LISTED_NAMES) found.push(part)
+        if (ACTIVE_PART_TYPES.indexOf(type) !== -1 && found.length < MAX_LISTED_NAMES) found.push(base.archive.find(part)?.name ?? part)
     }
     const entries = base.archive.entryList()
     for (let index = 0; index < entries.length && found.length < MAX_LISTED_NAMES; index++) {
         const name = entries[index].name.toLowerCase()
-        if (found.indexOf(name) !== -1) continue
-        if (name.startsWith('xl/externallinks/') || name.startsWith('xl/activex/') || name.startsWith('xl/embeddings/') || name === 'xl/connections.xml' || name.startsWith('xl/querytables/')) found.push(name)
+        if (found.indexOf(entries[index].name) !== -1) continue
+        if (name.startsWith('xl/externallinks/') || name.startsWith('xl/activex/') || name.startsWith('xl/embeddings/') || name === 'xl/connections.xml' || name.startsWith('xl/querytables/')) found.push(entries[index].name)
     }
     if (found.length === 0) {
         const parts: string[] = [base.workbookRelationshipsPart]

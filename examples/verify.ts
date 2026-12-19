@@ -1,7 +1,7 @@
 import { spawnSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
-import { unzipSync } from 'fflate'
+import { strFromU8, unzipSync } from 'fflate'
 import { openWorkbook } from '../index'
 
 const examplesDirectory = __dirname
@@ -39,32 +39,90 @@ function expectedName(outputName: string): string {
     return isWorkbook(outputName) ? `${outputName}.json` : outputName
 }
 
-function countParts(bytes: Buffer, prefix: string): number {
+function countParts(entries: Record<string, Uint8Array>, prefix: string): number {
     let count = 0
-    unzipSync(bytes, {
-        filter: file => {
-            if (file.name.startsWith(prefix) && !file.name.endsWith('/') && !file.name.includes('_rels/')) count++
-            return false
-        }
-    })
+    for (const name of Object.keys(entries)) {
+        if (name.startsWith(prefix) && !name.endsWith('/') && !name.includes('_rels/')) count++
+    }
     return count
 }
 
-/** The cell values of each sheet, as this library reads them, with the number of charts and pictures. */
+function attributeOf(tag: string, name: string): string | undefined {
+    const match = new RegExp(`\\s${name}="([^"]*)"`).exec(tag)
+    return match === null ? undefined : match[1]
+}
+
+function tagsOf(xml: string, tagName: string): string[] {
+    const tags: string[] = []
+    for (const match of xml.matchAll(new RegExp(`<${tagName}(?=[\\s/>])[^>]*>`, 'g'))) tags.push(match[0])
+    return tags
+}
+
+function entryText(entries: Record<string, Uint8Array>, name: string): string {
+    const entry = entries[name]
+    return entry === undefined ? '' : strFromU8(entry)
+}
+
+function relationshipTargets(entries: Record<string, Uint8Array>, name: string): Record<string, string> {
+    const targets: Record<string, string> = {}
+    for (const tag of tagsOf(entryText(entries, name), 'Relationship')) {
+        targets[attributeOf(tag, 'Id') ?? ''] = attributeOf(tag, 'Target') ?? ''
+    }
+    return targets
+}
+
+function sheetPaths(entries: Record<string, Uint8Array>): Record<string, string> {
+    const targets = relationshipTargets(entries, 'xl/_rels/workbook.xml.rels')
+    const paths: Record<string, string> = {}
+    for (const tag of tagsOf(entryText(entries, 'xl/workbook.xml'), 'sheet')) {
+        const target = targets[attributeOf(tag, 'r:id') ?? '']
+        if (target !== undefined) paths[attributeOf(tag, 'name') ?? ''] = target.startsWith('/') ? target.slice(1) : `xl/${target}`
+    }
+    return paths
+}
+
+/** Features that the reader does not give. Each value comes from the XML of the sheet. */
+function describeFeatures(entries: Record<string, Uint8Array>, sheetPath: string | undefined): Record<string, unknown> {
+    if (sheetPath === undefined) return {}
+    const xml = entryText(entries, sheetPath)
+    const slash = sheetPath.lastIndexOf('/')
+    const targets = relationshipTargets(entries, `${sheetPath.slice(0, slash)}/_rels/${sheetPath.slice(slash + 1)}.rels`)
+
+    const merged: string[] = []
+    for (const tag of tagsOf(xml, 'mergeCell')) merged.push(attributeOf(tag, 'ref') ?? '')
+    const validations: string[] = []
+    for (const tag of tagsOf(xml, 'dataValidation')) validations.push(`${attributeOf(tag, 'type') ?? ''} ${attributeOf(tag, 'sqref') ?? ''}`)
+    const hyperlinks: string[] = []
+    for (const tag of tagsOf(xml, 'hyperlink')) {
+        const id = attributeOf(tag, 'r:id')
+        hyperlinks.push(`${attributeOf(tag, 'ref') ?? ''} ${id === undefined ? attributeOf(tag, 'location') ?? '' : targets[id] ?? ''}`)
+    }
+    const panes: string[] = []
+    for (const tag of tagsOf(xml, 'pane')) {
+        panes.push(`x ${attributeOf(tag, 'xSplit') ?? 0} y ${attributeOf(tag, 'ySplit') ?? 0} ${attributeOf(tag, 'state') ?? ''}`)
+    }
+    const filters: string[] = []
+    for (const tag of tagsOf(xml, 'autoFilter')) filters.push(attributeOf(tag, 'ref') ?? '')
+    return { merged, validations, hyperlinks, frozenPanes: panes, autoFilters: filters }
+}
+
+/** The cell values and features of each sheet, as this library reads them, with the number of charts and pictures. */
 async function describeWorkbook(file: string): Promise<Buffer> {
+    const bytes = fs.readFileSync(file)
+    const entries = unzipSync(bytes)
+    const paths = sheetPaths(entries)
     const workbook = await openWorkbook(file)
     const sheets: unknown[] = []
     try {
         for (const sheet of workbook.sheets) {
             const rows: unknown[] = []
             for await (const row of workbook.rows(sheet.index, { formulas: true, dateTimeZone: 'utc' })) rows.push(row)
-            sheets.push({ name: sheet.name, state: sheet.state, rows })
+            sheets.push({ name: sheet.name, state: sheet.state, ...describeFeatures(entries, paths[sheet.name]), rows })
         }
     } finally {
         await workbook.close()
     }
-    const bytes = fs.readFileSync(file)
-    const description = { sheets, charts: countParts(bytes, 'xl/charts/'), pictures: countParts(bytes, 'xl/media/') }
+    const description = { sheets, charts: countParts(entries, 'xl/charts/'), pictures: countParts(entries, 'xl/media/') }
     return Buffer.from(JSON.stringify(description, null, 2) + '\n')
 }
 
@@ -92,7 +150,35 @@ function runExample(name: string): string | undefined {
     return `the program stopped with exit code ${result.status}\n${result.stderr}`
 }
 
+function coverageFailures(): string[] {
+    const failures: string[] = []
+    for (const folder of fs.readdirSync(examplesDirectory).sort()) {
+        const expectedDirectory = path.join(examplesDirectory, folder, 'expected')
+        if (!/^\d\d-/.test(folder) || !fs.existsSync(expectedDirectory)) continue
+        const outputs = checkedOutputs[folder]
+        if (outputs === undefined) {
+            failures.push(`the example ${folder} has an expected/ folder, but it is not in checkedOutputs in verify.ts`)
+            continue
+        }
+        const compared = new Set<string>()
+        for (const outputName of outputs) compared.add(expectedName(outputName))
+        for (const file of fs.readdirSync(expectedDirectory).sort()) {
+            if (!compared.has(file)) failures.push(`the file ${folder}/expected/${file} is not compared by verify.ts`)
+        }
+    }
+    for (const name of Object.keys(checkedOutputs)) {
+        if (!fs.existsSync(path.join(examplesDirectory, name))) failures.push(`checkedOutputs in verify.ts lists ${name}, but the folder does not exist`)
+    }
+    return failures
+}
+
 async function main(): Promise<void> {
+    const coverage = coverageFailures()
+    if (coverage.length > 0) {
+        for (const message of coverage) console.error(`FAIL ${message}`)
+        console.error(`${coverage.length} coverage check(s) failed`)
+        process.exit(1)
+    }
     let failures = 0
     for (const name of Object.keys(checkedOutputs).sort()) {
         const outputs = checkedOutputs[name]

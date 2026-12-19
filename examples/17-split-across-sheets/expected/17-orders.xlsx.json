@@ -3,6 +3,11 @@
     {
       "name": "Orders 1",
       "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,
@@ -97,6 +102,11 @@
     {
       "name": "Orders 2",
       "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,
@@ -191,6 +201,11 @@
     {
       "name": "Orders 3",
       "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,

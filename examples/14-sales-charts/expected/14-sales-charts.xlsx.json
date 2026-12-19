@@ -3,6 +3,11 @@
     {
       "name": "Summary",
       "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,
@@ -15,6 +20,11 @@
     {
       "name": "Sales",
       "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,

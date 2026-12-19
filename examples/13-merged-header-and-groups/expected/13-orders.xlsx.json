@@ -3,6 +3,29 @@
     {
       "name": "Orders",
       "state": "visible",
+      "merged": [
+        "A1:F1",
+        "D2:F2",
+        "C2:C3",
+        "B2:B3",
+        "A2:A3",
+        "C4:C6",
+        "B4:B6",
+        "A4:A6",
+        "C7:C8",
+        "B7:B8",
+        "A7:A8",
+        "C9:C11",
+        "B9:B11",
+        "A9:A11",
+        "C12:C13",
+        "B12:B13",
+        "A12:A13"
+      ],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,

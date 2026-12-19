@@ -1,10 +1,10 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { readObjects } from '../../index'
+import { ReadRow, readRows } from '../../index'
 import { outputPath } from '../shared/output-path'
 
 const BATCH_SIZE = 8
-const HEADER_ROWS = 1
+const limits = { maxSourceBytes: 10_000_000, maxUncompressedBytes: 50_000_000, maxCells: 1_000_000, maxTextChars: 20_000_000 }
 
 interface StockRecord {
     sku: string
@@ -60,13 +60,33 @@ class StockTable {
     }
 }
 
+function hasValue(row: ReadRow): boolean {
+    for (const value of row.values) {
+        if (value !== null) return true
+    }
+    return false
+}
+
+function objectOfRow(header: string[], row: ReadRow): Record<string, unknown> {
+    const object: Record<string, unknown> = {}
+    for (let index = 0; index < header.length; index++) {
+        object[header[index]] = index < row.values.length ? row.values[index] : null
+    }
+    return object
+}
+
 async function importStock(table: StockTable, file: string): Promise<number> {
     let batch: StockRecord[] = []
     let inserted = 0
-    let row = HEADER_ROWS
-    for await (const object of readObjects(file, { dateTimeZone: 'utc' })) {
-        row++
-        batch.push(toRecord(object, row))
+    let header: string[] | undefined
+    for await (const row of readRows(file, { dateTimeZone: 'utc', ...limits })) {
+        if (!hasValue(row)) continue
+        if (header === undefined) {
+            header = []
+            for (const value of row.values) header.push(String(value ?? ''))
+            continue
+        }
+        batch.push(toRecord(objectOfRow(header, row), row.number))
         if (batch.length === BATCH_SIZE) {
             table.insertBatch(batch)
             inserted += batch.length

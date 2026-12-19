@@ -118,7 +118,7 @@ This command does a type check of all examples.
 npm run examples:verify
 ```
 
-This command runs the examples 13 to 27. It compares each output with the files in the folder `expected/` of the example. For an `.xlsx` file, it compares the cell values, not the bytes of the zip file. For a text file, it compares the exact bytes. On a difference, the command shows the example, the file and the first difference, and it stops with exit code 1.
+This command runs the examples 13 to 27. It compares each output with the files in the folder `expected/` of the example. For an `.xlsx` file, it compares the cell values. It also compares these features of each sheet: merged ranges, data validation ranges, link targets, frozen panes and automatic filters. It also compares the number of charts and pictures. It does not compare the bytes of the zip file. The command reads the features from the XML of the sheet, because the reader does not give them. For a text file, it compares the exact bytes. The command stops before it runs an example in two cases. In the first case, an example has an `expected/` folder that the command does not check. In the second case, a file in an `expected/` folder is not compared. On a difference, the command shows the example, the file and the first difference, and it stops with exit code 1.
 
 Run `npm run examples:verify -- --update` to write the `expected/` files again. Do this only after you check that the new output is correct.
 

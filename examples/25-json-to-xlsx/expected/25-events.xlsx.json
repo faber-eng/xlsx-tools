@@ -3,6 +3,13 @@
     {
       "name": "Events",
       "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [
+        "x 0 y 1 frozen"
+      ],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,

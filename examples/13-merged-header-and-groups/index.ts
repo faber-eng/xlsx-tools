@@ -55,7 +55,7 @@ async function main(): Promise<void> {
 
         let currentOrder = ''
         for (let start = 0; start < lines.length; start += PAGE_SIZE) {
-            let rows = ''
+            const rows: HtmlFragment[] = []
             const end = Math.min(start + PAGE_SIZE, lines.length)
             for (let index = start; index < end; index++) {
                 const line = lines[index]
@@ -68,15 +68,15 @@ async function main(): Promise<void> {
                         <td rowspan="${span}">${line.customer}</td>
                         <td rowspan="${span}">${line.orderedAt}</td>`
                 }
-                rows += html`
+                rows.push(html`
                     <tr>
                         ${orderCells}
                         <td>${line.product}</td>
                         <td>${line.quantity}</td>
                         <td class="text-right">${line.unitPrice}</td>
-                    </tr>`
+                    </tr>`)
             }
-            await writer.writeChunk(rows)
+            await writer.writeChunk(html`${rows}`)
         }
 
         const result = await writer.end()

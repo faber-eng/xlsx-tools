@@ -28,7 +28,7 @@
       "received_on": "2026-01-22"
     }
   ],
-  "error": "row 5: Quantity must be a whole number, not \"twelve\"",
+  "error": "row 7: Quantity must be a whole number, not \"twelve\"",
   "rowsInTable": 20,
   "rowsAddedByBadFile": 0
 }

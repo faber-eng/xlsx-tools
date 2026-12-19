@@ -12,7 +12,7 @@ Input: `input/bank-html.xls`, `input/bank-spreadsheetml.xls` and `input/bank-tab
 
 ## What it shows
 
-- **The same call for each format.** `readRows(file)` finds the format from the bytes. It does not use the name of the file.
+- **The same call for each format.** `workbook.rows()` finds the format from the bytes. It does not use the name of the file.
 - **The format.** `openWorkbook(file)` gives `workbook.format`: `html`, `spreadsheetml` or `tsv`. A real Excel file gives `xls` or `xlsx`.
 - **Types.** HTML and text files have no cell types. The reader reads `3,200.00` as the number 3200 and `2026-11-03` as a `Date`.
 - **Empty cells.** An empty cell gives `null`.
@@ -21,7 +21,7 @@ Input: `input/bank-html.xls`, `input/bank-spreadsheetml.xls` and `input/bank-tab
 
 - Set `types: false` to get text for each cell, without number and date detection.
 - The reader detects the text encoding. Set `encoding` when the file has no byte order mark or no charset, and the detection is wrong.
-- For a file from a user, set the limits `maxSourceBytes`, `maxCells` and `maxTextChars`.
+- For a file from a user, set the limits `maxSourceBytes`, `maxUncompressedBytes`, `maxCells` and `maxTextChars`. The program sets all four.
 
 ## Check
 

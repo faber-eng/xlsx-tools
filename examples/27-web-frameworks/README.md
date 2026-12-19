@@ -15,11 +15,11 @@ The program starts a server with `node:http` on a free port. It sends one reques
 - **A stream as output.** `createXlsxWriter(response, options)` writes to any `Writable`. The HTTP response is a `Writable`.
 - **Headers first.** Set `Content-Type` and `Content-Disposition` before the first row.
 - **Pages.** The program collects 10 rows and calls `writeObjects`. It waits for the call to end before it reads the next rows.
-- **A client that leaves.** The `close` event of the response tells that the client left. The program then calls `abort()` and stops the loop.
+- **A client that leaves.** The `close` event of the response tells that the client left. The program then calls `abort()` and stops the loop. It uses no `AbortSignal`.
 
 ## The shared function
 
-All frameworks use the same function. It is `sendOrders(output)` in [`index.ts`](index.ts). It takes a `Writable`, writes the file and calls `abort()` when the client leaves. Copy it to your own file `orders.ts` and export it.
+All frameworks use the same function. It is `sendOrders(output)` in [`index.ts`](index.ts). It takes a `Writable`, writes the file and calls `abort()` when the client leaves. When the export fails, it calls `abort()` and throws the error again, so the caller must catch the error and log it. Each code block below does this. Copy it to your own file `orders.ts` and export it.
 
 In the code blocks, `XLSX_TYPE` is the text `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`.
 
@@ -34,7 +34,7 @@ const app = express()
 app.get('/orders.xlsx', (request, response) => {
     response.setHeader('Content-Type', XLSX_TYPE)
     response.setHeader('Content-Disposition', 'attachment; filename="orders.xlsx"')
-    sendOrders(response)
+    sendOrders(response).catch(error => console.error(error))
 })
 
 app.listen(3000)
@@ -54,7 +54,7 @@ app.get('/orders.xlsx', (request, reply) => {
     reply.hijack()
     reply.raw.setHeader('Content-Type', XLSX_TYPE)
     reply.raw.setHeader('Content-Disposition', 'attachment; filename="orders.xlsx"')
-    sendOrders(reply.raw)
+    sendOrders(reply.raw).catch(error => request.log.error(error))
 })
 
 await app.listen({ port: 3000 })
@@ -70,7 +70,7 @@ import { sendOrders } from './orders'
 
 function ordersResponse(): Response {
     const output = new PassThrough()
-    sendOrders(output)
+    sendOrders(output).catch(error => console.error(error))
     return new Response(Readable.toWeb(output) as ReadableStream, {
         headers: {
             'Content-Type': XLSX_TYPE,

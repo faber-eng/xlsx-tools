@@ -8,12 +8,12 @@ npx ts-node examples/19-import-objects/index.ts
 
 Output: `examples/output/19-import-result.json`
 
-Input: `input/stock.xlsx` has 20 rows. `input/stock-bad.xlsx` has 5 rows, and the quantity in row 5 is text. The script `make-input.ts` makes both files with this library.
+Input: `input/stock.xlsx` has 20 rows. `input/stock-bad.xlsx` has an empty row 4, and the quantity in row 7 is text. The script `make-input.ts` makes both files with this library.
 
 ## What it shows
 
-- **One object for each row.** `readObjects(file)` uses the first row as the keys. A cell gives a string, a number, a boolean or a `Date`.
-- **Check each value.** `toRecord` tests the type of each cell. A wrong value throws a `RowError` with the row number of the sheet.
+- **One object for each row.** The program reads the rows with `readRows`. It uses the first row with a value as the keys, and skips empty rows. A cell gives a string, a number, a boolean or a `Date`. `readObjects` does the same, but it does not give the row number.
+- **Check each value.** `toRecord` tests the type of each cell. A wrong value throws a `RowError` with `row.number`, the row number in the sheet. The number is correct also when the sheet has empty rows.
 - **Batches.** The program collects 8 rows and then inserts them. The memory use stays flat for a big file. The example uses 8 rows to keep the output short. Use 500 or 1000 rows in an application.
 - **Dates in UTC.** `dateTimeZone: 'utc'` gives the same date on all computers.
 
@@ -22,6 +22,7 @@ Input: `input/stock.xlsx` has 20 rows. `input/stock-bad.xlsx` has 5 rows, and th
 - Replace `StockTable.insertBatch` with a transaction on your database.
 - Put the whole import in one transaction when the import must be all or nothing. In this example, the rows of earlier batches stay in the table.
 - Do not read all rows into one array first.
+- For a file from a user, set `maxSourceBytes`, `maxUncompressedBytes`, `maxCells` and `maxTextChars`. The program sets all four.
 
 ## Check
 

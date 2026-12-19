@@ -3,6 +3,11 @@
     {
       "name": "Catalog",
       "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,

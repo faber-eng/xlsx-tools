@@ -9,12 +9,11 @@ async function main(): Promise<void> {
     const workbook = await openWorkbook(source)
     try {
         console.log(`old.xls: format ${workbook.format}`)
+        for await (const row of workbook.rows(0, { dateTimeZone: 'utc' })) {
+            console.log(row.number, row.values)
+        }
     } finally {
         await workbook.close()
-    }
-
-    for await (const row of readRows(source, { dateTimeZone: 'utc' })) {
-        console.log(row.number, row.values)
     }
 
     const result = await xlsToXlsx(source, destination)

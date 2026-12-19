@@ -13,7 +13,7 @@ Input: `input/old.xls` has one sheet with four rows. Use any `.xls` file in your
 ## What it shows
 
 - **The format.** `openWorkbook(file)` gives `workbook.format`. For this file, the value is `xls`.
-- **Read the old file.** `readRows` reads an `.xls` file in the same way as an `.xlsx` file. Dates come as `Date` values.
+- **Read the old file.** `workbook.rows()` reads an `.xls` file in the same way as an `.xlsx` file. The program opens the file once, for the format and for the rows. Dates come as `Date` values.
 - **Convert.** `xlsToXlsx(source, destination)` writes a new `.xlsx` file. It copies one sheet, with the sheet name and the values. The header row gets a bold style.
 - **Read the new file.** The rows of the new file have the same values.
 

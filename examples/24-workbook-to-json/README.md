@@ -22,7 +22,7 @@ Input: `input/orders.xlsx` has a title row, a header row and three orders. The s
 ## Rules
 
 - Set the content type before you call the function. Use `application/json` or `application/x-ndjson`.
-- When the conversion fails after the first bytes, the response is not complete. Log the error on the server.
+- Log the error on the server. Check the file and the sheet before you call the function, as `checkSheet` does, because the function destroys the destination stream when it fails. When this check fails before the first byte, send the status 500 and end the response. When the conversion fails after the program sent the headers, call `response.destroy()`, so the client sees an incomplete response and not a valid but short one. The program does this and tests the case with an unknown sheet.
 - Set `sheet` to choose a sheet. The default is the first sheet.
 
 ## Check

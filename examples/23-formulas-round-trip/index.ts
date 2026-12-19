@@ -4,29 +4,50 @@ import { outputPath } from '../shared/output-path'
 
 type Grid = ReadCellValue[][]
 
-const RISKY_FUNCTION = /\b(WEBSERVICE|HYPERLINK|CALL|REGISTER|EXEC|DDE)\s*\(/i
-const EXTERNAL_REFERENCE = /\[\d+\]|'?[A-Za-z]:\\/
+const SHEET_NAME = 'Quote'
+const ALLOWED_FUNCTIONS = new Set(['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'COUNTA', 'ROUND', 'IF', 'AND', 'OR', 'NOT', 'ABS'])
+const SAFE_CHARACTERS = /^[A-Za-z0-9_.$:!+\-*/^(),<>=&% ]*$/
+const FUNCTION_NAME = /([A-Za-z_][A-Za-z0-9_.]*)\s*\(/g
+const SHEET_REFERENCE = /([A-Za-z0-9_.]+)!/g
 
-function isRisky(formulaText: string): boolean {
-    return RISKY_FUNCTION.test(formulaText) || EXTERNAL_REFERENCE.test(formulaText)
+function isAllowed(formulaText: string): boolean {
+    if (!SAFE_CHARACTERS.test(formulaText)) return false
+    for (const match of formulaText.matchAll(FUNCTION_NAME)) {
+        if (!ALLOWED_FUNCTIONS.has(match[1].toUpperCase())) return false
+    }
+    for (const match of formulaText.matchAll(SHEET_REFERENCE)) {
+        if (match[1] !== SHEET_NAME) return false
+    }
+    return true
+}
+
+function columnName(column: number): string {
+    let name = ''
+    let rest = column + 1
+    while (rest > 0) {
+        const remainder = (rest - 1) % 26
+        name = String.fromCharCode(65 + remainder) + name
+        rest = Math.floor((rest - 1) / 26)
+    }
+    return name
 }
 
 function cellName(rowNumber: number, column: number): string {
-    return String.fromCharCode(65 + column) + rowNumber
+    return columnName(column) + rowNumber
 }
 
 async function readGrid(file: string): Promise<Grid> {
     const grid: Grid = []
-    for await (const row of readRows(file, { formulas: true })) grid.push(row.values)
+    for await (const row of readRows(file, { formulas: true, blankRows: true })) grid.push(row.values)
     return grid
 }
 
-function replaceRiskyFormulas(grid: Grid): string[] {
+function replaceUnsafeFormulas(grid: Grid): string[] {
     const replaced: string[] = []
     for (let index = 0; index < grid.length; index++) {
         for (let column = 0; column < grid[index].length; column++) {
             const value = grid[index][column]
-            if (value instanceof FormulaValue && isRisky(value.formula)) {
+            if (value instanceof FormulaValue && !isAllowed(value.formula)) {
                 replaced.push(`${cellName(index + 1, column)} ${value.formula}`)
                 grid[index][column] = value.result
             }
@@ -71,13 +92,19 @@ function changeInputs(grid: Grid): void {
 }
 
 async function writeGrid(file: string, grid: Grid): Promise<void> {
-    const writer = createXlsxWriter(file, { sheetName: 'Quote' })
+    const writer = createXlsxWriter(file, { sheetName: SHEET_NAME })
     try {
         const rows = []
+        let skip = 0
         for (const line of grid) {
+            if (line.length === 0) {
+                skip++
+                continue
+            }
             const cells = []
             for (const value of line) cells.push({ value })
-            rows.push({ cells })
+            rows.push({ cells, skipRows: skip })
+            skip = 0
         }
         await writer.writeRows(rows)
         await writer.end()
@@ -101,7 +128,7 @@ async function printFormulas(file: string): Promise<void> {
 
 async function main(): Promise<void> {
     const quote = await readGrid(path.join(__dirname, 'input', 'template.xlsx'))
-    console.log('risky formulas in template.xlsx:', replaceRiskyFormulas(quote).length)
+    console.log('formulas removed from template.xlsx:', replaceUnsafeFormulas(quote).length)
     changeInputs(quote)
     const quoteFile = outputPath('23-quote.xlsx')
     await writeGrid(quoteFile, quote)
@@ -109,8 +136,8 @@ async function main(): Promise<void> {
     await printFormulas(quoteFile)
 
     const supplier = await readGrid(path.join(__dirname, 'input', 'untrusted.xlsx'))
-    const replaced = replaceRiskyFormulas(supplier)
-    console.log('risky formulas in untrusted.xlsx:', replaced.length)
+    const replaced = replaceUnsafeFormulas(supplier)
+    console.log('formulas removed from untrusted.xlsx:', replaced.length)
     for (const entry of replaced) console.log('  replaced by its result:', entry)
     const copyFile = outputPath('23-untrusted-copy.xlsx')
     await writeGrid(copyFile, supplier)

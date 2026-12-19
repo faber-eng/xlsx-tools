@@ -3,6 +3,11 @@
     {
       "name": "Quote",
       "state": "visible",
+      "merged": [],
+      "validations": [],
+      "hyperlinks": [],
+      "frozenPanes": [],
+      "autoFilters": [],
       "rows": [
         {
           "number": 1,
@@ -35,10 +40,72 @@
         {
           "number": 5,
           "values": [
+            "Dde",
+            0
+          ]
+        },
+        {
+          "number": 6,
+          "values": [
+            "Picture",
+            "picture"
+          ]
+        },
+        {
+          "number": 7,
+          "values": [
+            "Feed",
+            1
+          ]
+        },
+        {
+          "number": 8,
+          "values": [
+            "Share",
+            5
+          ]
+        },
+        {
+          "number": 9,
+          "values": [
+            "Link",
+            7
+          ]
+        },
+        {
+          "number": 10,
+          "values": [
+            "Other sheet",
+            9
+          ]
+        },
+        {
+          "number": 12,
+          "values": [
+            "Sum",
+            {
+              "formula": "SUM(B8:B9)",
+              "result": 12
+            }
+          ]
+        },
+        {
+          "number": 13,
+          "values": [
             "Total",
             {
-              "formula": "COUNTA(A2:A4)",
-              "result": 3
+              "formula": "COUNTA(A2:A9)",
+              "result": 8
+            }
+          ]
+        },
+        {
+          "number": 14,
+          "values": [
+            "Same sheet",
+            {
+              "formula": "ROUND(Quote!B12/3,2)",
+              "result": 2.67
             }
           ]
         }

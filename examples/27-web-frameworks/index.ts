@@ -42,7 +42,9 @@ async function sendOrders(output: Writable): Promise<void> {
         if (page.length > 0) await writer.writeObjects(page, columns)
         await writer.end()
     } catch (error) {
-        if (!clientLeft) await writer.abort(error as Error)
+        if (clientLeft) return
+        await writer.abort(error as Error)
+        throw error
     }
 }
 

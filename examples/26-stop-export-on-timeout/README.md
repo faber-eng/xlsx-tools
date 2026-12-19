@@ -20,9 +20,8 @@ Output: `examples/output/26-orders.xlsx` and `examples/output/26-stop-export.jso
 ## Rules
 
 - Call `abort()` in the `catch` block. Use the reason of the signal as the error, so the log shows why the export stopped.
-- For an HTTP response, make the signal from the `close` event of the response. See [27-web-frameworks](../27-web-frameworks/README.md).
+- For an HTTP response, you can make a signal from the `close` event of the response. Example 27 does not do this. It listens for the `close` event and calls `abort()` directly. See [27-web-frameworks](../27-web-frameworks/README.md).
 - For Ctrl+C, call `controller.abort()` in a `SIGINT` handler. Remove the handler after the export.
-- `AbortSignal.any` needs Node.js 20.3 or newer.
 
 ## Check
 

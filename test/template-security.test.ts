@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openTemplate, openWorkbook, TemplateError, XlsxReadError } from '../index'
-import { buildPackage, collect, CT, inline, MAIN_NS, rels, REL_NS } from './support/build-template'
+import { buildPackage, collect, CT, inline, MAIN_NS, rels, REL_NS } from './support/build-template'
 import { assertPackageStrict } from './support/strict-xml'
 
 const WORKSHEET_TYPE = `${CT}.spreadsheetml.worksheet+xml`

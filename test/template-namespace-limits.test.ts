@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { openTemplate, XlsxReadError } from '../index'
 import { nestedNamespaceTemplate } from './support/namespace-probe'
@@ -21,13 +23,21 @@ test('more than 1,024 namespace declarations in scope in nested elements is a LI
     await template.close()
 })
 
-test('50 nested elements with 20,000 namespace declarations each stop fast with a 160 MB heap limit', () => {
-    const child = spawnSync(process.execPath, [
-        '--max-old-space-size=160', '--expose-gc', '-r', 'ts-node/register/transpile-only', path.join(__dirname, 'support', 'namespace-probe-child.ts'), '50', '20000'
-    ], { encoding: 'utf8', timeout: 60000 })
-    assert.equal(child.status, 0, child.stderr)
-    const result = JSON.parse(child.stdout.trim().split('\n').pop() as string)
-    assert.equal(result.code, 'LIMIT', result.message)
-    assert.ok(result.cpuMs < 1500, `${result.cpuMs} ms of CPU`)
-    assert.ok(result.rssMB < 80, `${result.rssMB} MB of memory`)
+test('50 nested elements with 20,000 namespace declarations each stop fast with a 64 MB heap limit', () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'namespace-probe-'))
+    try {
+        const source = path.join(folder, 'probe.xlsx')
+        fs.writeFileSync(source, nestedNamespaceTemplate(50, 20000))
+        const library = path.join(__dirname, '..', 'dist', 'index.js')
+        const child = spawnSync(process.execPath, [
+            '--max-old-space-size=64', '--expose-gc', path.join(__dirname, 'support', 'namespace-probe-child.js'), library, source
+        ], { encoding: 'utf8', timeout: 60000 })
+        assert.equal(child.status, 0, child.stderr)
+        const result = JSON.parse(child.stdout.trim().split('\n').pop() as string)
+        assert.equal(result.code, 'LIMIT', result.message)
+        assert.ok(result.cpuMs < 1500, `${result.cpuMs} ms of CPU`)
+        assert.ok(result.rssMB < 80, `${result.rssMB} MB of memory`)
+    } finally {
+        fs.rmSync(folder, { recursive: true, force: true })
+    }
 })

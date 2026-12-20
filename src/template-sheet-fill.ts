@@ -6,7 +6,7 @@ import { TemplateError } from './template-error'
 import { cellPosition, formatRange, movedBounds, movedRow, moveRangeList, parseCellPosition, parseRangeText } from './template-refs'
 import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 import { XlsxReadError } from './xlsx-read-error'
-import { XML_OUTPUT_BUFFER_CHARS, XmlRewriteHandler, XmlRewriter, XmlTagEdit } from './xml-rewriter'
+import { XML_OUTPUT_BUFFER_CHARS, XmlRewriteHandler, XmlRewriter, XmlTagEdit, prefixElements } from './xml-rewriter'
 import { XmlAttributes } from './xml-scanner'
 import { columnName } from './xml'
 
@@ -39,9 +39,11 @@ export interface SheetFillArea {
 export interface RowTagParts {
     prefix: string
     suffix: string
+    /** The name of the row element with its prefix, for the end tag. */
+    name: string
+    /** The prefix that the elements inside the row need to be in the main namespace. */
+    childPrefix: string
 }
-
-const MISSING_ROW_TAG: RowTagParts = { prefix: '<row r="', suffix: '">' }
 
 export interface SheetFillOptions {
     sheetName: string
@@ -115,6 +117,12 @@ export class SheetFill implements XmlRewriteHandler {
         if (this.rewriter !== undefined) this.rewriter.events.pauseRequested = true
     }
 
+    private missingRowTag(): RowTagParts {
+        const prefix = (this.rewriter as XmlRewriter).mainPrefix()
+        const name = prefix === '' ? 'row' : `${prefix}:row`
+        return { prefix: `<${name} r="`, suffix: '">', name, childPrefix: prefix }
+    }
+
     private reachArea(tag: RowTagParts): void {
         this.nextArea++
         this.reachedTags.push(tag)
@@ -123,7 +131,7 @@ export class SheetFill implements XmlRewriteHandler {
 
     private reachMissingAreas(afterRow: number): void {
         const areas = this.options.areas
-        while (this.nextArea < areas.length && !areas[this.nextArea].exists && areas[this.nextArea].previousRow === afterRow) this.reachArea(MISSING_ROW_TAG)
+        while (this.nextArea < areas.length && !areas[this.nextArea].exists && areas[this.nextArea].previousRow === afterRow) this.reachArea(this.missingRowTag())
     }
 
     private get isAreaSheet(): boolean {
@@ -199,7 +207,7 @@ export class SheetFill implements XmlRewriteHandler {
         if (areas.length === 0) return
         const next = areas[this.nextArea]
         if (next !== undefined && next.exists && row === next.row) {
-            const parts = edit.tagAround('r')
+            const parts: RowTagParts = { ...edit.tagAround('r'), name: (this.rewriter as XmlRewriter).tagName, childPrefix: (this.rewriter as XmlRewriter).mainPrefix() }
             if (parts.suffix.endsWith('/>')) parts.suffix = parts.suffix.substring(0, parts.suffix.length - 2) + '>'
             edit.drop()
             for (let index = 0; index < next.sharedMasters.length; index++) {
@@ -346,10 +354,12 @@ export class SheetFill implements XmlRewriteHandler {
         const count = this.options.addedMergeCount()
         const options = this.options
         edit.pauseBefore()
+        const prefix = (this.rewriter as XmlRewriter).mainPrefix()
         this.action = async emit => {
-            await emit(`<mergeCells count="${count}">`)
-            await options.writeAddedMerges(emit)
-            await emit('</mergeCells>')
+            const write: WriteText = text => emit(prefixElements(text, prefix))
+            await write(`<mergeCells count="${count}">`)
+            await options.writeAddedMerges(write)
+            await write('</mergeCells>')
         }
     }
 
@@ -366,7 +376,8 @@ export class SheetFill implements XmlRewriteHandler {
         if (edit.rawTag().endsWith('/>') && options.addedMergeCount() > 0) {
             throw new TemplateError('UNSUPPORTED_FEATURE', `The sheet "${options.sheetName}" has an empty mergeCells element. The library cannot add merges to it.`)
         }
-        this.action = options.writeAddedMerges
+        const prefix = (this.rewriter as XmlRewriter).mainPrefix()
+        this.action = emit => options.writeAddedMerges(text => emit(prefixElements(text, prefix)))
         this.pause()
     }
 
@@ -476,10 +487,10 @@ export class SheetRun {
     private readonly iterator: AsyncGenerator<Buffer, void, undefined>
     private finished = false
     /** The start tag of the area row that the last `advance` reached. */
-    rowTag: RowTagParts = MISSING_ROW_TAG
+    rowTag: RowTagParts = { prefix: '<row r="', suffix: '">', name: 'row', childPrefix: '' }
 
     constructor(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, private readonly handler: SheetFill, private readonly out: TextOutput) {
-        this.rewriter = new XmlRewriter(handler, entry.name)
+        this.rewriter = new XmlRewriter(handler, entry.name, undefined, true)
         handler.rewriter = this.rewriter
         this.iterator = archive.chunks(entry, registry)
     }

@@ -20,7 +20,7 @@ export async function scanPart(archive: ZipArchive, name: string, registry: Stre
         if (required) throw new XlsxReadError('MISSING_PART', `The part ${name} is not in the file`)
         return false
     }
-    const scanner = new XmlScanner(handler, entry.name)
+    const scanner = new XmlScanner(handler, entry.name, { strict: true })
     const decoder = new StringDecoder('utf8')
     const chunks = archive.chunks(entry, registry)
     try {
@@ -31,6 +31,35 @@ export async function scanPart(archive: ZipArchive, name: string, registry: Stre
         await chunks.return(undefined)
     }
     return true
+}
+
+/** Reads a part that the fill can rewrite, only to check that it is well formed. */
+export class WellFormedScan implements XmlHandler {
+    wantsText = false
+    open(_name: string): void {}
+    text(_text: string): void {}
+    close(_name: string): void {}
+}
+
+/** Reads a part of the main namespace that the fill writes into, to check that the elements that the fill adds can use a prefix of the main namespace. */
+export class MainNamespaceScan implements XmlHandler {
+    wantsText = false
+    private scanner: XmlScanner | undefined
+    private checked = false
+
+    attach(scanner: XmlScanner): void {
+        this.scanner = scanner
+    }
+
+    open(_name: string): void {
+        if (this.checked) return
+        this.checked = true
+        const scanner = this.scanner as XmlScanner
+        scanner.mainPrefix(scanner.tagName)
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
 }
 
 export class ContentTypesScan implements XmlHandler {

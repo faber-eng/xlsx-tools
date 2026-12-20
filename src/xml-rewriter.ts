@@ -21,6 +21,12 @@ const MODE_DROP = 1
 const MODE_REPLACE = 2
 const MODE_TRANSFORM = 3
 
+/** Puts a prefix before the name of every element of XML that the library made. Text and attribute values are escaped there, so every `<` starts a tag. */
+export function prefixElements(xml: string, prefix: string): string {
+    if (prefix === '') return xml
+    return xml.replace(/<(\/?)([A-Za-z_])/g, `<$1${prefix}:$2`)
+}
+
 function isSpace(code: number): boolean {
     return code === SPACE || code === LINE_FEED || code === CARRIAGE_RETURN || code === TAB
 }
@@ -47,6 +53,8 @@ export class XmlTagEdit {
     dropHeldContent = false
     heldRemovals: string[] = []
     tagSource: (() => string) | undefined
+    /** Set by a strict rewriter: the prefix of the main namespace at this tag. Inserted XML gets it. */
+    prefixSource: (() => string) | undefined
 
     reset(isOpen: boolean): void {
         this.names.length = 0
@@ -157,11 +165,11 @@ export class XmlTagEdit {
     }
 
     insertBefore(xml: string): void {
-        this.before += xml
+        this.before += this.prefixSource === undefined ? xml : prefixElements(xml, this.prefixSource())
     }
 
     insertAfter(xml: string): void {
-        this.after += xml
+        this.after += this.prefixSource === undefined ? xml : prefixElements(xml, this.prefixSource())
     }
 
     private requireOpen(): void {
@@ -322,7 +330,7 @@ export class XmlRewriter {
     private maxChars = MAX_XML_TOKEN_CHARS
     readonly events: { wantsText: boolean, pauseRequested: boolean, open(name: string, attributes: XmlAttributes): void, text(text: string): void, close(name: string): void }
 
-    constructor(private readonly handler: XmlRewriteHandler, partName: string, private readonly maxHeldChars = MAX_HELD_CHARS) {
+    constructor(private readonly handler: XmlRewriteHandler, partName: string, private readonly maxHeldChars = MAX_HELD_CHARS, strict = false) {
         const self = this
         this.events = {
             wantsText: handler.wantsText === true,
@@ -331,12 +339,23 @@ export class XmlRewriter {
             text(text) { self.onText(text) },
             close(name) { self.onClose(name) }
         }
-        this.scanner = new XmlScanner(this.events, partName)
+        this.scanner = new XmlScanner(this.events, partName, { strict })
+        if (strict) this.edit.prefixSource = () => this.mainPrefix()
         this.edit.tagSource = () => this.window.substring(this.scanner.tokenStart - this.windowStart, this.scanner.tokenEnd - this.windowStart)
     }
 
     get paused(): boolean {
         return this.scanner.paused
+    }
+
+    /** Inside an event: the name of the element with its prefix. */
+    get tagName(): string {
+        return this.scanner.tagName
+    }
+
+    /** In a strict rewriter, inside an event: the prefix that XML next to this element needs to be in the main namespace. Empty for no prefix. */
+    mainPrefix(): string {
+        return this.scanner.mainPrefix(this.scanner.tagName)
     }
 
     get windowLength(): number {
@@ -615,9 +634,10 @@ export async function rewriteXml(
     handler: XmlRewriteHandler,
     partName: string,
     write: (bytes: Uint8Array) => void | Promise<void>,
-    maxHeldChars = MAX_HELD_CHARS
+    maxHeldChars = MAX_HELD_CHARS,
+    strict = false
 ): Promise<void> {
-    const rewriter = new XmlRewriter(handler, partName, maxHeldChars)
+    const rewriter = new XmlRewriter(handler, partName, maxHeldChars, strict)
     const decoder = new StringDecoder('utf8')
     const flush = async (force: boolean): Promise<void> => {
         if (rewriter.outputLength >= XML_OUTPUT_BUFFER_CHARS || (force && rewriter.outputLength > 0)) {

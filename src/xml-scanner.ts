@@ -3,6 +3,9 @@ import { XlsxReadError } from './xlsx-read-error'
 export const MAX_XML_TOKEN_CHARS = 1048576
 export const MAX_XML_DEPTH = 256
 const MAX_ATTRIBUTES = 1024
+/** The most namespace declarations that all open elements together can have. Excel files have fewer than 50. */
+export const MAX_NAMESPACE_BINDINGS = 1024
+const LINEAR_ATTRIBUTE_NAMES = 8
 const MAX_PREFIX_CHARS = 64
 
 export class XmlAttributes {
@@ -42,6 +45,16 @@ export interface XmlHandler {
     open(name: string, attributes: XmlAttributes): void
     text(text: string): void
     close(name: string): void
+    /** The scanner calls this one time when it is made, so the handler can ask it for the namespace of the current element. */
+    attach?(scanner: XmlScanner): void
+}
+
+export const SPREADSHEET_MAIN_NAMESPACE = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+
+interface NamespaceBinding {
+    depth: number
+    prefix: string
+    isMain: boolean
 }
 
 export interface XmlScannerOptions {
@@ -49,6 +62,24 @@ export interface XmlScannerOptions {
     rawDecoder?: (view: string) => string
     /** The offset of the first character that `write` gets. */
     baseOffset?: number
+    /** Refuses a part that is not well formed: an end tag that does not name the open element, a bad name, no root or more than one root, text outside the root. */
+    strict?: boolean
+}
+
+function isNameStart(code: number): boolean {
+    return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || code === 95 || code === 58 || code >= 128
+}
+
+function isNameChar(code: number): boolean {
+    return isNameStart(code) || (code >= 48 && code <= 57) || code === 45 || code === 46
+}
+
+function isXmlName(name: string): boolean {
+    if (name.length === 0 || !isNameStart(name.charCodeAt(0))) return false
+    for (let index = 1; index < name.length; index++) {
+        if (!isNameChar(name.charCodeAt(index))) return false
+    }
+    return true
 }
 
 function isSpace(code: number): boolean {
@@ -79,10 +110,97 @@ export class XmlScanner {
     private finish = 0
     private readonly attributes = new XmlAttributes()
     private readonly rawDecoder: ((view: string) => string) | undefined
+    private readonly strict: boolean
+    private readonly openNames: string[] = []
+    private rootSeen = false
+    private readonly bindings: NamespaceBinding[] = []
+    private readonly declared: NamespaceBinding[] = []
+    private readonly bound = new Map<string, boolean[]>()
+    private readonly mainPrefixes = new Set<string>()
+    private readonly seenNames: string[] = []
+    private seenSet: Set<string> | undefined
+    private tag = ''
 
     constructor(private readonly handler: XmlHandler, private readonly partName: string, options: XmlScannerOptions = {}) {
         this.rawDecoder = options.rawDecoder
+        this.strict = options.strict === true
         this.pendingOffset = options.baseOffset ?? 0
+        handler.attach?.(this)
+    }
+
+    /** In `strict` mode, valid inside `open` and `close`: the name of the element with its prefix. */
+    get tagName(): string {
+        return this.tag
+    }
+
+    /**
+     * In `strict` mode, valid inside `open` and `close`: the prefix that an element written next to the element `qualified` (or inside it) needs,
+     * so that it is in the SpreadsheetML main namespace. It is empty when the default namespace is the main namespace, or when the element has no prefix.
+     * It fails with `BAD_XML` when no prefix in scope is bound to the main namespace.
+     */
+    mainPrefix(qualified: string): string {
+        if (this.isMainBound('')) return ''
+        const colon = qualified.indexOf(':')
+        if (colon === -1) return ''
+        const prefix = qualified.substring(0, colon)
+        if (this.isMainBound(prefix)) return prefix
+        for (const other of this.mainPrefixes) return other
+        throw new XlsxReadError('BAD_XML', `${this.partName} has an element with a prefix that is not bound to the main namespace`)
+    }
+
+    private isMainBound(prefix: string): boolean {
+        const stack = this.bound.get(prefix)
+        return stack !== undefined && stack[stack.length - 1]
+    }
+
+    private pushBinding(binding: NamespaceBinding): void {
+        this.bindings.push(binding)
+        let stack = this.bound.get(binding.prefix)
+        if (stack === undefined) {
+            stack = []
+            this.bound.set(binding.prefix, stack)
+        }
+        stack.push(binding.isMain)
+        if (binding.isMain) this.mainPrefixes.add(binding.prefix)
+        else this.mainPrefixes.delete(binding.prefix)
+    }
+
+    private dropBindings(depth: number): void {
+        const bindings = this.bindings
+        while (bindings.length > 0 && bindings[bindings.length - 1].depth >= depth) {
+            const prefix = (bindings.pop() as NamespaceBinding).prefix
+            const stack = this.bound.get(prefix) as boolean[]
+            stack.pop()
+            if (stack.length === 0) {
+                this.bound.delete(prefix)
+                this.mainPrefixes.delete(prefix)
+            } else if (stack[stack.length - 1]) {
+                this.mainPrefixes.add(prefix)
+            } else {
+                this.mainPrefixes.delete(prefix)
+            }
+        }
+    }
+
+    private checkAttributeTwice(name: string): void {
+        const seen = this.seenNames
+        if (seen.length < LINEAR_ATTRIBUTE_NAMES) {
+            for (let index = 0; index < seen.length; index++) {
+                if (seen[index] === name) this.fail('an element has the same attribute twice')
+            }
+            seen.push(name)
+            return
+        }
+        let set = this.seenSet
+        if (set === undefined) {
+            set = new Set()
+            this.seenSet = set
+        }
+        if (set.size === 0) {
+            for (let index = 0; index < seen.length; index++) set.add(seen[index])
+        }
+        if (set.has(name)) this.fail('an element has the same attribute twice')
+        set.add(name)
     }
 
     get paused(): boolean {
@@ -145,8 +263,12 @@ export class XmlScanner {
 
     end(): void {
         if (this.stopped) return
-        if (this.pending.trim().length > 0) this.fail('the file ends inside a token')
+        if (this.pending.trim().length > 0) {
+            if (this.strict && this.depth === 0 && this.pending.charCodeAt(0) !== 60) this.fail('text is outside the root element')
+            this.fail('the file ends inside a token')
+        }
         if (this.depth !== 0) this.fail('the file ends before all elements close')
+        if (this.strict && !this.rootSeen) this.fail('the part has no root element')
     }
 
     private process(buffer: string): void {
@@ -160,6 +282,7 @@ export class XmlScanner {
             } else if (buffer.charCodeAt(position) !== 60) {
                 const next = buffer.indexOf('<', position)
                 if (next === -1) break
+                if (this.strict && this.depth === 0) this.checkOutsideRoot(buffer, position, next)
                 if (handler.wantsText) handler.text(this.decode(this.raw(buffer.substring(position, next))))
                 position = next
             } else {
@@ -267,9 +390,12 @@ export class XmlScanner {
             if (this.depth === 0) this.fail('an end tag has no start tag')
             let nameEnd = end
             while (nameEnd > position + 2 && isSpace(buffer.charCodeAt(nameEnd - 1))) nameEnd--
+            if (this.strict) this.checkEndTag(buffer, position + 2, nameEnd)
+            const closing = this.depth
             this.depth--
             this.finish = this.pendingOffset + end + 1
             this.handler.close(localName(buffer.substring(position + 2, nameEnd)))
+            if (this.strict && this.bindings.length > 0) this.dropBindings(closing)
             return end + 1
         }
         if (kind === 63) {
@@ -278,6 +404,19 @@ export class XmlScanner {
         }
         if (kind === 33) return this.scanDeclaration(buffer, position, length)
         return this.scanStartTag(buffer, position, length)
+    }
+
+    private checkOutsideRoot(buffer: string, from: number, to: number): void {
+        for (let index = from; index < to; index++) {
+            if (!isSpace(buffer.charCodeAt(index))) this.fail('text is outside the root element')
+        }
+    }
+
+    private checkEndTag(buffer: string, from: number, to: number): void {
+        const expected = this.openNames[this.openNames.length - 1]
+        this.tag = expected
+        if (to - from !== expected.length || !buffer.startsWith(expected, from)) this.fail('an end tag does not name the open element')
+        this.openNames.pop()
     }
 
     private scanDeclaration(buffer: string, position: number, length: number): number {
@@ -289,6 +428,7 @@ export class XmlScanner {
         if (buffer.startsWith('<![CDATA[', position)) {
             const end = buffer.indexOf(']]>', position + 9)
             if (end === -1) return -1
+            if (this.strict && this.depth === 0) this.fail('text is outside the root element')
             if (this.handler.wantsText) this.handler.text(this.raw(buffer.substring(position + 9, end)))
             return end + 3
         }
@@ -297,14 +437,25 @@ export class XmlScanner {
 
     private scanStartTag(buffer: string, position: number, length: number): number {
         let index = position + 1
+        let validName = true
         while (index < length) {
             const code = buffer.charCodeAt(index)
             if (code === 62 || code === 47 || isSpace(code)) break
+            if (!isNameChar(code)) validName = false
             index++
         }
         if (index >= length) return -1
         if (index === position + 1) this.fail('an element has no name')
-        const name = localName(buffer.substring(position + 1, index))
+        const qualified = buffer.substring(position + 1, index)
+        const name = localName(qualified)
+        if (this.strict) {
+            if (!validName || !isNameStart(buffer.charCodeAt(position + 1))) this.fail('an element or attribute name is not valid')
+            if (this.depth === 0 && this.rootSeen) this.fail('the part has more than one root element')
+            if (this.declared.length > 0) this.declared.length = 0
+            this.seenNames.length = 0
+            if (this.seenSet !== undefined && this.seenSet.size > 0) this.seenSet.clear()
+            this.tag = qualified
+        }
         const attributes = this.attributes
         attributes.count = 0
         for (;;) {
@@ -314,6 +465,11 @@ export class XmlScanner {
             if (code === 62) {
                 this.depth++
                 if (this.depth > MAX_XML_DEPTH) this.tooDeep()
+                if (this.strict) {
+                    this.openNames.push(qualified)
+                    this.rootSeen = true
+                    this.commitBindings(this.depth)
+                }
                 this.finish = this.pendingOffset + index + 1
                 this.handler.open(name, attributes)
                 return index + 1
@@ -323,9 +479,12 @@ export class XmlScanner {
                 if (buffer.charCodeAt(index + 1) !== 62) this.fail(`the element ${name} has a bad end`)
                 if (this.depth + 1 > MAX_XML_DEPTH) this.tooDeep()
                 this.finish = this.pendingOffset + index + 2
+                this.rootSeen = true
+                if (this.strict) this.commitBindings(this.depth + 1)
                 this.handler.open(name, attributes)
                 this.skipName = undefined
                 this.handler.close(name)
+                if (this.strict) this.dropBindings(this.depth + 1)
                 return index + 2
             }
             const nameStart = index
@@ -336,6 +495,7 @@ export class XmlScanner {
             }
             if (index >= length) return -1
             const attributeName = buffer.substring(nameStart, index)
+            if (this.strict && !isXmlName(attributeName)) this.fail('an element or attribute name is not valid')
             while (index < length && isSpace(buffer.charCodeAt(index))) index++
             if (index >= length) return -1
             if (buffer.charCodeAt(index) !== 61) this.fail(`the attribute ${attributeName} has no value`)
@@ -346,6 +506,15 @@ export class XmlScanner {
             if (quote !== 34 && quote !== 39) this.fail(`the attribute ${attributeName} has no quotes`)
             const close = buffer.indexOf(quote === 34 ? '"' : "'", index + 1)
             if (close === -1) return -1
+            if (this.strict) {
+                this.checkAttributeTwice(attributeName)
+                if (attributeName.startsWith('xmlns') && (attributeName.length === 5 || attributeName.charCodeAt(5) === 58)) {
+                    if (this.declared.length >= MAX_ATTRIBUTES) {
+                        throw new XlsxReadError('LIMIT', `${this.partName} has an element with more than ${MAX_ATTRIBUTES} namespace declarations`)
+                    }
+                    this.declared.push({ depth: 0, prefix: attributeName.length === 5 ? '' : attributeName.substring(6), isMain: this.isMainUri(buffer.substring(index + 1, close)) })
+                }
+            }
             if (!attributeName.startsWith('xmlns')) {
                 if (attributes.count >= MAX_ATTRIBUTES) this.fail(`the element ${name} has more than ${MAX_ATTRIBUTES} attributes`)
                 const colon = attributeName.indexOf(':')
@@ -356,6 +525,24 @@ export class XmlScanner {
             }
             index = close + 1
         }
+    }
+
+    private commitBindings(depth: number): void {
+        const declared = this.declared
+        if (declared.length === 0) return
+        if (this.bindings.length + declared.length > MAX_NAMESPACE_BINDINGS) {
+            throw new XlsxReadError('LIMIT', `${this.partName} has more than ${MAX_NAMESPACE_BINDINGS} namespace declarations in scope`)
+        }
+        for (let index = 0; index < declared.length; index++) {
+            declared[index].depth = depth
+            this.pushBinding(declared[index])
+        }
+        declared.length = 0
+    }
+
+    private isMainUri(raw: string): boolean {
+        if (raw === SPREADSHEET_MAIN_NAMESPACE) return true
+        return raw.indexOf('&') !== -1 && raw.length <= 8 * SPREADSHEET_MAIN_NAMESPACE.length && this.decode(this.raw(raw)) === SPREADSHEET_MAIN_NAMESPACE
     }
 
     private decode(text: string): string {

@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openTemplate, openWorkbook, TemplateError, XlsxReadError } from '../index'
 import { buildPackage, collect, CT, inline, MAIN_NS, rels, REL_NS } from './support/build-template'
+import { assertPackageStrict } from './support/strict-xml'
 
 const WORKSHEET_TYPE = `${CT}.spreadsheetml.worksheet+xml`
 const X14AC = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac'
@@ -51,6 +52,7 @@ async function fill(source: Buffer, rows: Record<string, unknown>[], values?: Re
         const writer = template.createWriter(sink.stream, { values })
         await writer.writeObjects(rows)
         await writer.end()
+        assertPackageStrict(sink.buffer())
         return unpack(sink.buffer())
     } finally {
         await template.close()

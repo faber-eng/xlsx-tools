@@ -1,0 +1,33 @@
+import { test } from 'node:test'
+import * as assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import * as path from 'node:path'
+import { openTemplate, XlsxReadError } from '../index'
+import { nestedNamespaceTemplate } from './support/namespace-probe'
+
+const PART = 'xl/worksheets/sheet1.xml'
+
+test('more than 1,024 namespace declarations in one element is a LIMIT error at open', async () => {
+    await assert.rejects(openTemplate(nestedNamespaceTemplate(1, 1025)), (error: XlsxReadError) =>
+        error.code === 'LIMIT' && error.message === `${PART} has an element with more than 1024 namespace declarations`)
+    const template = await openTemplate(nestedNamespaceTemplate(1, 1023))
+    await template.close()
+})
+
+test('more than 1,024 namespace declarations in scope in nested elements is a LIMIT error at open', async () => {
+    await assert.rejects(openTemplate(nestedNamespaceTemplate(11, 100)), (error: XlsxReadError) =>
+        error.code === 'LIMIT' && error.message === `${PART} has more than 1024 namespace declarations in scope`)
+    const template = await openTemplate(nestedNamespaceTemplate(10, 102))
+    await template.close()
+})
+
+test('50 nested elements with 20,000 namespace declarations each stop fast with a 64 MB heap limit', () => {
+    const child = spawnSync(process.execPath, [
+        '--max-old-space-size=64', '--expose-gc', '-r', 'ts-node/register/transpile-only', path.join(__dirname, 'support', 'namespace-probe-child.ts'), '50', '20000'
+    ], { encoding: 'utf8', timeout: 60000 })
+    assert.equal(child.status, 0, child.stderr)
+    const result = JSON.parse(child.stdout.trim().split('\n').pop() as string)
+    assert.equal(result.code, 'LIMIT', result.message)
+    assert.ok(result.cpuMs < 1500, `${result.cpuMs} ms of CPU`)
+    assert.ok(result.rssMB < 80, `${result.rssMB} MB of memory`)
+})

@@ -7,6 +7,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openTemplate, openWorkbook, TemplateError, XlsxReadError } from '../index'
 import { BufferByteSource, ZipArchive } from '../src/zip-reader'
 import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate } from './support/build-template'
+import { assertPackageStrict } from './support/strict-xml'
 
 async function fill(source: Buffer, rows: Record<string, unknown>[], options: { values?: Record<string, unknown> } = {}, openOptions: Parameters<typeof openTemplate>[1] = {}): Promise<{ buffer: Buffer, files: Record<string, string>, result: unknown }> {
     const template = await openTemplate(source, openOptions)
@@ -16,6 +17,7 @@ async function fill(source: Buffer, rows: Record<string, unknown>[], options: { 
     const result = await writer.end()
     await template.close()
     const buffer = sink.buffer()
+    assertPackageStrict(buffer)
     const files: Record<string, string> = {}
     for (const [name, bytes] of Object.entries(unzipSync(buffer))) files[name] = strFromU8(bytes)
     return { buffer, files, result }

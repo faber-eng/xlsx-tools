@@ -848,6 +848,8 @@ Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A tem
 
 A cell that has its `<v>` value before its `<f>` formula fails with `BAD_XML` when you open the template. The message names the cell and the sheet. Excel writes the formula first. Save the template again in Excel.
 
+A template with a part that is not well formed XML fails with `BAD_XML` when you open the template. The message names the part. An end tag must name the open element. A name must be valid. A part has one root element. Text cannot be outside the root element. A worksheet also needs the end of its `sheetData`, and it cannot have a `row` after it. A template can use a prefix for its elements (`<x:row>`). The library writes its elements with the prefix of the main namespace. If no prefix in scope is bound to the main namespace, the open fails with `BAD_XML`. Save the template again in Excel.
+
 - external links, OLE objects, ActiveX and form controls, data connections and query tables
 - Excel 4.0 macro sheets, dialog sheets and web extensions (task panes)
 - each relationship with `TargetMode="External"`, for example a linked picture or the external data of a chart. A hyperlink to a web page or a file is the only external relationship that the library allows. The one other exception is a picture link with a `cid:` target (a leftover of a pasted email): it cannot reach the network or a file. The picture does not show, as in the template.
@@ -1724,6 +1726,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Zip entries | 20,000 | fixed | `LIMIT` |
 | XML token | 1,048,576 characters | fixed | `LIMIT` |
 | XML nesting | 256 levels | fixed | `LIMIT` |
+| Namespace declarations of a template part | 1,024 in one element, 1,024 in scope together | fixed | `LIMIT` |
 | One row | 16,384 cells, 33,554,432 characters (64 MiB) | fixed | `LIMIT` |
 | Row queue | 1,048,576 cell slots (8 MiB), 4,194,304 characters | fixed (pause, not error) | The parser pauses. |
 | Shared formula masters | 65,536, 32 MiB | fixed | `LIMIT` |

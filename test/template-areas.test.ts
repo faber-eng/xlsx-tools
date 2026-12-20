@@ -4,6 +4,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import { openTemplate, openWorkbook, TemplateError, XlsxReadError } from '../index'
 import { HiddenNames, PlanSet } from '../src/template-plan-set'
 import { buildPackage, collect, CT, inline, MAIN_NS, rels, REL_NS } from './support/build-template'
+import { assertPackageStrict } from './support/strict-xml'
 
 interface SheetSpec {
     name: string
@@ -47,6 +48,7 @@ async function run(source: Buffer, fills: (writer: ReturnType<Awaited<ReturnType
     await fills(writer)
     const result = await writer.end()
     await template.close()
+    assertPackageStrict(sink.buffer())
     const files: Record<string, string> = {}
     for (const [name, bytes] of Object.entries(unzipSync(sink.buffer()))) files[name] = strFromU8(bytes)
     return { files, result, buffer: sink.buffer() }

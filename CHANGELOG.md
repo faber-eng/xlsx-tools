@@ -9,6 +9,15 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.28.4 (2026-12-20)
+
+### Fixed
+
+- A template with a part that is not well formed XML opened and filled, and the output did not read. Now the open gives `XlsxReadError` with the code `BAD_XML`. An end tag must name the open element (`</>` fails). A name must be valid (`<0>` fails). A part has one root element. Text cannot be outside the root element. A worksheet without the end of its `sheetData`, or with a `row` after it, also gives `BAD_XML`. The check covers the worksheets, the workbook, the relationships, the content types, the styles, the tables, the drawings and the charts of the template.
+- A template that used a prefix for its elements (for example `<x:row>`) filled into a file with elements of mixed form. Now the elements that the fill writes use the prefix of the main namespace that is in scope. This covers the rows, the cells, the added merges, the hidden names and the new styles. A template with a prefix that the main namespace does not use gives `XlsxReadError` with the code `BAD_XML` when you open it.
+- An element with the same attribute twice (for example `<row r="2" r="2">`) opened and filled into a file that was not well formed. Now the open gives `XlsxReadError` with the code `BAD_XML`.
+- A template part can have 1,024 namespace declarations in one element, and 1,024 in scope together. A part with more gives `XlsxReadError` with the code `LIMIT` when you open it. Before, deeply nested declarations used much time and memory.
+
 ## 0.28.3 (2026-12-20)
 
 ### Fixed

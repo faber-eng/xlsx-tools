@@ -355,6 +355,28 @@ function displayLength(cell: GridCell): number {
     return length
 }
 
+/** The start and end tags of the elements of a cell, with the prefix of the main namespace of the sheet. */
+export interface CellTags {
+    c: string
+    cEnd: string
+    f: string
+    fEnd: string
+    v: string
+    vEnd: string
+    is: string
+    isEnd: string
+    t: string
+    tEnd: string
+}
+
+export function cellTags(prefix: string): CellTags {
+    const name = prefix === '' ? '' : `${prefix}:`
+    return {
+        c: `<${name}c`, cEnd: `</${name}c>`, f: `<${name}f`, fEnd: `</${name}f>`, v: `<${name}v`, vEnd: `</${name}v>`,
+        is: `<${name}is>`, isEnd: `</${name}is>`, t: `<${name}t`, tEnd: `</${name}t>`
+    }
+}
+
 function formulaCell(reference: string, styleIndex: number, cell: GridCell, formula: string, value: GridCell['value']): string {
     const start = `<c r="${reference}" s="${styleIndex}"`
     const formulaXml = cell.arrayRange === undefined ? `<f>${escapeXml(formula)}</f>` : `<f t="array" ref="${cell.arrayRange}">${escapeXml(formula)}</f>`
@@ -374,6 +396,26 @@ export function cellXml(reference: string, styleIndex: number, cell: GridCell): 
     if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${reference}" s="${styleIndex}"><v>${value}</v></c>`
     if (typeof value === 'boolean') return `<c r="${reference}" s="${styleIndex}" t="b"><v>${value ? 1 : 0}</v></c>`
     return `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cellText(value))}</t></is></c>`
+}
+
+/** The same cell as `cellXml`, with the tags of a sheet that writes its elements with a prefix. The plain `cellXml` stays as it is, because it is the hot path of the writer. */
+export function prefixedCellXml(reference: string, styleIndex: number, cell: GridCell, tags: CellTags): string {
+    const value = cell.value
+    const start = `${tags.c} r="${reference}" s="${styleIndex}"`
+    if (cell.formula === undefined) {
+        if (value === null || value === '') return `${start}/>`
+        if (typeof value === 'number' && Number.isFinite(value)) return `${start}>${tags.v}>${value}${tags.vEnd}${tags.cEnd}`
+        if (typeof value === 'boolean') return `${start} t="b">${tags.v}>${value ? 1 : 0}${tags.vEnd}${tags.cEnd}`
+        return `${start} t="inlineStr">${tags.is}${tags.t} xml:space="preserve">${escapeXml(cellText(value))}${tags.tEnd}${tags.isEnd}${tags.cEnd}`
+    }
+    const text = escapeXml(cell.formula)
+    const formulaXml = cell.arrayRange === undefined ? `${tags.f}>${text}${tags.fEnd}` : `${tags.f} t="array" ref="${cell.arrayRange}">${text}${tags.fEnd}`
+    if (value === null || value === '') return `${start}>${formulaXml}${tags.cEnd}`
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? `${start}>${formulaXml}${tags.v}>${value}${tags.vEnd}${tags.cEnd}` : `${start}>${formulaXml}${tags.cEnd}`
+    }
+    if (typeof value === 'boolean') return `${start} t="b">${formulaXml}${tags.v}>${value ? 1 : 0}${tags.vEnd}${tags.cEnd}`
+    return `${start} t="${cell.errorResult === true ? 'e' : 'str'}">${formulaXml}${tags.v}>${escapeXml(cellText(value))}${tags.vEnd}${tags.cEnd}`
 }
 
 function dataValidationsXml(sheet: OpenSheet, lastRow: number): string {

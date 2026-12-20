@@ -103,5 +103,11 @@ The hostile template tests check the live heap after a forced collection and the
 - `SheetFill` checks the row number (1 to 1,048,576, `BAD_VALUE`), the shared formula index (`BAD_VALUE`) and the cell count of a row (16,384, `LIMIT`). The marker key `row * 16385 + column` needs the last limit.
 - Open: a test with a file that Excel saved, with a conditional format below the area. The tests use hand-built XML.
 
-
 - The hostile test with 60,000 open shared formula masters runs with a 64 MB heap limit, not 48 MB. Its live heap is 36.5 MB (the limit is 42 MB). At 48 MB, the peak before a garbage collection was 45 to 49 MB. Some CI runners stopped with out of memory, in 0.28.1 and 0.28.2 alike.
+
+## Decisions of 0.28.3
+
+- A `{{key}}` cell outside a `<row>` element is `BAD_XML` at open: `<partName> has a cell with a {{key}} text outside a row`. The scan keeps a flag for the open row. A self-closing `<row r="1"/>` and `<row r="1"></row>` close the row, so a cell after them is outside.
+- A table `headerRowCount` or `totalsRowCount` that is not a whole number from 0 to 1,048,576 sets `badRowCounts` on the scan. Only the table that the area names gives `NO_AREA` ("has no data row"). A bad table that is not the area does not stop the open.
+- The shared formula expansion budget (`maxUncompressedBytes`) is one count for each pass over the sheets: `ExpandedBudget` in `src/shared-formula-table.ts`. The open scan and the second scan of the area sheets each have their own count. Before, each sheet had its own count, so 10 sheets used 10 times the budget. The message did not change: it names the sheet where the count passed the limit. The fill still counts for each sheet, because the open has already checked the same expansion.
+- A row without `r` after row 1,048,576 is `BAD_VALUE` in the fill (`The sheet "<name>" has a row with the number "1048577".`). A sheet with an area cannot reach this check, because the plan refuses the row limit first. Only a rewritten sheet without an area reaches it.

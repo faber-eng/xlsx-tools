@@ -187,6 +187,8 @@ export class SheetFill implements XmlRewriteHandler {
         if (given !== undefined) {
             row = Number(given)
             if (!Number.isInteger(row) || row < 1 || row > MAX_ROW) throw new XlsxReadError('BAD_VALUE', `The sheet "${options.sheetName}" has a row with the number "${given}".`)
+        } else if (row > MAX_ROW) {
+            throw new XlsxReadError('BAD_VALUE', `The sheet "${options.sheetName}" has a row with the number "${row}".`)
         }
         this.lastRow = row
         this.row = row

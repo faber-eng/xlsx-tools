@@ -373,10 +373,11 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
     const crossSheet = new Set<number>()
     const formulaSheets = new Set<number>()
     const budget = { used: 0 }
+    const expandedBudget = { used: 0 }
     for (let position = 0; position < worksheetIndexes.length; position++) {
         const index = worksheetIndexes[position]
         const scan = new WorksheetScan({
-            partName: sheets[index].part as string, sheetName: sheets[index].name, sheetIndex: index, placeholders: placeholders.found, markerBudget: budget, check: undefined, areaRows: undefined, maxExpandedChars: maxUncompressed
+            partName: sheets[index].part as string, sheetName: sheets[index].name, sheetIndex: index, placeholders: placeholders.found, markerBudget: budget, check: undefined, areaRows: undefined, maxExpandedChars: maxUncompressed, expandedBudget
         })
         const result = await scanWorksheet(archive, registry, sheets[index].part as string, scan)
         for (let item = 0; item < result.markers.length; item++) markers.push(result.markers[item])
@@ -461,6 +462,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
     }
 
     const scanResults = new Map<number, SheetScanResult>()
+    const expandedBudget = { used: 0 }
     const affectedSheets = new Map<number, string>()
     for (let index = 0; index < sheets.length; index++) {
         const part = sheets[index].part
@@ -470,7 +472,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         const scan = new WorksheetScan({
             partName: part, sheetName: sheets[index].name, sheetIndex: index, placeholders: base.placeholders, markerBudget: { used: 0 },
             check: (text, where, rule) => (rule && areaIndexes !== undefined ? partialSetOf(index) : hypothetical).move(text, index, where, -1, false, rule) !== text,
-            maxExpandedChars: base.maxUncompressedBytes as number,
+            maxExpandedChars: base.maxUncompressedBytes as number, expandedBudget,
             areaRows: areaIndexes === undefined ? undefined : areaIndexes.map(area => choices[area].row)
         })
         const result = await scanWorksheet(archive, registry, part, scan)
@@ -723,7 +725,7 @@ async function findTable(
         const bounds = parseRangeText(scan.ref)
         if (bounds === undefined) throw new TemplateError('NO_AREA', `The table ${scan.displayName} has the bad range "${scan.ref}".`)
         const row = bounds.firstRow + scan.headerRowCount
-        if (row > bounds.lastRow - scan.totalsRowCount) {
+        if (scan.badRowCounts || row > bounds.lastRow - scan.totalsRowCount) {
             throw new TemplateError('NO_AREA', `The table ${scan.displayName} has no data row. The library repeats the first data row. Fix: add one data row to the table.`)
         }
         return { name: DEFAULT_AREA_NAME, sheetIndex, row, kind: 'table', tablePart: entry.name, firstColumn: bounds.firstColumn, lastColumn: bounds.lastColumn, tableColumns: scan.columns }

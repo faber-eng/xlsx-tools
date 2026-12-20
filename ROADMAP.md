@@ -32,31 +32,30 @@ flowchart TB
 
 ## Done
 
-- A streaming `.xlsx` writer. 1,000,000 rows in 7.4 s with 122 MB of memory.
-- Styles from CSS, merged cells from `colspan` and `rowspan`.
-- More than one sheet, numbers and dates, column widths, frozen rows and filters.
-- Safe memory use for bad input and for slow outputs.
-- A Go version with the same output: [`xlsx-tools-go`](https://github.com/faber-eng/xlsx-tools-go).
-- Step 1: formulas, links, dropdown lists and `writeObjects`, in npm 0.14 and Go 0.5. Merged cells have a limit and use 12 bytes each.
-- Step 2: a streaming `.xlsx` reader in npm 0.15 and Go 0.6 (`readRows`, `readObjects`, `openWorkbook`). It reads 1,000,000 rows in less than 8 seconds with flat memory. Each table in memory has a hard limit.
-- Step 3: conversion between `.xlsx` and CSV or JSON with streams, and the command `xlsx-tools`, in npm 0.17 and Go 0.7. Each input buffer has a hard limit. 1,000,000 rows convert in about 7 seconds in npm and 3 seconds in Go.
-- Step 4: a read-only `.xls` reader in npm 0.18 and Go 0.8. The same functions read `.xls` and `.xlsx`. 1,048,576 rows in 16 sheets read in 1.8 seconds in npm and 1.3 seconds in Go. A security review and a fuzz test found problems. Fixes for all of them are in npm 0.18.1 and Go 0.8. The limits `maxSourceBytes` and `maxTextChars` protect servers.
-- Step 4b: the reader opens HTML tables, SpreadsheetML 2003 files and tab-separated text that have the name `.xls`, in npm 0.19 and Go 0.9. 1,000,000 HTML rows read in 13 seconds in npm and 6 seconds in Go, with flat memory. No DOCTYPE, no entities and no external files. A security review found problems. Fixes for all of them are in npm 0.19.2 and Go 0.9. The limit `maxCells` protects servers.
-- Step 5: images in cells and logos on a sheet, in npm 0.20 and Go 0.10. Image bytes go to a temp file, so memory stays flat. The reader looks only at the PNG, JPEG or GIF header. Two security reviews and fuzz tests found problems. Fixes for all of them are in npm 0.20.1 and Go 0.10.
-- Step 6: column, bar, line and pie charts from cell ranges, in npm 0.21. A chart only refers to cells, so memory stays flat. 1,000,000 rows with 4 charts take the same time and memory as the file without charts. The file has no cached values, so macOS Quick Look and Numbers show an empty chart. Go v0.11.0 has the same charts.
-- Step 6b: reading formulas, in npm 0.22. The option `formulas: true` gives each formula cell as `{ formula, result }` for `.xlsx` and SpreadsheetML, with shared and array formulas. `writeRows` and `writeObjects` write them back. Without the option, speed and output do not change. The conversions and the command line keep the results only. Go follows.
-- Step 6c: column width and input encodings, in npm 0.24. The writer calculates widths with new rules. Wide characters count 2. A text counts its longest line. A number counts the text of its number format. The font size counts. A `colspan` cell gives no width. The options `autoWidth` and `maxColumnWidth` control it, and so do `--no-auto-width` and `--max-column-width` on the command line. The reader and `csvToXlsx` read Shift_JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR and all 28 WHATWG single-byte encodings with own WHATWG decoders. The option `encoding` and the command line option `--encoding` set the encoding. Go follows.
-- Step 7: fill templates. `openTemplate` opens a styled `.xlsx` or `.xltx` file, and the writer puts your rows into the marked rows. The rows below move down, and the formulas, charts, tables, names and merges follow. The library copies every other part as compressed bytes. 1,000,000 rows fill a template with a 48 MB heap and flat memory. A template with macros, active content or a feature that the library cannot move fails with a named error.
+- [x] A streaming `.xlsx` writer. 1,000,000 rows in 7.4 s with 122 MB of memory.
+- [x] Styles from CSS, merged cells from `colspan` and `rowspan`.
+- [x] More than one sheet, numbers and dates, column widths, frozen rows and filters.
+- [x] Safe memory use for bad input and for slow outputs.
+- [x] A Go version with the same output: [`xlsx-tools-go`](https://github.com/faber-eng/xlsx-tools-go).
+- [x] Step 1: formulas, links, dropdown lists and `writeObjects`, in npm 0.14 and Go 0.5. Merged cells have a limit and use 12 bytes each.
+- [x] Step 2: a streaming `.xlsx` reader in npm 0.15 and Go 0.6 (`readRows`, `readObjects`, `openWorkbook`). It reads 1,000,000 rows in less than 8 seconds with flat memory. Each table in memory has a hard limit.
+- [x] Step 3: conversion between `.xlsx` and CSV or JSON with streams, and the command `xlsx-tools`, in npm 0.17 and Go 0.7. Each input buffer has a hard limit. 1,000,000 rows convert in about 7 seconds in npm and 3 seconds in Go.
+- [x] Step 4: a read-only `.xls` reader in npm 0.18 and Go 0.8. The same functions read `.xls` and `.xlsx`. 1,048,576 rows in 16 sheets read in 1.8 seconds in npm and 1.3 seconds in Go. A security review and a fuzz test found problems. Fixes for all of them are in npm 0.18.1 and Go 0.8. The limits `maxSourceBytes` and `maxTextChars` protect servers.
+- [x] Step 4b: the reader opens HTML tables, SpreadsheetML 2003 files and tab-separated text that have the name `.xls`, in npm 0.19 and Go 0.9. 1,000,000 HTML rows read in 13 seconds in npm and 6 seconds in Go, with flat memory. No DOCTYPE, no entities and no external files. A security review found problems. Fixes for all of them are in npm 0.19.2 and Go 0.9. The limit `maxCells` protects servers.
+- [x] Step 5: images in cells and logos on a sheet, in npm 0.20 and Go 0.10. Image bytes go to a temp file, so memory stays flat. The reader looks only at the PNG, JPEG or GIF header. Two security reviews and fuzz tests found problems. Fixes for all of them are in npm 0.20.1 and Go 0.10.
+- [x] Step 6: column, bar, line and pie charts from cell ranges, in npm 0.21. A chart only refers to cells, so memory stays flat. 1,000,000 rows with 4 charts take the same time and memory as the file without charts. The file has no cached values, so macOS Quick Look and Numbers show an empty chart. Go v0.11.0 has the same charts.
+- [x] Step 6b: reading formulas, in npm 0.22. The option `formulas: true` gives each formula cell as `{ formula, result }` for `.xlsx` and SpreadsheetML, with shared and array formulas. `writeRows` and `writeObjects` write them back. Without the option, speed and output do not change. The conversions and the command line keep the results only. Go follows.
+- [x] Step 6c: column width and input encodings, in npm 0.24. The writer calculates widths with new rules. Wide characters count 2. A text counts its longest line. A number counts the text of its number format. The font size counts. A `colspan` cell gives no width. The options `autoWidth` and `maxColumnWidth` control it, and so do `--no-auto-width` and `--max-column-width` on the command line. The reader and `csvToXlsx` read Shift_JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR and all 28 WHATWG single-byte encodings with own WHATWG decoders. The option `encoding` and the command line option `--encoding` set the encoding. Go follows.
+- [x] After step 6c, in npm 0.25: text such as `2026-12-17T10:00:00Z` becomes a UTC date with `types: true`. This applies to the conversions and to the readers for HTML and tab text. `addSheet` gets a sheet state option: `visible`, `hidden` or `veryHidden`.
+- [x] Step 7: fill templates. `openTemplate` opens a styled `.xlsx` or `.xltx` file, and the writer puts your rows into the marked rows. The rows below move down, and the formulas, charts, tables, names and merges follow. The library copies every other part as compressed bytes. 1,000,000 rows fill a template with a 48 MB heap and flat memory. A template with macros, active content or a feature that the library cannot move fails with a named error.
 
 ## Next steps
 
-| Step | What | Why |
-|---|---|---|
-| After 6c. ISO dates with a `Z`, hidden sheets | Text such as `2026-12-17T10:00:00Z` becomes a UTC date with `types: true`, in the conversions and in the readers for HTML and tab text. `addSheet` gets a sheet state option: `visible`, `hidden` or `veryHidden` | The `Z` means UTC. Reports often have a hidden sheet for lists and lookups |
-| 8. Read .ods | A streaming reader for OpenDocument spreadsheets. Until then, an `.ods` file causes a named error. | LibreOffice users save `.ods` files |
-| 9. Sheet features | Sheet protection, comments, conditional formatting and rich text. Read and write files that have an open password, with a `password` option: AES for `.xlsx`, RC4 for `.xls` (read only). The reader decrypts to a temporary file in blocks, so memory stays flat. A limit stops a file that asks for too many key rounds | Reports need these features. Many companies send their reports with a password |
-
-After step 9: a speed pass over the JavaScript code, a review of the API, and then 1.0.0.
+- [ ] Step 8: read `.ods` files. A streaming reader for OpenDocument spreadsheets, because LibreOffice users save `.ods` files. Until then, an `.ods` file causes a named error.
+- [ ] Step 9: sheet features. Sheet protection, comments, conditional formatting and rich text, because reports need these features. Read and write files that have an open password, with a `password` option: AES for `.xlsx`, RC4 for `.xls` (read only). Many companies send their reports with a password. The reader decrypts to a temporary file in blocks, so memory stays flat. A limit stops a file that asks for too many key rounds.
+- [ ] A speed pass over the JavaScript code.
+- [ ] A review of the API.
+- [ ] 1.0.0.
 
 ## Known limit of the reader
 

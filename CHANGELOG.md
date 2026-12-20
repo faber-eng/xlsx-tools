@@ -14,6 +14,8 @@ Each version has these sections when they apply:
 ### Fixed
 
 - A template part with bytes that are not UTF-8, or with a character that XML does not allow (for example U+0000 or U+001F), opened. The library changed the bad bytes to U+FFFD, or copied the character, and the output was wrong or did not read. Now the open gives `XlsxReadError` with the code `BAD_XML`. The message is `<part> is not valid XML: the part has bytes that are not UTF-8` or `<part> is not valid XML: the part has a character that XML does not allow`. If a part has two problems, the first one in the file wins. Tab, line feed and carriage return stay allowed. The readers (`readRows`, `openWorkbook` and the others) do not change.
+- A template part opened when a name had more than one colon, or a colon at the start or at the end (`a:b:c`, `:a`, `a:`, `r:id:`, `xmlns:`). The output did not read. Now the open gives `BAD_XML` with the message `<part> is not valid XML: an element or attribute name is not valid`.
+- A template part opened when an element or attribute had a prefix with no `xmlns:` declaration in scope (`<q:a/>`). Now the open gives `BAD_XML` with the message `<part> has an element or attribute with a prefix that is not bound`. The prefix `xml` is always bound. A declaration on the same element counts. A prefix that is bound, but not to the main namespace, keeps its message.
 
 ## 0.28.4 (2026-12-20)
 

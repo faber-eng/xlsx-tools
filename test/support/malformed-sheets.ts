@@ -44,6 +44,7 @@ export interface MalformedCase {
 
 const NAME_MESSAGE = `${PART} is not valid XML: an element or attribute name is not valid`
 const END_MESSAGE = `${PART} is not valid XML: an end tag does not name the open element`
+export const UNBOUND = `${PART} has an element or attribute with a prefix that is not bound`
 const ROOT_MESSAGE = `${PART} is not valid XML: the part has more than one root element`
 const OUTSIDE_MESSAGE = `${PART} is not valid XML: text is outside the root element`
 
@@ -56,6 +57,18 @@ export const MALFORMED_CASES: MalformedCase[] = [
     { label: 'end tag with the wrong case', build: () => singleSheetPackage(`${SHEET_OPEN}${MARKER_ROW}</sheetdata></worksheet>`), message: END_MESSAGE },
     { label: 'element name that starts with a digit', build: () => singleSheetPackage(`${SHEET_OPEN}${MARKER_ROW}</sheetData><0/></worksheet>`), message: NAME_MESSAGE },
     { label: 'attribute name that starts with a digit', build: () => singleSheetPackage(`${SHEET_OPEN}<row 1r="1">${inline('A1', '{{m}}')}</row></sheetData></worksheet>`), message: NAME_MESSAGE },
+    { label: 'element name with two colons', build: () => singleSheetPackage(`${SHEET_OPEN}${MARKER_ROW}<x:a:b/></sheetData></worksheet>`), message: NAME_MESSAGE },
+    { label: 'element name with a colon at the start', build: () => singleSheetPackage(`${SHEET_OPEN}<:row r="1"></:row></sheetData></worksheet>`), message: NAME_MESSAGE },
+    { label: 'element name with a colon at the end', build: () => singleSheetPackage(`${SHEET_OPEN}<row: r="1"></row:></sheetData></worksheet>`), message: NAME_MESSAGE },
+    { label: 'attribute name with a colon at the end', build: () => singleSheetPackage(`${SHEET_OPEN}<row a:="1">${inline('A1', '{{m}}')}</row></sheetData></worksheet>`), message: NAME_MESSAGE },
+    { label: 'attribute name with a colon at the start', build: () => singleSheetPackage(`${SHEET_OPEN}<row :a="1">${inline('A1', '{{m}}')}</row></sheetData></worksheet>`), message: NAME_MESSAGE },
+    { label: 'attribute name with two colons', build: () => singleSheetPackage(`${SHEET_OPEN}<row a:b:c="1">${inline('A1', '{{m}}')}</row></sheetData></worksheet>`), message: NAME_MESSAGE },
+    { label: 'xmlns declaration with an empty prefix', build: () => singleSheetPackage(`${SHEET_OPEN}<row xmlns:="u">${inline('A1', '{{m}}')}</row></sheetData></worksheet>`), message: NAME_MESSAGE },
+    { label: 'end tag with a colon at the end', build: () => singleSheetPackage(`<?xml version="1.0"?><x:worksheet xmlns:x="${MAIN_NS}"><x:sheetData>${MARKER_ROW}</x:sheetData:></x:worksheet>`), message: END_MESSAGE },
+    { label: 'element with a prefix that has no binding', build: () => singleSheetPackage(`${SHEET_OPEN}${MARKER_ROW}<q:foo/></sheetData></worksheet>`), message: UNBOUND },
+    { label: 'attribute with a prefix that has no binding', build: () => singleSheetPackage(`${SHEET_OPEN}<row q:attr="1">${inline('A1', '{{m}}')}</row></sheetData></worksheet>`), message: UNBOUND },
+    { label: 'prefix bound only in a sibling that is closed', build: () => singleSheetPackage(`${SHEET_OPEN}<row r="1" xmlns:q="u"><q:a/></row><row r="2"><q:b/>${inline('A2', '{{m}}')}</row></sheetData></worksheet>`), message: UNBOUND },
+    { label: 'attribute prefix bound only in a sibling that is closed', build: () => singleSheetPackage(`${SHEET_OPEN}<row r="1" xmlns:q="u"></row><row r="2" q:b="1">${inline('A2', '{{m}}')}</row></sheetData></worksheet>`), message: UNBOUND },
     { label: 'row after the end of the sheet data', build: () => singleSheetPackage(`${SHEET_OPEN}${MARKER_ROW}</sheetData><row r="9"/></worksheet>`), message: `${PART} has a row after the end of the sheet data` },
     { label: 'sheet data not closed at the end of the part', build: () => singleSheetPackage(`${SHEET_OPEN}${MARKER_ROW}`), message: `${PART} is not valid XML: the file ends before all elements close` },
     { label: 'sheet without the end of the sheet data', build: () => singleSheetPackage(`<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><dimension ref="A1"/></worksheet>`), message: `${PART} ends before the end of the sheet data` },
@@ -71,5 +84,11 @@ const PREFIXED_SHEET = `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}" xmlns
 export const ACCEPTED_SHEETS: [string, string][] = [
     ['prefixed attributes and elements, and self-closing tags', PREFIXED_SHEET],
     ['comments and processing instructions after the root', `${SHEET_OPEN}${MARKER_ROW}</sheetData></worksheet><!-- end --><?note x?>\n`],
+    ['a prefix declared with xmlns:x and used by elements', `<?xml version="1.0"?><x:worksheet xmlns:x="${MAIN_NS}"><x:sheetData><x:row r="1">${inline('A1', '{{m}}').replace(/<(\/?)(c|is|t)\b/g, '<$1x:$2')}</x:row></x:sheetData></x:worksheet>`],
+    ['xml:space and mc:Ignorable', `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}" xmlns:mc="urn:mc" mc:Ignorable="x" xml:space="preserve"><sheetData>${MARKER_ROW}</sheetData></worksheet>`],
+    ['names with dots, hyphens, digits and non-ASCII letters', `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData>${MARKER_ROW}</sheetData><a.b-c1 d-e.f2="1" é="2"/></worksheet>`],
+    ['a prefix declared on the same element', `${SHEET_OPEN}<q:a xmlns:q="u" q:b="1"/>${MARKER_ROW}</sheetData></worksheet>`],
+    ['a prefix declared on an ancestor', `${SHEET_OPEN}<row r="1" xmlns:q="u"><q:a q:b="1"/>${inline('A1', '{{m}}')}</row></sheetData></worksheet>`],
+    ['non-ASCII letters on both sides of the colon', `${SHEET_OPEN}${MARKER_ROW}<é:a xmlns:é="u" é:é="1" a:é="2" xmlns:a="v"/></sheetData></worksheet>`],
     ['white space and a comment before the root', `\n<!-- start -->\n<worksheet xmlns="${MAIN_NS}"><sheetData>${MARKER_ROW}</sheetData></worksheet>`]
 ]

@@ -1,11 +1,12 @@
 import * as assert from 'node:assert/strict'
 import { strFromU8, unzipSync } from 'fflate'
 
-const NAME = /^[A-Za-z_:\u0080-\uffff][A-Za-z0-9_:.\-\u0080-\uffff]*$/
+const NAME = /^[A-Za-z_\u0080-\uffff][A-Za-z0-9_.\-\u0080-\uffff]*(?::[A-Za-z_\u0080-\uffff][A-Za-z0-9_.\-\u0080-\uffff]*)?$/
 
 /** A strict check of one XML text: names, end tags that name the open element, one root, no attribute twice in one element, and only white space, comments and processing instructions outside it. */
 export function strictXmlProblem(text: string): string | undefined {
     const stack: string[] = []
+    const scopes: string[][] = []
     let roots = 0
     let position = text.charCodeAt(0) === 0xfeff ? 1 : 0
     while (position < text.length) {
@@ -31,6 +32,7 @@ export function strictXmlProblem(text: string): string | undefined {
             if (end === -1) return 'end tag not closed'
             const name = text.substring(open + 2, end).trim()
             if (stack.length === 0 || stack.pop() !== name) return `end tag </${name}> does not name the open element`
+            scopes.pop()
             position = end + 1
         } else {
             const end = endOfStartTag(text, open + 1)
@@ -42,11 +44,20 @@ export function strictXmlProblem(text: string): string | undefined {
             if (match === null) return `start tag <${body}> is not valid`
             if (!NAME.test(match[1])) return `element name ${match[1]} is not valid`
             const names = new Set<string>()
+            const declared: string[] = []
             for (const attribute of match[2].matchAll(/\s+([^\s=]+)\s*=/g)) {
                 if (!NAME.test(attribute[1])) return `attribute name ${attribute[1]} is not valid`
                 if (names.has(attribute[1])) return `attribute ${attribute[1]} is twice in one element`
                 names.add(attribute[1])
+                if (attribute[1].startsWith('xmlns:')) declared.push(attribute[1].substring(6))
             }
+            const bound = (prefix: string): boolean => prefix === 'xml' || declared.includes(prefix) || scopes.some(scope => scope.includes(prefix))
+            const used = [match[1], ...[...names].filter(name => name !== 'xmlns' && !name.startsWith('xmlns:'))]
+            for (const name of used) {
+                const colon = name.indexOf(':')
+                if (colon !== -1 && !bound(name.substring(0, colon))) return `the prefix of ${name} is not bound`
+            }
+            if (!selfClosing) scopes.push(declared)
             if (stack.length === 0 && ++roots > 1) return 'more than one root'
             if (!selfClosing) stack.push(match[1])
             position = end

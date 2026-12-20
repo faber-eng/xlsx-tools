@@ -1,4 +1,6 @@
 import { test } from 'node:test'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import * as assert from 'node:assert/strict'
 import { strFromU8, unzipSync } from 'fflate'
 import { openTemplate, XlsxReadError } from '../index'
@@ -101,3 +103,30 @@ test('a row with more than 16,384 cells is refused, and one with 16,384 passes',
     await fillObjects(`${area}<row r="6">${cells}</row>`)
     await assert.rejects(fillObjects(`${area}<row r="6">${cells}<c><v>1</v></c></row>`), (error: XlsxReadError) => error.code === 'LIMIT' && error.message.includes('16384'))
 })
+
+test('an Excel-saved template with a conditional format and a row break below the area moves both when the rows add merges', async () => {
+    const source = fs.readFileSync(path.join(__dirname, 'fixtures', 'template', 'tail.xlsx'))
+    const spanned = await fillTemplateSheet(source, true)
+    const plain = await fillTemplateSheet(source, false)
+    assert.match(spanned, /<\/sheetData><mergeCells count="3">/)
+    assert.match(spanned, /<conditionalFormatting sqref="A11">/)
+    assert.match(spanned, /<formula>\$A\$11&gt;0<\/formula>/)
+    assert.match(spanned, /<brk id="10"/)
+    const tail = (xml: string) => xml.slice(xml.indexOf('</sheetData>')).replace(/<mergeCells[^]*?<\/mergeCells>/, '')
+    assert.equal(tail(spanned), tail(plain))
+})
+
+async function fillTemplateSheet(source: Buffer, spanned: boolean): Promise<string> {
+    const template = await openTemplate(source)
+    try {
+        const sink = collect()
+        const writer = template.createWriter(sink.stream)
+        const rows = []
+        for (let index = 0; index < 3; index++) rows.push({ cells: spanned ? [{ value: 'x', colspan: 2 }] : [{ value: 'x' }, { value: 'y' }] })
+        await writer.writeRows(rows)
+        await writer.end()
+        return strFromU8(unzipSync(sink.buffer())['xl/worksheets/sheet1.xml'])
+    } finally {
+        await template.close()
+    }
+}

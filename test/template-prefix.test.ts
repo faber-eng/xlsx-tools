@@ -8,6 +8,7 @@ import { openTemplate, readRows, XlsxReadError } from '../index'
 import { prefixElements } from '../src/xml-rewriter'
 import { buildPackage, CT, inline, MAIN_NS, rels, REL_NS, STYLES } from './support/build-template'
 import { assertPackageStrict } from './support/strict-xml'
+import { cellTags, cellXml, GridCell, prefixedCellXml } from '../src/workbook-writer'
 
 const SHEET_TYPE = `${CT}.spreadsheetml.worksheet+xml`
 const STYLES_TYPE = `${CT}.spreadsheetml.styles+xml`
@@ -189,5 +190,19 @@ test('a workbook or styles part with a prefix that is not the main namespace is 
         const name = part === 'workbook' ? 'xl/workbook.xml' : 'xl/styles.xml'
         await assert.rejects(openTemplate(packageOf(variant)), (error: XlsxReadError) =>
             error.code === 'BAD_XML' && error.message === `${name} has an element with a prefix that is not bound to the main namespace`, name)
+    }
+})
+
+test('the prefixed cell writer gives the bytes of the plain cell writer, with the prefix on each element', () => {
+    const cells: GridCell[] = [
+        { value: null }, { value: '' }, { value: 12.5 }, { value: Number.NaN }, { value: true }, { value: 'a <b> & "c"' },
+        { value: null, formula: 'A1+1' }, { value: 3, formula: 'A1+1' }, { value: 'text', formula: 'A1&"x"' }, { value: false, formula: 'A1>1' },
+        { value: 1, formula: 'A1', arrayRange: 'C3:D4' }, { value: '#N/A', formula: 'NA()', errorResult: true }
+    ]
+    const tags = cellTags('x')
+    for (const cell of cells) {
+        const plain = cellXml('B7', 4, cell)
+        const prefixed = prefixedCellXml('B7', 4, cell, tags)
+        assert.equal(prefixed, prefixElements(plain, 'x'), JSON.stringify(cell))
     }
 })

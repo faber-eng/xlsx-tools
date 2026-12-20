@@ -15,7 +15,7 @@ import { AreaChoice, AreaSheetPlan, DEFAULT_AREA_NAME, DEFAULT_MAX_UNCOMPRESSED_
 import { RowTagParts, SheetFill, SheetFillArea, SheetFillOptions, SheetRun } from './template-sheet-fill'
 import { CellInput, RowInput, TableLayout } from './table-layout'
 import { WorkbookLimitError } from './workbook-limits'
-import { EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellXml } from './workbook-writer'
+import { CellTags, EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellTags, cellXml, prefixedCellXml } from './workbook-writer'
 import { OpenedSource, openSource } from './workbook-source'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
@@ -220,7 +220,9 @@ class AreaFill {
     private readonly prefix: string
     private readonly suffix: string
     private readonly rowName: string
-    private readonly cellPrefix: string
+    private readonly tags: CellTags
+    private readonly prefixed: boolean
+    private readonly bodies: (string | undefined)[]
     private readonly columnKeys: (string | undefined)[]
     private readonly keyLookup: KeyLookup
     private readonly formulas: (CompiledFormula | undefined)[]
@@ -237,7 +239,9 @@ class AreaFill {
         this.prefix = rowTag.prefix
         this.suffix = rowTag.suffix
         this.rowName = rowTag.name
-        this.cellPrefix = rowTag.childPrefix
+        this.tags = cellTags(rowTag.childPrefix)
+        this.prefixed = rowTag.childPrefix !== ''
+        this.bodies = plan.cells.map(cell => cell.body === undefined ? undefined : prefixElements(cell.body, rowTag.childPrefix))
         this.columnKeys = new Array(this.width)
         for (const [key, slots] of plan.keySlots) {
             for (let position = 0; position < slots.length; position++) {
@@ -297,9 +301,13 @@ class AreaFill {
             const reference = columnName(template.column - 1) + rowNumber
             const given = template.column >= plan.firstColumn && template.column <= plan.lastColumn ? cells[template.column - plan.firstColumn] : undefined
             if (isKeep(given)) xml += this.templateCellXml(template, position, reference, index)
-            else xml += cellXml(reference, this.owner.styles.styleFor(template.style, given as GridCell), given as GridCell)
+            else xml += this.cellXml(reference, this.owner.styles.styleFor(template.style, given as GridCell), given as GridCell)
         }
-        return `${this.prefix}${rowNumber}${this.suffix}${prefixElements(xml, this.cellPrefix)}</${this.rowName}>`
+        return `${this.prefix}${rowNumber}${this.suffix}${xml}</${this.rowName}>`
+    }
+
+    private cellXml(reference: string, style: number, cell: GridCell): string {
+        return this.prefixed ? prefixedCellXml(reference, style, cell, this.tags) : cellXml(reference, style, cell)
     }
 
     private templateCellXml(template: TemplateRowCell, position: number, reference: string, index: number): string {
@@ -308,12 +316,12 @@ class AreaFill {
                 const text = shiftFormula(this.formulas[position] as CompiledFormula, index, 0)
                 const cell: GridCell = { value: null, formula: text }
                 if (template.arrayCell === true) cell.arrayRange = reference
-                return cellXml(reference, template.style, cell)
+                return this.cellXml(reference, template.style, cell)
             }
             case 'constant':
-                return `<c r="${reference}" s="${template.style}"${template.attributes}>${template.body}</c>`
+                return `${this.tags.c} r="${reference}" s="${template.style}"${template.attributes}>${this.bodies[position]}${this.tags.cEnd}`
             default:
-                return `<c r="${reference}" s="${template.style}"/>`
+                return `${this.tags.c} r="${reference}" s="${template.style}"/>`
         }
     }
 

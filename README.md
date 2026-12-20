@@ -1726,6 +1726,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Zip entries | 20,000 | fixed | `LIMIT` |
 | XML token | 1,048,576 characters | fixed | `LIMIT` |
 | XML nesting | 256 levels | fixed | `LIMIT` |
+| Namespace declarations of a template part | 1,024 in one element, 1,024 in scope together | fixed | `LIMIT` |
 | One row | 16,384 cells, 33,554,432 characters (64 MiB) | fixed | `LIMIT` |
 | Row queue | 1,048,576 cell slots (8 MiB), 4,194,304 characters | fixed (pause, not error) | The parser pauses. |
 | Shared formula masters | 65,536, 32 MiB | fixed | `LIMIT` |

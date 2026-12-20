@@ -3,6 +3,9 @@ import { XlsxReadError } from './xlsx-read-error'
 export const MAX_XML_TOKEN_CHARS = 1048576
 export const MAX_XML_DEPTH = 256
 const MAX_ATTRIBUTES = 1024
+/** The most namespace declarations that all open elements together can have. Excel files have fewer than 50. */
+export const MAX_NAMESPACE_BINDINGS = 1024
+const LINEAR_ATTRIBUTE_NAMES = 8
 const MAX_PREFIX_CHARS = 64
 
 export class XmlAttributes {
@@ -51,7 +54,7 @@ export const SPREADSHEET_MAIN_NAMESPACE = 'http://schemas.openxmlformats.org/spr
 interface NamespaceBinding {
     depth: number
     prefix: string
-    uri: string
+    isMain: boolean
 }
 
 export interface XmlScannerOptions {
@@ -112,6 +115,10 @@ export class XmlScanner {
     private rootSeen = false
     private readonly bindings: NamespaceBinding[] = []
     private readonly declared: NamespaceBinding[] = []
+    private readonly bound = new Map<string, boolean[]>()
+    private readonly mainPrefixes = new Set<string>()
+    private readonly seenNames: string[] = []
+    private seenSet: Set<string> | undefined
     private tag = ''
 
     constructor(private readonly handler: XmlHandler, private readonly partName: string, options: XmlScannerOptions = {}) {
@@ -132,30 +139,68 @@ export class XmlScanner {
      * It fails with `BAD_XML` when no prefix in scope is bound to the main namespace.
      */
     mainPrefix(qualified: string): string {
-        if (this.resolve('') === SPREADSHEET_MAIN_NAMESPACE) return ''
+        if (this.isMainBound('')) return ''
         const colon = qualified.indexOf(':')
         if (colon === -1) return ''
         const prefix = qualified.substring(0, colon)
-        if (this.resolve(prefix) === SPREADSHEET_MAIN_NAMESPACE) return prefix
-        const bindings = this.bindings
-        for (let index = bindings.length - 1; index >= 0; index--) {
-            const binding = bindings[index]
-            if (binding.prefix !== '' && binding.uri === SPREADSHEET_MAIN_NAMESPACE && this.resolve(binding.prefix) === binding.uri) return binding.prefix
-        }
+        if (this.isMainBound(prefix)) return prefix
+        for (const other of this.mainPrefixes) return other
         throw new XlsxReadError('BAD_XML', `${this.partName} has an element with a prefix that is not bound to the main namespace`)
     }
 
-    private resolve(prefix: string): string | undefined {
-        const bindings = this.bindings
-        for (let index = bindings.length - 1; index >= 0; index--) {
-            if (bindings[index].prefix === prefix) return bindings[index].uri
+    private isMainBound(prefix: string): boolean {
+        const stack = this.bound.get(prefix)
+        return stack !== undefined && stack[stack.length - 1]
+    }
+
+    private pushBinding(binding: NamespaceBinding): void {
+        this.bindings.push(binding)
+        let stack = this.bound.get(binding.prefix)
+        if (stack === undefined) {
+            stack = []
+            this.bound.set(binding.prefix, stack)
         }
-        return undefined
+        stack.push(binding.isMain)
+        if (binding.isMain) this.mainPrefixes.add(binding.prefix)
+        else this.mainPrefixes.delete(binding.prefix)
     }
 
     private dropBindings(depth: number): void {
         const bindings = this.bindings
-        while (bindings.length > 0 && bindings[bindings.length - 1].depth >= depth) bindings.pop()
+        while (bindings.length > 0 && bindings[bindings.length - 1].depth >= depth) {
+            const prefix = (bindings.pop() as NamespaceBinding).prefix
+            const stack = this.bound.get(prefix) as boolean[]
+            stack.pop()
+            if (stack.length === 0) {
+                this.bound.delete(prefix)
+                this.mainPrefixes.delete(prefix)
+            } else if (stack[stack.length - 1]) {
+                this.mainPrefixes.add(prefix)
+            } else {
+                this.mainPrefixes.delete(prefix)
+            }
+        }
+    }
+
+    private checkAttributeTwice(name: string): void {
+        const seen = this.seenNames
+        if (seen.length < LINEAR_ATTRIBUTE_NAMES) {
+            for (let index = 0; index < seen.length; index++) {
+                if (seen[index] === name) this.fail('an element has the same attribute twice')
+            }
+            seen.push(name)
+            return
+        }
+        let set = this.seenSet
+        if (set === undefined) {
+            set = new Set()
+            this.seenSet = set
+        }
+        if (set.size === 0) {
+            for (let index = 0; index < seen.length; index++) set.add(seen[index])
+        }
+        if (set.has(name)) this.fail('an element has the same attribute twice')
+        set.add(name)
     }
 
     get paused(): boolean {
@@ -407,6 +452,8 @@ export class XmlScanner {
             if (!validName || !isNameStart(buffer.charCodeAt(position + 1))) this.fail('an element or attribute name is not valid')
             if (this.depth === 0 && this.rootSeen) this.fail('the part has more than one root element')
             if (this.declared.length > 0) this.declared.length = 0
+            this.seenNames.length = 0
+            if (this.seenSet !== undefined && this.seenSet.size > 0) this.seenSet.clear()
             this.tag = qualified
         }
         const attributes = this.attributes
@@ -459,8 +506,14 @@ export class XmlScanner {
             if (quote !== 34 && quote !== 39) this.fail(`the attribute ${attributeName} has no quotes`)
             const close = buffer.indexOf(quote === 34 ? '"' : "'", index + 1)
             if (close === -1) return -1
-            if (this.strict && attributeName.startsWith('xmlns') && (attributeName.length === 5 || attributeName.charCodeAt(5) === 58)) {
-                this.declared.push({ depth: 0, prefix: attributeName.length === 5 ? '' : attributeName.substring(6), uri: this.decode(this.raw(buffer.substring(index + 1, close))) })
+            if (this.strict) {
+                this.checkAttributeTwice(attributeName)
+                if (attributeName.startsWith('xmlns') && (attributeName.length === 5 || attributeName.charCodeAt(5) === 58)) {
+                    if (this.declared.length >= MAX_ATTRIBUTES) {
+                        throw new XlsxReadError('LIMIT', `${this.partName} has an element with more than ${MAX_ATTRIBUTES} namespace declarations`)
+                    }
+                    this.declared.push({ depth: 0, prefix: attributeName.length === 5 ? '' : attributeName.substring(6), isMain: this.isMainUri(buffer.substring(index + 1, close)) })
+                }
             }
             if (!attributeName.startsWith('xmlns')) {
                 if (attributes.count >= MAX_ATTRIBUTES) this.fail(`the element ${name} has more than ${MAX_ATTRIBUTES} attributes`)
@@ -477,11 +530,19 @@ export class XmlScanner {
     private commitBindings(depth: number): void {
         const declared = this.declared
         if (declared.length === 0) return
+        if (this.bindings.length + declared.length > MAX_NAMESPACE_BINDINGS) {
+            throw new XlsxReadError('LIMIT', `${this.partName} has more than ${MAX_NAMESPACE_BINDINGS} namespace declarations in scope`)
+        }
         for (let index = 0; index < declared.length; index++) {
             declared[index].depth = depth
-            this.bindings.push(declared[index])
+            this.pushBinding(declared[index])
         }
         declared.length = 0
+    }
+
+    private isMainUri(raw: string): boolean {
+        if (raw === SPREADSHEET_MAIN_NAMESPACE) return true
+        return raw.indexOf('&') !== -1 && raw.length <= 8 * SPREADSHEET_MAIN_NAMESPACE.length && this.decode(this.raw(raw)) === SPREADSHEET_MAIN_NAMESPACE
     }
 
     private decode(text: string): string {

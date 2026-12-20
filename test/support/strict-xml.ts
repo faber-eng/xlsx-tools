@@ -3,7 +3,7 @@ import { strFromU8, unzipSync } from 'fflate'
 
 const NAME = /^[A-Za-z_:\u0080-\uffff][A-Za-z0-9_:.\-\u0080-\uffff]*$/
 
-/** A strict check of one XML text: names, end tags that name the open element, one root, and only white space, comments and processing instructions outside it. */
+/** A strict check of one XML text: names, end tags that name the open element, one root, no attribute twice in one element, and only white space, comments and processing instructions outside it. */
 export function strictXmlProblem(text: string): string | undefined {
     const stack: string[] = []
     let roots = 0
@@ -41,8 +41,11 @@ export function strictXmlProblem(text: string): string | undefined {
             const match = /^([^\s]*)((?:\s+[^\s=]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*$/.exec(body)
             if (match === null) return `start tag <${body}> is not valid`
             if (!NAME.test(match[1])) return `element name ${match[1]} is not valid`
+            const names = new Set<string>()
             for (const attribute of match[2].matchAll(/\s+([^\s=]+)\s*=/g)) {
                 if (!NAME.test(attribute[1])) return `attribute name ${attribute[1]} is not valid`
+                if (names.has(attribute[1])) return `attribute ${attribute[1]} is twice in one element`
+                names.add(attribute[1])
             }
             if (stack.length === 0 && ++roots > 1) return 'more than one root'
             if (!selfClosing) stack.push(match[1])

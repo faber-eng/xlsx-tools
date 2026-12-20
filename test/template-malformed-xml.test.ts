@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { openTemplate, readRows, XlsxReadError } from '../index'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { fullTemplate } from './support/build-template'
+import { fullTemplate, inline, MAIN_NS } from './support/build-template'
 import { ACCEPTED_SHEETS, FUZZ_SHEET, MALFORMED_CASES, singleSheetPackage } from './support/malformed-sheets'
 import { assertPackageStrict, strictXmlProblem } from './support/strict-xml'
 
@@ -82,4 +82,33 @@ test('a wrong end tag in any part that the template reads or rewrites is BAD_XML
         await assert.rejects(openTemplate(Buffer.from(zipSync(files))), (error: XlsxReadError) =>
             error.code === 'BAD_XML' && error.message === `${part} is not valid XML: an end tag does not name the open element`, part)
     }
+})
+
+const REPEATED_ATTRIBUTE = 'xl/worksheets/sheet1.xml is not valid XML: an element has the same attribute twice'
+
+test('an attribute twice in one element is BAD_XML at open', async () => {
+    const head = `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData>`
+    const row = (attributes: string, cellAttributes: string): string => `${head}<row ${attributes}><c ${cellAttributes} t="inlineStr"><is><t>{{m}}</t></is></c></row></sheetData></worksheet>`
+    const nine = Array.from({ length: 9 }, (_, index) => `a${index}="1"`).join(' ')
+    const cases: [string, string][] = [
+        ['row and cell with r twice', row('r="2" r="2"', 'r="A2" r="A2"')],
+        ['row with r twice', row('r="2" r="2"', 'r="A2"')],
+        ['cell with r twice', row('r="2"', 'r="A2" r="A2"')],
+        ['the same attribute with a different value', row('r="2" r="3"', 'r="A2"')],
+        ['the same prefixed attribute', row('r="2" x:y="1" x:y="2" xmlns:x="urn:x"', 'r="A2"')],
+        ['the same namespace declaration', `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}" xmlns="${MAIN_NS}"><sheetData><row r="1">${inline('A1', '{{m}}')}</row></sheetData></worksheet>`],
+        ['an attribute again after 9 other attributes', row(`${nine} a3="2"`, 'r="A2"')]
+    ]
+    for (const [label, sheet] of cases) {
+        await assert.rejects(openTemplate(singleSheetPackage(sheet)), (error: XlsxReadError) => error.code === 'BAD_XML' && error.message === REPEATED_ATTRIBUTE, label)
+    }
+    assert.notEqual(strictXmlProblem('<a r="1" r="2"/>'), undefined)
+    assert.notEqual(strictXmlProblem('<a xmlns:x="u" xmlns:x="v"/>'), undefined)
+    assert.equal(strictXmlProblem('<a r="1" x:r="2" xmlns:x="u"/>'), undefined)
+})
+
+test('many different attributes in one element are not repeated attributes', async () => {
+    const attributes = Array.from({ length: 40 }, (_, index) => `a${index}="1"`).join(' ')
+    const sheet = `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData><row r="1" ${attributes}>${inline('A1', '{{m}}')}</row></sheetData></worksheet>`
+    await fillAndRead(singleSheetPackage(sheet))
 })

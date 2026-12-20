@@ -9,7 +9,7 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
-## Unreleased
+## 0.28.3 (2026-12-20)
 
 ### Fixed
 
@@ -17,6 +17,10 @@ Each version has these sections when they apply:
 - A row without the `r` attribute after row 1,048,576 now gives `XlsxReadError` with the code `BAD_VALUE`. Before, the row got the number 1,048,577.
 - A table can have a `headerRowCount` or a `totalsRowCount` that is negative, is not a whole number, or is more than 1,048,576. When this table is the area, the open now gives `TemplateError` with the code `NO_AREA`. Before, the template opened with a wrong row.
 - The limit `maxUncompressedBytes` for the text of shared formulas now counts all sheets of the template together. Before, each sheet had its own count, so a template with many sheets could use many times the limit.
+
+### Docs
+
+- The README has a new section, "Template fill speed". It compares the template fill with `excelize`, `exceljs` and `xlsx-template` on the bench box, and it lists what each fill keeps.
 
 ## 0.28.2 (2026-12-20)
 

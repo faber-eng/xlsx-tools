@@ -148,3 +148,29 @@ test('an empty string keeps the template cell in writeRows and writeObjects, lik
         }
     }
 })
+
+test('an empty string with a formula or a link is not a keep', async () => {
+    const rows = `<row r="5">${inline('A5', '{{a}}')}${inline('B5', 'KEEP')}${inline('C5', 'KEEPC')}</row>`
+    const template = await openTemplate(workbook(rows, ''), { area: { sheet: 'Data', cell: 'A5' } })
+    try {
+        const sink = collect()
+        const writer = template.createWriter(sink.stream)
+        await writer.writeRows([{ cells: [{ value: 1 }, { value: '', formula: 'A5+1' }, { value: '', link: 'https://example.com' }] }])
+        await writer.end()
+        const files = unzipSync(sink.buffer())
+        const sheet = strFromU8(files['xl/worksheets/sheet1.xml'])
+        assert.doesNotMatch(sheet, /KEEP/)
+        assert.match(sheet, /<f>A5\+1<\/f>/)
+        assert.match(sheet, /<f>HYPERLINK\(&quot;https:\/\/example\.com&quot;/)
+    } finally {
+        await template.close()
+    }
+})
+
+test('a shared formula index that is not a whole number gives BAD_VALUE, and a shared formula without an index stays legal', async () => {
+    for (const si of ['1.5', '-2']) {
+        const rows = `<row r="5">${inline('A5', '{{a}}')}</row><row r="9"><c r="B9"><f t="shared" ref="B9:B10" si="${si}">A9*2</f></c></row>`
+        await assert.rejects(fillObjects(rows), (error: XlsxReadError) => error.code === 'BAD_VALUE' && error.message.includes(`"${si}"`), si)
+    }
+    await fillObjects(`<row r="5">${inline('A5', '{{a}}')}</row><row r="9"><c r="B9"><f t="shared" ref="B9:B10">A9*2</f></c></row>`)
+})

@@ -186,7 +186,7 @@ export class SheetFill implements XmlRewriteHandler {
         let row = this.lastRow + 1
         if (given !== undefined) {
             row = Number(given)
-            if (!Number.isInteger(row) || row < 1 || row > MAX_ROW) throw new XlsxReadError('BAD_VALUE', `${options.sheetName} has a row with the number "${given}"`)
+            if (!Number.isInteger(row) || row < 1 || row > MAX_ROW) throw new XlsxReadError('BAD_VALUE', `The sheet "${options.sheetName}" has a row with the number "${given}".`)
         }
         this.lastRow = row
         this.row = row
@@ -261,7 +261,7 @@ export class SheetFill implements XmlRewriteHandler {
         const row = this.row
         const column = this.cellColumn
         const index = type === 'shared' ? Number(attributes.get('si') ?? -1) : -1
-        if (type === 'shared' && (!Number.isInteger(index) || index < -1)) throw new XlsxReadError('BAD_VALUE', `The sheet "${this.options.sheetName}" has a shared formula with the index "${attributes.get('si')}"`)
+        if (type === 'shared' && (!Number.isInteger(index) || index < -1)) throw new XlsxReadError('BAD_VALUE', `The sheet "${this.options.sheetName}" has a shared formula with the index "${attributes.get('si')}".`)
         const ref = attributes.get('ref')
         if (type === 'shared') {
             edit.removeAttribute('t')

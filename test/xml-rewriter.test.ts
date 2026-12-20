@@ -425,6 +425,75 @@ test('a self-closing tag with an attribute edit still waits for its close, with 
     }
 })
 
+test('pauseBefore with setAttribute and removeAttribute writes the tag with the new attributes after the resume', () => {
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) {
+            if (name === 'e') { edit.setAttribute('a', '2'); edit.removeAttribute('b'); edit.pauseBefore() }
+            if (name === 's') { edit.setAttribute('k', '9'); edit.pauseBefore() }
+        }
+    }
+    const xml = '<w><a/><e a="1" b="x"><t/></e><s k="1"/><z/></w>'
+    for (const size of [1, 2, 3, 7, 1 << 20]) {
+        let count = 0
+        const output = pausedRun(xml, handler, size, () => `<p${++count}/>`)
+        assert.equal(output, '<w><a/><p1/><e a="2"><t/></e><p2/><s k="9"/><z/></w>', `size ${size}`)
+    }
+})
+
+test('pauseBefore on two tags in a row pauses two times', () => {
+    const handler: XmlRewriteHandler = { open(name, _attributes, edit) { if (name === 'a' || name === 'b') edit.pauseBefore() } }
+    for (const size of [1, 2, 3, 7, 1 << 20]) {
+        let count = 0
+        const output = pausedRun('<w><a/><b x="1"/></w>', handler, size, () => `<p${++count}/>`)
+        assert.equal(output, '<w><p1/><a/><p2/><b x="1"/></w>', `size ${size}`)
+    }
+})
+
+test('pauseBefore with drop drops the element after the resume', () => {
+    const handler: XmlRewriteHandler = { open(name, _attributes, edit) { if (name === 'e') { edit.pauseBefore(); edit.drop() } } }
+    for (const size of [1, 2, 3, 7, 1 << 20]) {
+        const output = pausedRun('<w><a/><e k="1"><t/></e><z/></w>', handler, size, () => '<p/>')
+        assert.equal(output, '<w><a/><p/><z/></w>', `size ${size}`)
+    }
+})
+
+test('pauseBefore with an edit that it cannot do refuses with a clear error', () => {
+    const refused: [string, (edit: XmlTagEdit) => void][] = [
+        ['insertBefore', edit => edit.insertBefore('<in/>')],
+        ['insertAfter', edit => edit.insertAfter('<in/>')],
+        ['replaceContent', edit => edit.replaceContent('x')],
+        ['transformContent', edit => edit.transformContent(text => text)],
+        ['holdForChild', edit => edit.holdForChild()],
+        ['keepHeld', edit => edit.keepHeld()],
+        ['dropHeld', edit => edit.dropHeld()]
+    ]
+    for (const [label, apply] of refused) {
+        const handler: XmlRewriteHandler = { open(name, _attributes, edit) { if (name === 'e') { edit.setAttribute('a', '2'); apply(edit); edit.pauseBefore() } } }
+        for (const size of [1, 7, 1 << 20]) {
+            assert.throws(() => pausedRun('<w><a/><e a="1">t</e></w>', handler, size, () => '<p/>'), new Error(`pauseBefore does not work with ${label} on a start tag`), `${label} size ${size}`)
+        }
+    }
+})
+
+test('pauseBefore in an end tag with insertBefore or insertAfter refuses with a clear error', () => {
+    for (const label of ['insertBefore', 'insertAfter'] as const) {
+        const handler: XmlRewriteHandler = { close(name, edit) { if (name === 'e') { edit[label]('<in/>'); edit.pauseBefore() } } }
+        for (const size of [1, 7, 1 << 20]) {
+            assert.throws(() => pausedRun('<w><e>t</e></w>', handler, size, () => '<p/>'), new Error(`pauseBefore does not work with ${label} on an end tag`), `${label} size ${size}`)
+        }
+    }
+})
+
+test('pauseBefore with an attribute edit on a self-closing tag refuses insertBefore in its end event', () => {
+    const handler: XmlRewriteHandler = {
+        open(name, _attributes, edit) { if (name === 'e') { edit.setAttribute('a', '2'); edit.pauseBefore() } },
+        close(name, edit) { if (name === 'e') edit.insertBefore('<in/>') }
+    }
+    for (const size of [1, 7, 1 << 20]) {
+        assert.throws(() => pausedRun('<w><a/><e a="1"/><z/></w>', handler, size, () => '<p/>'), /insertBefore in the end event of a self-closing tag/, `size ${size}`)
+    }
+})
+
 const HELD_XML = '<r><c r="A1" t="str" s="1"> <f>x</f><v>1</v></c><c r="B1" t="str"><v>keep</v></c><c r="C1" t="b"/><c r="D1" t="e"></c></r>'
 
 function heldHandler(): XmlRewriteHandler {

@@ -1,3 +1,4 @@
+import { ExpandedBudget } from './shared-formula-table'
 import { MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength } from './formula-references'
 import { SharedFormulaTable } from './shared-formula-table'
 import { MAX_PLACEHOLDER_STRINGS, MAX_TEMPLATE_ROW_CHARS, MarkerCell, PLACEHOLDER_PATTERN, SharedMasterCell } from './template-plan'
@@ -30,6 +31,8 @@ export interface SheetScanOptions {
     check: ((text: string, where: string, rule: boolean) => boolean) | undefined
     /** The most characters that the unsharing of shared formulas may add to this sheet. */
     maxExpandedChars: number
+    /** Counts the expanded characters of all sheets of one pass. Without it, each sheet has its own count. */
+    expandedBudget?: ExpandedBudget
     /** The area rows of this sheet in ascending order. Set only for the scan of a sheet that has areas and needs the template rows. */
     areaRows: number[] | undefined
 }
@@ -100,6 +103,7 @@ export class WorksheetScan implements XmlHandler {
     private lastSeen = 0
     private inSheetData = false
     private inInline = false
+    private inRow = false
     private phonetic = 0
     private inCell = false
     private row = 0
@@ -120,7 +124,7 @@ export class WorksheetScan implements XmlHandler {
     private ruleRange = ''
 
     constructor(private readonly options: SheetScanOptions) {
-        this.shared = new SharedFormulaTable(options.maxExpandedChars, options.sheetName)
+        this.shared = new SharedFormulaTable(options.maxExpandedChars, options.sheetName, options.expandedBudget)
         this.areaRows = options.areaRows ?? []
         this.detail = options.areaRows !== undefined
         for (let index = 0; index < this.areaRows.length; index++) {
@@ -134,7 +138,7 @@ export class WorksheetScan implements XmlHandler {
             return
         }
         switch (name) {
-            case 'row': this.openRow(attributes); break
+            case 'row': this.inRow = true; this.openRow(attributes); break
             case 'c': this.openCell(attributes); break
             case 'v':
                 if (this.inCell) {
@@ -162,6 +166,7 @@ export class WorksheetScan implements XmlHandler {
         if (this.inSheetData) {
             switch (name) {
                 case 'sheetData': this.inSheetData = false; this.finishRows(); break
+                case 'row': this.inRow = false; break
                 case 'c': this.closeCell(); break
                 case 'v': this.endText('v'); break
                 case 't': this.endText('is'); break
@@ -407,6 +412,7 @@ export class WorksheetScan implements XmlHandler {
         }
         const marker = this.markerOf()
         if (marker !== undefined) {
+            if (!this.inRow) throw new XlsxReadError('BAD_XML', `${options.partName} has a cell with a {{key}} text outside a row`)
             if (++options.markerBudget.used > MAX_PLACEHOLDER_STRINGS) {
                 throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_PLACEHOLDER_STRINGS} cells with a {{key}} text`)
             }

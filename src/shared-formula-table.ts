@@ -11,6 +11,11 @@ interface Master {
     bytes: number
 }
 
+/** The expanded characters that one pass over the sheets has used. */
+export interface ExpandedBudget {
+    used: number
+}
+
 /**
  * The masters of the shared formulas of one sheet, so that a cell that only has `si` can get its own formula text.
  * It follows the limits of the reader: 65,536 masters and 32 MiB at one time. A master leaves the table after the last row of its `ref`.
@@ -20,9 +25,11 @@ export class SharedFormulaTable {
     private readonly evictions = new Map<number, number[]>()
     private bytes = 0
     private evictedUpTo = 0
-    private expandedChars = 0
+    private readonly expanded: ExpandedBudget
 
-    constructor(private readonly maxExpandedChars = Infinity, private readonly sheetName = '') {}
+    constructor(private readonly maxExpandedChars = Infinity, private readonly sheetName = '', budget?: ExpandedBudget) {
+        this.expanded = budget ?? { used: 0 }
+    }
 
     register(index: number, row: number, column: number, text: string, ref: string | undefined): void {
         const compiled = compileFormula(text)
@@ -52,10 +59,10 @@ export class SharedFormulaTable {
         const master = this.masters.get(index)
         if (master === undefined) return undefined
         const text = shiftFormula(master.compiled, row - master.row, column - master.column)
-        this.expandedChars += text.length
-        if (this.expandedChars > this.maxExpandedChars) {
+        this.expanded.used += text.length
+        if (this.expanded.used > this.maxExpandedChars) {
             throw new XlsxReadError('LIMIT',
-                `The shared formulas of the sheet "${this.sheetName}" expand to more than ${this.maxExpandedChars.toLocaleString('en-US')} characters. This is the maxUncompressedBytes limit for the text that the library adds when it gives each cell its own formula.`)
+                `The shared formulas of the sheets expand to more than ${this.maxExpandedChars.toLocaleString('en-US')} characters. The count passed the limit in the sheet "${this.sheetName}". This is the maxUncompressedBytes limit for the text that the library adds when it gives each cell its own formula.`)
         }
         if (text.length > MAX_FORMULA_CHARS) {
             throw new XlsxReadError('LIMIT', `A shared formula is longer than ${MAX_FORMULA_CHARS} characters at row ${row}`)

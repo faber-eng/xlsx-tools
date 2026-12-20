@@ -1,4 +1,5 @@
 import { StringDecoder } from 'string_decoder'
+import { MAX_ROW } from './formula-references'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS } from './read-styles'
 import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
 import { MAX_NAME_FORMULA_CHARS, MAX_PLACEHOLDER_STRINGS, MAX_RAW_XF_CHARS, MAX_TEMPLATE_CELLXFS, PLACEHOLDER_PATTERN, RawXf } from './template-plan'
@@ -160,6 +161,12 @@ function escapeAttribute(value: string): string {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
 }
 
+function tableRowCount(value: string | undefined, fallback: number): number {
+    if (value === undefined) return fallback
+    const number = Number(value)
+    return Number.isInteger(number) && number >= 0 && number <= MAX_ROW ? number : -1
+}
+
 export class TableScan implements XmlHandler {
     wantsText = false
     name = ''
@@ -167,6 +174,7 @@ export class TableScan implements XmlHandler {
     ref = ''
     headerRowCount = 1
     totalsRowCount = 0
+    badRowCounts = false
     tableType = ''
     readonly columns: string[] = []
 
@@ -175,8 +183,9 @@ export class TableScan implements XmlHandler {
             this.name = attributes.get('name') ?? ''
             this.displayName = attributes.get('displayName') ?? this.name
             this.ref = attributes.get('ref') ?? ''
-            this.headerRowCount = Number(attributes.get('headerRowCount') ?? 1)
-            this.totalsRowCount = Number(attributes.get('totalsRowCount') ?? 0)
+            this.headerRowCount = tableRowCount(attributes.get('headerRowCount'), 1)
+            this.totalsRowCount = tableRowCount(attributes.get('totalsRowCount'), 0)
+            this.badRowCounts = this.headerRowCount < 0 || this.totalsRowCount < 0
             this.tableType = attributes.get('tableType') ?? ''
         } else if (name === 'tableColumn') {
             if (this.columns.length >= 16384) throw new XlsxReadError('LIMIT', 'A table has more than 16384 columns')

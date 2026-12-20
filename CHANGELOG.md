@@ -9,6 +9,19 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.28.3 (2026-12-20)
+
+### Fixed
+
+- A cell with a `{{key}}` text outside a `row` element now gives `XlsxReadError` with the code `BAD_XML` when you open the template. Before, the open passed and the plan gave a different error.
+- A row without the `r` attribute after row 1,048,576 now gives `XlsxReadError` with the code `BAD_VALUE`. Before, the row got the number 1,048,577.
+- A table can have a `headerRowCount` or a `totalsRowCount` that is negative, is not a whole number, or is more than 1,048,576. When this table is the area, the open now gives `TemplateError` with the code `NO_AREA`. Before, the template opened with a wrong row.
+- The limit `maxUncompressedBytes` for the text of shared formulas now counts all sheets of the template together. Before, each sheet had its own count, so a template with many sheets could use many times the limit. The message of the `LIMIT` error now says that the count is for all sheets, and it names the sheet where the count passed the limit.
+
+### Docs
+
+- The README has a new section, "Template fill speed". It compares the template fill with three other libraries on the bench box, and it lists what each fill keeps.
+
 ## 0.28.2 (2026-12-20)
 
 ### Fixed

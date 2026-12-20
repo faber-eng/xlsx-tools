@@ -152,6 +152,12 @@ export class XmlScanner {
         throw new XlsxReadError('BAD_XML', `${this.partName} has an element with a prefix that is not bound to the main namespace`)
     }
 
+    /** In `strict` mode, valid inside `open`: true when the element itself is in the SpreadsheetML main namespace. */
+    get inMainNamespace(): boolean {
+        const colon = this.tag.indexOf(':')
+        return this.isMainBound(colon === -1 ? '' : this.tag.substring(0, colon))
+    }
+
     private isMainBound(prefix: string): boolean {
         const stack = this.bound.get(prefix)
         return stack !== undefined && stack[stack.length - 1]

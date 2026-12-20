@@ -130,3 +130,21 @@ async function fillTemplateSheet(source: Buffer, spanned: boolean): Promise<stri
         await template.close()
     }
 }
+
+test('an empty string keeps the template cell in writeRows and writeObjects, like null', async () => {
+    const rows = `<row r="5">${inline('A5', '{{a}}')}${inline('B5', 'KEEP')}<c r="C5"><f>A5*2</f></c></row>`
+    for (const given of ['', null]) {
+        const template = await openTemplate(workbook(rows, ''), { area: { sheet: 'Data', cell: 'A5' } })
+        try {
+            const sink = collect()
+            const writer = template.createWriter(sink.stream)
+            await writer.writeRows([{ cells: [{ value: 1 }, { value: given }, { value: given }] }])
+            await writer.end()
+            const sheet = strFromU8(unzipSync(sink.buffer())['xl/worksheets/sheet1.xml'])
+            assert.match(sheet, /KEEP/, `value ${JSON.stringify(given)} keeps B5`)
+            assert.match(sheet, /<f>A5\*2<\/f>/, `value ${JSON.stringify(given)} keeps the formula of C5`)
+        } finally {
+            await template.close()
+        }
+    }
+})

@@ -322,7 +322,7 @@ class AreaFill {
         for (let index = 0; index < cells.length; index++) {
             const cell = cells[index]
             if (cell.image !== undefined || cell.value instanceof ImageValue) throw new Error('Pictures in the rows of a template are not supported yet.')
-            if ((cell.value === null || cell.value === undefined) && cell.formula === undefined && cell.link === undefined) {
+            if ((cell.value === null || cell.value === undefined || cell.value === '') && cell.formula === undefined && cell.link === undefined) {
                 if (copy === undefined) copy = cells.slice()
                 copy[index] = { ...cell, value: KEEP, type: 'text' }
             }

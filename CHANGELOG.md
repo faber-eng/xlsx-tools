@@ -16,6 +16,7 @@ Each version has these sections when they apply:
 - A fill that adds merged cells (`colspan` or `rowspan`) to a sheet with no `mergeCells` element did not move the references of the first element after the data. This is a `conditionalFormatting`, a `dataValidations`, a `hyperlinks`, a `rowBreaks` or a similar element. The range kept the old rows, or the formula moved and the range did not. The output had no error. The library now writes the `mergeCells` element and then moves the references of that element in the same way as without merges.
 - A row number in the sheet XML that is not a whole number from 1 to 1,048,576 now gives `XlsxReadError` with the code `BAD_VALUE`. A shared formula index that is not a whole number gives the same error.
 - A row with more than 16,384 cells now gives `XlsxReadError` with the code `LIMIT`.
+- In `writeRows`, `writeChunk` and `writeObjects`, an empty string `''` now keeps the cell of the template, as the README of 0.28.1 says. Before, it cleared the cell and its formula. `null` and `undefined` keep the cell as before.
 
 ## 0.28.1 (2026-12-20)
 

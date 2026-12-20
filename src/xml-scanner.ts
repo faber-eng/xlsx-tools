@@ -74,13 +74,17 @@ function isNameChar(code: number): boolean {
     return isNameStart(code) || (code >= 48 && code <= 57) || code === 45 || code === 46
 }
 
+function isLocalStart(code: number): boolean {
+    return code !== 58 && isNameStart(code)
+}
+
 function isXmlName(name: string): boolean {
     if (name.length === 0 || !isNameStart(name.charCodeAt(0)) || name.charCodeAt(0) === 58) return false
     let colons = 0
     for (let index = 1; index < name.length; index++) {
         const code = name.charCodeAt(index)
         if (!isNameChar(code)) return false
-        if (code === 58 && (++colons > 1 || index === name.length - 1)) return false
+        if (code === 58 && (++colons > 1 || !isLocalStart(name.charCodeAt(index + 1)))) return false
     }
     return true
 }
@@ -453,7 +457,7 @@ export class XmlScanner {
             const code = buffer.charCodeAt(index)
             if (code === 62 || code === 47 || isSpace(code)) break
             if (!isNameChar(code)) validName = false
-            else if (code === 58) colons++
+            else if (code === 58 && (++colons > 1 || !isLocalStart(buffer.charCodeAt(index + 1)))) validName = false
             index++
         }
         if (buffer.charCodeAt(index - 1) === 58 || colons > 1) validName = false

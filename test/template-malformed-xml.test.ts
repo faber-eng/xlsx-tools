@@ -143,7 +143,15 @@ const NAME_MATRIX: [string, string, string | undefined][] = [
     ['unbound attribute prefix', '<a q:b="1"/>', WORKBOOK_UNBOUND],
     ['xmlnsfoo:bar attribute, prefix not bound', '<a xmlnsfoo:bar="1"/>', WORKBOOK_UNBOUND],
     ['xmlnsx:y attribute, prefix not bound', '<a xmlnsx:y="1"/>', WORKBOOK_UNBOUND],
-    ['xmlnsfoo:bar attribute, prefix bound', '<a xmlns:xmlnsfoo="u" xmlnsfoo:bar="1"/>', undefined]
+    ['xmlnsfoo:bar attribute, prefix bound', '<a xmlns:xmlnsfoo="u" xmlnsfoo:bar="1"/>', undefined],
+    ['q:1b element', '<q:1b xmlns:q="u"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['q:-b element', '<q:-b xmlns:q="u"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['q:.b element', '<q:.b xmlns:q="u"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['q:1b attribute', '<a xmlns:q="u" q:1b="1"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['q:-b attribute', '<a xmlns:q="u" q:-b="1"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['q:.b attribute', '<a xmlns:q="u" q:.b="1"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['q:1a end tag', '<q:a xmlns:q="u"></q:1a>', 'xl/workbook.xml is not valid XML: an end tag does not name the open element'],
+    ['q1:b element', '<q1:b xmlns:q1="u" q1:c-1.d="1"/>', undefined]
 ]
 
 test('names that are not a QName are BAD_XML and the others open, in the workbook of a template', async () => {
@@ -162,7 +170,7 @@ test('names that are not a QName are BAD_XML and the others open, in the workboo
 
 test('the strict checker refuses names that are not a QName', () => {
     for (const text of ['<a:/>', '<:a/>', '<a:b:c/>', '<a b:="1"/>', '<a :b="1"/>', '<a xmlns:="u"/>']) assert.notEqual(strictXmlProblem(text), undefined, text)
-    for (const text of ['<a q:b="1"/>', '<q:a/>', '<a xmlnsfoo:bar="1"/>']) assert.notEqual(strictXmlProblem(text), undefined, text)
+    for (const text of ['<a q:b="1"/>', '<q:a/>', '<a xmlnsfoo:bar="1"/>', '<q:1b xmlns:q="u"/>', '<a xmlns:q="u" q:-b="1"/>']) assert.notEqual(strictXmlProblem(text), undefined, text)
     for (const text of ['<r xmlns:q="u"><q:a q:b="1"/></r>', '<a:b xmlns:a="u" a:c="1"/>', '<é:a-1.b xmlns:é="u"/>']) assert.equal(strictXmlProblem(text), undefined, text)
 })
 

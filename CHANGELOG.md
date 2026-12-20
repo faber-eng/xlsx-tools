@@ -9,6 +9,12 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.28.6 (2026-12-21)
+
+### Fixed
+
+- A template part with a name such as `q:1b`, `q:-b` or `q:.b` opened. After the colon, the name started with a character that cannot start a name. The fill copied the name into a file that a strict XML parser refuses. Now the open gives `XlsxReadError` with the code `BAD_XML` and the message `<part> is not valid XML: an element or attribute name is not valid`. The part after the colon must start with a letter, `_` or a character above U+007F, the same rule as the Go port. The readers do not change.
+
 ## 0.28.5 (2026-12-21)
 
 ### Fixed

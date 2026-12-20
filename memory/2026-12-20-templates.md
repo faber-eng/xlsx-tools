@@ -95,3 +95,11 @@ The hostile template tests check the live heap after a forced collection and the
 - `PLACEHOLDER_PATTERN` has a look-ahead and a look-behind for `\s`. Every scan uses this one pattern (the shared strings, the inline strings and the text results), so all places agree.
 - A space inside the key is fine. `{{first name}}` is a marker.
 - The message for a zip entry name that is not valid UTF-8 shows `substring(0, 80)` of the name, as the Go port does. A cut can split a surrogate pair. `JSON.stringify` then shows the lone half as `\ud83d`.
+
+## Decisions of 0.28.2
+
+- When the fill adds merges and the sheet has no `mergeCells`, the first element after the data gets the new `mergeCells` before it and its own edit as well. Before, the early `return` skipped the edit. The probe was a `conditionalFormatting` that had the old `sqref` and the new formula.
+- `XmlTagEdit.pauseBefore` now accepts attribute edits. The rewriter keeps the changed tag and writes it at `resume`. A transform or a replace of the same tag is not allowed.
+- `SheetFill` checks the row number (1 to 1,048,576, `BAD_VALUE`), the shared formula index (`BAD_VALUE`) and the cell count of a row (16,384, `LIMIT`). The marker key `row * 16385 + column` needs the last limit.
+- Open: a test with a file that Excel saved, with a conditional format below the area. The tests use hand-built XML.
+

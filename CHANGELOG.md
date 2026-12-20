@@ -9,6 +9,14 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## Unreleased
+
+### Fixed
+
+- A fill that adds merged cells (`colspan` or `rowspan`) to a sheet with no `mergeCells` element did not move the references of the first element after the data. This is a `conditionalFormatting`, a `dataValidations`, a `hyperlinks`, a `rowBreaks` or a similar element. The range kept the old rows, or the formula moved and the range did not. The output had no error. The library now writes the `mergeCells` element and then moves the references of that element in the same way as without merges.
+- A row number in the sheet XML that is not a whole number from 1 to 1,048,576 now gives `XlsxReadError` with the code `BAD_VALUE`. A shared formula index that is not a whole number gives the same error.
+- A row with more than 16,384 cells now gives `XlsxReadError` with the code `LIMIT`.
+
 ## 0.28.1 (2026-12-20)
 
 ### Fixed

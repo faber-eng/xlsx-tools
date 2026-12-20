@@ -1,4 +1,4 @@
-import { StringDecoder } from 'string_decoder'
+import { StrictUtf8Decoder } from './strict-utf8'
 import { MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, RowInsertPlan, checkFormulaLength } from './formula-references'
 import { SharedFormulaTable } from './shared-formula-table'
 import { MarkerCell, SharedMasterCell } from './template-plan'
@@ -483,13 +483,14 @@ export interface TextOutput {
  */
 export class SheetRun {
     private readonly rewriter: XmlRewriter
-    private readonly decoder = new StringDecoder('utf8')
+    private readonly decoder: StrictUtf8Decoder
     private readonly iterator: AsyncGenerator<Buffer, void, undefined>
     private finished = false
     /** The start tag of the area row that the last `advance` reached. */
     rowTag: RowTagParts = { prefix: '<row r="', suffix: '">', name: 'row', childPrefix: '' }
 
     constructor(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, private readonly handler: SheetFill, private readonly out: TextOutput) {
+        this.decoder = new StrictUtf8Decoder(entry.name)
         this.rewriter = new XmlRewriter(handler, entry.name, undefined, true)
         handler.rewriter = this.rewriter
         this.iterator = archive.chunks(entry, registry)
@@ -511,16 +512,14 @@ export class SheetRun {
                 continue
             }
             if (this.finished) return 'done'
+            this.decoder.throwIfProblem()
             const next = await this.iterator.next()
             if (next.done === true) break
             rewriter.write(this.decoder.write(next.value))
             await this.flush(false)
         }
-        const rest = this.decoder.end()
-        if (rest.length > 0) {
-            rewriter.write(rest)
-            if (rewriter.paused) return this.advance()
-        }
+        this.decoder.end()
+        this.decoder.throwIfProblem()
         rewriter.end()
         this.finished = true
         await this.flush(true)

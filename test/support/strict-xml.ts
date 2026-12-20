@@ -72,11 +72,26 @@ function endOfStartTag(text: string, from: number): number {
     return -1
 }
 
+const FORBIDDEN_XML_CHARACTER = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/
+
+/** Rule f: the bytes of an output part are valid UTF-8, and the text has no character that XML 1.0 does not allow. */
+export function utf8Problem(content: Uint8Array): string | undefined {
+    let text: string
+    try {
+        text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content)
+    } catch {
+        return 'bytes that are not UTF-8'
+    }
+    const found = FORBIDDEN_XML_CHARACTER.exec(text)
+    return found === null ? undefined : `the character U+${found[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')} that XML does not allow`
+}
+
 /** Checks each XML part of a package with the strict check. */
 export function assertPackageStrict(output: Uint8Array): void {
     const files = unzipSync(output)
     for (const name of Object.keys(files)) {
         if (!/\.(xml|rels)$/.test(name)) continue
+        assert.equal(utf8Problem(files[name]), undefined, `${name} has a problem with its characters`)
         assert.equal(strictXmlProblem(strFromU8(files[name])), undefined, `${name} is not well formed`)
     }
 }

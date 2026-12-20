@@ -1,4 +1,5 @@
 import { StringDecoder } from 'string_decoder'
+import { StrictUtf8Decoder } from './strict-utf8'
 import { escapeXml } from './xml'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlScanner } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
@@ -627,7 +628,7 @@ export class XmlRewriter {
 
 /**
  * Rewrites an XML part from a stream of UTF-8 bytes. `write` gets the output in pieces of about 64 KiB and the rewriter waits for it,
- * so a slow output slows the read. Bytes that are not valid UTF-8 become U+FFFD.
+ * so a slow output slows the read. A strict rewriter refuses bytes that are not UTF-8 and characters that XML does not allow. Another rewriter turns bytes that are not UTF-8 into U+FFFD.
  */
 export async function rewriteXml(
     chunks: AsyncIterable<Uint8Array>,
@@ -638,7 +639,7 @@ export async function rewriteXml(
     strict = false
 ): Promise<void> {
     const rewriter = new XmlRewriter(handler, partName, maxHeldChars, strict)
-    const decoder = new StringDecoder('utf8')
+    const decoder = strict ? new StrictUtf8Decoder(partName) : new StringDecoder('utf8')
     const flush = async (force: boolean): Promise<void> => {
         if (rewriter.outputLength >= XML_OUTPUT_BUFFER_CHARS || (force && rewriter.outputLength > 0)) {
             await write(Buffer.from(rewriter.takeOutput(), 'utf8'))
@@ -654,12 +655,14 @@ export async function rewriteXml(
     for await (const chunk of chunks) {
         rewriter.write(decoder.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)))
         await drain()
+        if (decoder instanceof StrictUtf8Decoder) decoder.throwIfProblem()
     }
     const rest = decoder.end()
     if (rest.length > 0) {
         rewriter.write(rest)
         await drain()
     }
+    if (decoder instanceof StrictUtf8Decoder) decoder.throwIfProblem()
     rewriter.end()
     await flush(true)
 }

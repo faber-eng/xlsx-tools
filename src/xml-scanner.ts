@@ -525,6 +525,9 @@ export class XmlScanner {
                         throw new XlsxReadError('LIMIT', `${this.partName} has an element with more than ${MAX_ATTRIBUTES} namespace declarations`)
                     }
                     this.declared.push({ depth: 0, prefix: attributeName.length === 5 ? '' : attributeName.substring(6), isMain: this.isMainUri(buffer.substring(index + 1, close)) })
+                } else {
+                    const colon = attributeName.indexOf(':')
+                    if (colon !== -1) this.attributePrefixes.push(attributeName.substring(0, colon))
                 }
             }
             if (!attributeName.startsWith('xmlns')) {
@@ -532,7 +535,6 @@ export class XmlScanner {
                 const colon = attributeName.indexOf(':')
                 attributes.names[attributes.count] = colon === -1 ? attributeName : attributeName.substring(colon + 1)
                 attributes.prefixed[attributes.count] = colon !== -1
-                if (colon !== -1 && this.strict) this.attributePrefixes.push(attributeName.substring(0, colon))
                 attributes.values[attributes.count] = this.decode(this.raw(buffer.substring(index + 1, close)))
                 attributes.count++
             }

@@ -52,7 +52,7 @@ export function strictXmlProblem(text: string): string | undefined {
                 if (attribute[1].startsWith('xmlns:')) declared.push(attribute[1].substring(6))
             }
             const bound = (prefix: string): boolean => prefix === 'xml' || declared.includes(prefix) || scopes.some(scope => scope.includes(prefix))
-            const used = [match[1], ...[...names].filter(name => !name.startsWith('xmlns'))]
+            const used = [match[1], ...[...names].filter(name => name !== 'xmlns' && !name.startsWith('xmlns:'))]
             for (const name of used) {
                 const colon = name.indexOf(':')
                 if (colon !== -1 && !bound(name.substring(0, colon))) return `the prefix of ${name} is not bound`

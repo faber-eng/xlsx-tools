@@ -1978,6 +1978,36 @@ The memory test writes 200,000 rows with 20,000 pictures with a heap limit of 48
 
 The charts add no time and no memory that the run can measure. A test with 1,000,000 rows and 4 charts runs with a 48 MB heap.
 
+### Template fill speed
+
+This run compares the template fill with other libraries that can fill an existing file. It ran on the bench box on 2026-12-20 with version 0.28.2: Docker, 1 CPU, 2 GB of memory, no swap, the median of 5 rounds. This library ran on Node.js 26. `excelize` is a Go program.
+
+The template has a header row, one data row with formulas and a totals row with `SUM` below the data. It also has a date format, a table and a chart. Each cell shows the wall time, the CPU time and the peak RSS of the process. The wall time does not include the start of Node.js or of the Go program. The CPU time and the RSS include the whole process.
+
+| Rows | `writeRows` | `writeObjects` | `excelize` 2.11.1 (Go) | `exceljs` 4.4.0 | `xlsx-template` 1.4.7 |
+|---|---|---|---|---|---|
+| 10,000 | 0.46 s / 0.67 s / 85 MB | 0.48 s / 0.69 s / 87 MB | 0.37 s / 0.39 s / 66 MB | 1.35 s / 2.08 s / 164 MB | 1.43 s / 1.61 s / 152 MB |
+| 100,000 | 1.78 s / 2.11 s / 117 MB | 1.84 s / 2.01 s / 116 MB | 3.40 s / 3.44 s / 550 MB | 8.93 s / 9.35 s / 637 MB | 10.18 s / 10.42 s / 668 MB |
+| 1,000,000 | 14.39 s / 14.12 s / 121 MB | 14.09 s / 14.20 s / 125 MB | out of memory | out of memory | out of memory |
+
+What the results show:
+
+- At 100,000 rows, this library uses 1.6 times less CPU time than `excelize` and 4.4 times less than `exceljs`. Its peak RSS is about one fifth.
+- Only this library completes 1,000,000 rows in 2 GB with these fills. The other libraries ran out of memory in 5 of 5 rounds.
+- The peak RSS stays almost flat from 100,000 to 1,000,000 rows: 117 to 121 MB with `writeRows`, 116 to 125 MB with `writeObjects`.
+- At 10,000 rows, `excelize` uses less CPU time (0.39 s against 0.67 s) and less memory (66 MB against 85 MB). Most of the difference is the start of Node.js and the load of the modules. A Go program starts with almost no cost.
+
+What each fill keeps, with the documented APIs that the run used:
+
+| Library | Keeps | Breaks |
+|---|---|---|
+| This library | the values, the formulas of each row, the totals range, the styles and the date format, the table range, the chart series | nothing |
+| `excelize` | the values, the formulas, the totals range, the styles, the table (dropped and added again) | the chart range does not grow. `excelize` has no API to change the range of an existing chart. |
+| `exceljs` | the values, the formulas, the totals range, the styles | the table range does not grow. The chart is gone, because `exceljs` drops charts when it reads a file. |
+| `xlsx-template` | the values, the table range | formulas only on the first row, the totals do not grow, no styles on the new rows, the chart range does not grow |
+
+The fills: `exceljs` used `duplicateRow` in chunks of 10,000 rows. `excelize` used `InsertRows`, `SetSheetRow`, one `SetCellStyle` for each column and one shared formula. The `excelize` stream writer cannot keep a template. `xlsx-template` uses its own placeholder syntax, so its template file is different by design.
+
 ### Read these results with care
 
 - When writing, `exceljs` uses about the same time and CPU time as this library. The difference is in the memory: for 1,000,000 rows, this library uses 3 to 8 times less.

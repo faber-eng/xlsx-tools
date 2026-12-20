@@ -29,7 +29,7 @@ test('50 nested elements with 20,000 namespace declarations each stop fast with 
         const source = path.join(folder, 'probe.xlsx')
         fs.writeFileSync(source, nestedNamespaceTemplate(50, 20000))
         const library = path.join(__dirname, '..', 'dist', 'index.js')
-        const child = spawnSync(process.execPath, [
+        const child = spawnSync(process.versions.bun === undefined ? process.execPath : 'node', [
             '--max-old-space-size=64', '--expose-gc', path.join(__dirname, 'support', 'namespace-probe-child.js'), library, source
         ], { encoding: 'utf8', timeout: 60000 })
         assert.equal(child.status, 0, child.stderr)

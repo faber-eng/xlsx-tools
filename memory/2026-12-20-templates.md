@@ -88,3 +88,10 @@ The hostile template tests check the live heap after a forced collection and the
 - The `cid:` exception is narrow: the type is exactly the image relationship type, the target starts with `cid:` at character 0 (ASCII case fold), has no control character or backslash and has 1,024 characters at most. The output keeps the relationship as it is.
 - A template refuses a zip entry name that is not valid UTF-8 (`BAD_ZIP`), because npm and Go decode bad bytes in a different way, so duplicate-name checks could give different results.
 - The rewriter holds a cell tag back until the formula comes. It counts the characters after the held tag, with comments, processing instructions, CDATA, white space and text. More than 4,194,304 characters cause `LIMIT` ("more than 4194304 characters after a held tag"). The check runs at each write and before each element event, so the size of the block does not change the result. A `pauseBefore` hold cannot grow: the scanner refuses a write until `resume`.
+
+## Decision of 0.28.1: the key of a marker
+
+- A key that starts or ends with white space (`\s` of JavaScript, so also the no-break space) is not a marker. The cell stays plain text. The README said this for `{{ date }}` since 0.28.0, but the pattern accepted it.
+- `PLACEHOLDER_PATTERN` has a look-ahead and a look-behind for `\s`. Every scan uses this one pattern (the shared strings, the inline strings and the text results), so all places agree.
+- A space inside the key is fine. `{{first name}}` is a marker.
+- The message for a zip entry name that is not valid UTF-8 shows `substring(0, 80)` of the name, as the Go port does. A cut can split a surrogate pair. `JSON.stringify` then shows the lone half as `\ud83d`.

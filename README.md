@@ -739,7 +739,7 @@ If you write no row, the file still has the template row. The cells of the marke
 
 The rules for a marker:
 
-- The cell holds only the marker. `{{date}}` is a marker. `Date: {{date}}`, `{{ date }}` and `{{first}} {{last}}` are not markers. The library does not support a marker inside a text.
+- The cell holds only the marker. `{{date}}` is a marker. `Date: {{date}}`, `{{ date }}` and `{{first}} {{last}}` are not markers. The library does not support a marker inside a text. The first and the last character of a key are not white space. White space is a space, a no-break space or any other Unicode white space. Such a cell stays plain text. A key of only white space is not a marker. A space inside the key is fine: `{{first name}}` is a marker.
 - The key has no `{`, no `}` and no control character. The key length has a limit. See [Limits](#limits).
 - The marker is text. It can be a shared string, an inline string or a text result.
 - One key can be in more than one column of the area row. Each of these columns gets the value, with the style of its own cell. A formula such as `=B6` in the area row also repeats a value.
@@ -777,6 +777,7 @@ await writer.area('costs').writeObjects(costs)
 await writer.end()
 ```
 
+- The key of `writeObjects` has no area name. For `{{sales.amount}}`, the key is `amount`.
 - Fill the areas in the order of the sheets: first the tab order, then from the top to the bottom of each sheet. If you write to an earlier area after a later area, the writer fails with `AREA_ORDER`.
 - Each area moves everything below it. The rows of the area `costs` start at row 8 plus the extra rows of the area `sales`. The references follow.
 - An area that gets no rows keeps its template row. See [No rows](#no-rows).
@@ -787,10 +788,10 @@ await writer.end()
 
 #### A total above the data
 
-The library writes the sheet from the top to the bottom. At that time it does not know how many rows you write. This is true for three kinds of formula:
+The library streams only the sheets that have an area. It writes such a sheet from the top to the bottom, and at that time it does not know how many rows you write. This is true for three kinds of formula:
 
 - a total above the area, such as `=SUM(D6:D6)` in row 3
-- a formula on an earlier sheet
+- a formula on a sheet with an area that refers to a later area
 - a formula in the area row that refers to a row below the area, such as `=D6/$D$7`
 
 The library writes these formulas with hidden names.
@@ -798,7 +799,7 @@ The library writes these formulas with hidden names.
 The library writes a hidden name in place of each reference that depends on the number of rows. It writes `=SUM(_fill_1)`. After the last area, it adds the definition to the workbook: `<definedName name="_fill_1" hidden="1">'Data'!$D$6:$D$1005</definedName>`. Excel and LibreOffice calculate the formula as a normal formula. The formula bar shows `=SUM(_fill_1)`. The name is hidden in the Name Manager.
 
 - A reference in the area row must have an absolute row (`$D$7`) when it refers to a row below the area. A relative reference such as `D7` would need a different name for each new row. The library refuses it with `UNSUPPORTED_FEATURE`, at `openTemplate` or, when the areas depend on `values`, at the first write.
-- A formula below the area, and in other parts (charts, tables, other sheets, defined names), has no hidden name. The library writes it after the rows, with the final numbers.
+- A formula below the area, and in other parts (charts, tables, defined names), has no hidden name. A formula on a sheet without an area has no hidden name either, also when it refers to an area. The library rewrites these sheets and parts at the end, with the final row numbers.
 - The library uses the names `_fill_1`, `_fill_2` and so on. A template that has names like this gets higher numbers. Equal references share one name. The number of hidden names has a limit. See [Limits](#limits).
 - The library does not write the results of formulas. Excel and LibreOffice calculate all formulas when a person opens the file. Excel then asks to save the file when the person closes it.
 - The output has no old result of a formula. The library removes the stored result and the stored type of each formula cell. This is true for the sheet of the area and for each other sheet that has a formula. It does this on each fill. It also does this when you write 0 or 1 rows. A reader gets no value for a formula cell, and never the value that the template had. The library copies a sheet without a formula as it is.
@@ -841,7 +842,7 @@ A vertical merge that crosses the area row fails with `BAD_AREA`. A table, or a 
 
 The library does not move a reference that you write as text, for example in `INDIRECT("D6")` or in the text of a cell. It does not move the references of `OFFSET` either. Excel does not move these references. After the rows move, such a formula can point to another cell. Use a normal reference, or a defined name.
 
-A template with a zip entry name that is not valid UTF-8 fails with `BAD_ZIP`. The message shows the name with the bad bytes replaced by U+FFFD. Save the file again in Excel.
+A template with a zip entry name that is not valid UTF-8 fails with `BAD_ZIP`. The message shows the name with the bad bytes replaced by U+FFFD. It shows at most the first 80 characters of the name. Save the file again in Excel.
 
 Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A template with active content fails with `ACTIVE_CONTENT`. The library reads all relationship parts of the file (`*.rels`), also those of charts, drawings and the package. Active content is:
 
@@ -1474,7 +1475,7 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `area` | the `{{key}}` row | `{ table: 'Sales' }` or `{ sheet: 'Data', cell: 'A5' }`. With this option, the one area has this place, and every other `{{key}}` cell is a single value. |
 | `allowActiveContent` | `false` | Copy external links, OLE objects, form controls, data connections, macro sheets, web extensions and external relationships (other than hyperlinks) as they are. Without it, a template with such a part fails with `ACTIVE_CONTENT`. |
 
-`openTemplate` reads and checks everything that it can before an output exists. A bad template fails here, and no output file exists. When the areas depend on the option `values` of `createWriter`, the library cannot check the rows of the areas yet. It checks them at the first write, and the error comes from `writeRows`, `writeObjects`, `writeChunk` or `end`.
+`openTemplate` reads and checks everything that it can before an output exists. A bad template fails here, and no output file exists. When the areas depend on the option `values` of `createWriter`, the library cannot check the rows of the areas yet. It checks them at the first write, and the error comes from `writeRows`, `writeObjects`, `writeChunk` or `end`. `maxSourceBytes` and `maxUncompressedBytes` must be finite numbers of 0 or more. Another value is a `TypeError`.
 
 **`XlsxTemplate`**
 
@@ -1483,16 +1484,16 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `areas` | The areas that the markers decide, as `{ name, sheet, row, firstColumn, lastColumn, keys }`. It is empty when the areas depend on `values`. |
 | `area` | The first item of `areas`, or `undefined`. |
 | `markers` | A copy of the list of the `{{key}}` cells, as `{ key, area, sheet, cell }`. |
-| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. The library opens the output file at the first write, after it checked the areas. A fill that fails a rule of the template leaves an existing file untouched. |
-| `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED` and removes its output. After `close()`, `end()` or `abort()`, each call of the writer fails with `CLOSED`. |
+| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. It throws `CLOSED` after `template.close()`, a `TypeError` for a `maxRows` that is not a whole number of 1 or more, and `LIMIT` for more than 64 areas. The library opens the output file at the first write, when the plan of the areas is ready. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis of the template) leaves an existing file untouched. An error after the output opened (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or any write error) removes the output file, also a file that existed before. |
+| `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED` and removes its output. After `close()`, `createWriter` throws `CLOSED`. |
 
-The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers` and `dateTimeZone`.
+The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers` and `dateTimeZone` (`'local'` by default).
 
 **`TemplateWriter`**
 
 | Member | What it does |
 |---|---|
-| `writeRows(rows)` | Writes `RowInput[]` into the only area. The cell at index `i` goes to column `firstColumn + i`. A `null` or `undefined` value keeps the cell of the template (its formula or constant). `colspan`, `rowspan` and `skipRows` work. A row with `header: true` throws. |
+| `writeRows(rows)` | Writes `RowInput[]` into the only area. The cell at index `i` goes to column `firstColumn + i`. A `null`, `undefined` or `''` (empty string) value keeps the cell of the template (its formula or constant). `colspan`, `rowspan` and `skipRows` work. A row with `header: true` throws. |
 | `writeObjects(objects)` | Writes objects into the only area. A key goes to the columns of its marker or table column. A table area also accepts a key that differs only in upper and lower case, when exactly one column has that name. An exact name has priority. The library ignores a key that no column has. But an object with keys and no key of the area fails with `UNKNOWN_KEYS`. |
 | `writeChunk(html)` | Writes `<tr>` and `<td>` rows into the only area, by position. |
 | `area(name)` | Gives an object with `writeRows`, `writeObjects` and `writeChunk` for one area. It throws `NO_AREA` for an unknown name. |
@@ -1501,7 +1502,7 @@ The options of `createWriter` are `values` (the single values, by key), `maxRows
 | `abort(error?)` | Stops the fill, and removes the output file. |
 | `rowCount`, `remainingRows` | The rows of the sheet up to the last row that you wrote, and the rows that the sheet can still hold. Before the first write, they use the template when the library already knows the areas (`openTemplate` finds them when the markers decide). Else `remainingRows` is `maxRows`, and it is exact after the first write. |
 
-If a call fails, the writer aborts and removes the output file.
+If a call fails, the writer aborts and removes the output file. After `end()` or `abort()`, the write methods and `end()` fail with `CLOSED`. `abort()` after `end()` does nothing, and `area(name)` still gives an area writer, but its write methods fail with `CLOSED`.
 
 **`TemplateError`** is a class with a `code`. See [Errors](#errors).
 
@@ -1664,6 +1665,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `ACTIVE_CONTENT` | The template has external links, OLE objects, form controls, data connections, macro sheets, web extensions or a relationship to another file. | Remove them. Or pass `allowActiveContent: true` when you trust the template. |
 | | `MISSING_VALUE` | A `{{key}}` cell outside the area has no value in `values`. `createWriter` throws it before it makes the output. | Pass the key in `values`, or remove the cell. |
 | | `AREA_ORDER` | You wrote to an earlier area after a later area. | Fill the areas in the order of the sheets. |
+| | `CLOSED` (`XlsxReadError`) | You called `createWriter` after `template.close()`, or a write method or `end()` after `end()`, `abort()` or `close()`. | Open the template again, or make a new writer. |
 | **Writer** | | | |
 | | `SheetRowLimitError` | More rows than the sheet holds. | Start a new sheet with `addSheet` before the limit. For the conversions, set `sheetOverflow: 'newSheet'`. |
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |

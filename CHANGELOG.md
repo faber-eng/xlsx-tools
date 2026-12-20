@@ -9,6 +9,22 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## Unreleased
+
+### Fixed
+
+- A template cell such as `{{ date }}`, `{{date }}` or `{{\u00a0date}}` is no longer a marker. A key that starts or ends with white space leaves the cell as plain text, as the README says. `{{first name}}` stays a marker.
+- The message for a zip entry name that is not valid UTF-8 shows the first 80 characters of the name. The Go version does the same.
+
+### Documentation
+
+- The README now says when a failed fill leaves an existing output file. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis) leaves it untouched. An error after the output opened (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or a write error) removes the output file, also a file that existed before. This replaces the sentence in 0.28.0.
+- An empty string `''` keeps the template cell in `writeRows`, as `null` and `undefined` do.
+- After `end()` or `abort()`, the write methods and `end()` fail with `CLOSED`. `abort()` after `end()` does nothing.
+- For `{{sales.amount}}`, the key of `writeObjects` is `amount`.
+- The README lists the defaults and the errors of the `createWriter` options and of the `openTemplate` limits.
+- Only a formula on a sheet with an area that refers to a later area needs a hidden name. The library rewrites all other sheets at the end with the final row numbers.
+
 ## 0.28.0 (2026-12-20)
 
 ### Added

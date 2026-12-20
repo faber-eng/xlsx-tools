@@ -1995,7 +1995,7 @@ What the results show:
 - At 100,000 rows, this library uses 1.6 times less CPU time than `excelize` and 4.4 times less than `exceljs`. Its peak RSS is about one fifth.
 - Only this library completes 1,000,000 rows in 2 GB with these fills. The other libraries ran out of memory in 5 of 5 rounds.
 - The peak RSS stays almost flat from 100,000 to 1,000,000 rows: 117 to 121 MB with `writeRows`, 116 to 125 MB with `writeObjects`.
-- At 10,000 rows, `excelize` uses less CPU time (0.39 s against 0.67 s) and less memory (66 MB against 85 MB). Most of the difference is the start of Node.js and the load of the modules. A Go program starts with almost no cost.
+- At 10,000 rows, `excelize` uses less CPU time (0.39 s against 0.67 s) and less memory (66 MB against 85 MB).
 
 What each fill keeps, with the documented APIs that the run used:
 

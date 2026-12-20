@@ -11,15 +11,15 @@ interface Master {
     bytes: number
 }
 
-/**
- * The masters of the shared formulas of one sheet, so that a cell that only has `si` can get its own formula text.
- * It follows the limits of the reader: 65,536 masters and 32 MiB at one time. A master leaves the table after the last row of its `ref`.
- */
 /** The expanded characters that one pass over the sheets has used. */
 export interface ExpandedBudget {
     used: number
 }
 
+/**
+ * The masters of the shared formulas of one sheet, so that a cell that only has `si` can get its own formula text.
+ * It follows the limits of the reader: 65,536 masters and 32 MiB at one time. A master leaves the table after the last row of its `ref`.
+ */
 export class SharedFormulaTable {
     private readonly masters = new Map<number, Master>()
     private readonly evictions = new Map<number, number[]>()
@@ -62,7 +62,7 @@ export class SharedFormulaTable {
         this.expanded.used += text.length
         if (this.expanded.used > this.maxExpandedChars) {
             throw new XlsxReadError('LIMIT',
-                `The shared formulas of the sheet "${this.sheetName}" expand to more than ${this.maxExpandedChars.toLocaleString('en-US')} characters. This is the maxUncompressedBytes limit for the text that the library adds when it gives each cell its own formula.`)
+                `The shared formulas of the sheets expand to more than ${this.maxExpandedChars.toLocaleString('en-US')} characters. The count passed the limit in the sheet "${this.sheetName}". This is the maxUncompressedBytes limit for the text that the library adds when it gives each cell its own formula.`)
         }
         if (text.length > MAX_FORMULA_CHARS) {
             throw new XlsxReadError('LIMIT', `A shared formula is longer than ${MAX_FORMULA_CHARS} characters at row ${row}`)

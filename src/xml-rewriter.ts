@@ -84,7 +84,9 @@ export class XmlTagEdit {
 
     /**
      * Pauses the scanner before this tag. The output holds everything before the tag and not the tag, so the owner can write
-     * output at this place and then call `resume`. Only `drop` can go with it: the element is then dropped after the resume. Do not combine it with another edit of the same tag.
+     * output at this place and then call `resume`. Only `drop`, `setAttribute` and `removeAttribute` can go with it: after the resume, the element is dropped, or written
+     * with the new attributes. Every other edit of the same tag (`insertBefore`, `insertAfter`, `replaceContent`, `transformContent`, `holdForChild`, `keepHeld`, `dropHeld`)
+     * throws an `Error`. In an end tag, `insertBefore` and `insertAfter` throw too. After a self-closing tag with attribute edits, `insertBefore` in its end event throws.
      */
     pauseBefore(): void {
         this.holdTag = true
@@ -240,6 +242,19 @@ function escapeAttributeValue(value: string): string {
     return escaped.replace(/[\t\n\r']/g, character => character === '\t' ? '&#9;' : character === '\n' ? '&#10;' : character === '\r' ? '&#13;' : '&apos;')
 }
 
+function refuseWithPause(edit: XmlTagEdit, place: string): void {
+    const isOpen = place === 'a start tag'
+    let other = ''
+    if (edit.before !== '') other = 'insertBefore'
+    else if (edit.after !== '') other = 'insertAfter'
+    else if (isOpen && edit.mode === MODE_REPLACE) other = 'replaceContent'
+    else if (isOpen && edit.mode === MODE_TRANSFORM) other = 'transformContent'
+    else if (isOpen && edit.holdChild) other = 'holdForChild'
+    else if (isOpen && edit.keepHolding) other = 'keepHeld'
+    else if (isOpen && edit.dropHeldContent) other = 'dropHeld'
+    if (other !== '') throw new Error(`pauseBefore does not work with ${other} on ${place}`)
+}
+
 function lastEditOf(names: string[], prefixedFirst: boolean[], spans: AttributeSpan[], index: number): boolean {
     const span = findSpan(spans, names[index], prefixedFirst[index])
     for (let later = index + 1; later < names.length; later++) {
@@ -294,7 +309,9 @@ export class XmlRewriter {
     private dropDepth = 0
     private mode = MODE_NONE
     private holdOffset = -1
+    private resumeText = ''
     private selfClosing = false
+    private resumedSelfClosing = false
     private deferredTag: string | undefined
     private heldTag: string | undefined
     private deferredAfter = ''
@@ -337,6 +354,8 @@ export class XmlRewriter {
     }
 
     resume(): void {
+        this.output += this.resumeText
+        this.resumeText = ''
         this.holdOffset = -1
         this.events.pauseRequested = false
         this.scanner.resume()
@@ -422,12 +441,20 @@ export class XmlRewriter {
         const tokenEnd = scanner.tokenEnd
         const hasAttributeEdit = edit.names.length > 0
         if (edit.holdTag) {
+            refuseWithPause(edit, 'a start tag')
             this.copyTo(tokenStart)
             this.events.pauseRequested = true
             if (edit.mode === MODE_DROP) {
                 this.skipTo(tokenEnd)
                 this.dropDepth = 1
                 this.mode = MODE_DROP
+                return
+            }
+            if (hasAttributeEdit && edit.mode === MODE_NONE && edit.before === '' && edit.after === '') {
+                this.resumeText = rewriteTag(this.window.substring(tokenStart - this.windowStart, tokenEnd - this.windowStart), edit.names, edit.values, edit.prefixedFirst)
+                this.skipTo(tokenEnd)
+                this.holdOffset = tokenEnd
+                this.resumedSelfClosing = this.window.charCodeAt(tokenEnd - this.windowStart - 2) === SLASH
                 return
             }
             this.holdOffset = tokenStart
@@ -507,6 +534,9 @@ export class XmlRewriter {
         this.handler.close?.(name, edit)
         this.events.wantsText = this.handler.wantsText === true
         this.flushHeld()
+        const resumedSelfClosing = this.resumedSelfClosing
+        this.resumedSelfClosing = false
+        if (resumedSelfClosing && edit.before !== '') throw new Error('insertBefore in the end event of a self-closing tag does not work after pauseBefore with an attribute edit on that tag')
         const deferred = this.deferredTag
         const deferredAfter = this.deferredAfter
         this.deferredTag = undefined
@@ -514,6 +544,7 @@ export class XmlRewriter {
         const tokenStart = this.scanner.tokenStart
         const tokenEnd = this.scanner.tokenEnd
         if (edit.holdTag) {
+            refuseWithPause(edit, 'an end tag')
             if (deferred !== undefined) this.output += deferred + deferredAfter
             else this.copyTo(tokenStart)
             this.holdOffset = tokenStart

@@ -1,5 +1,5 @@
 import { StringDecoder } from 'string_decoder'
-import { MAX_FORMULA_CHARS, MAX_ROW, RowInsertPlan, checkFormulaLength } from './formula-references'
+import { MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, RowInsertPlan, checkFormulaLength } from './formula-references'
 import { SharedFormulaTable } from './shared-formula-table'
 import { MarkerCell, SharedMasterCell } from './template-plan'
 import { TemplateError } from './template-error'
@@ -184,7 +184,10 @@ export class SheetFill implements XmlRewriteHandler {
         const options = this.options
         const given = attributes.get('r')
         let row = this.lastRow + 1
-        if (given !== undefined) row = Number(given)
+        if (given !== undefined) {
+            row = Number(given)
+            if (!Number.isInteger(row) || row < 1 || row > MAX_ROW) throw new XlsxReadError('BAD_VALUE', `The sheet "${options.sheetName}" has a row with the number "${given}".`)
+        }
         this.lastRow = row
         this.row = row
         this.cellColumn = 0
@@ -229,6 +232,7 @@ export class SheetFill implements XmlRewriteHandler {
         const reference = attributes.get('r')
         if (reference !== undefined && parseCellPosition(reference)) this.cellColumn = cellPosition.column
         else this.cellColumn++
+        if (this.cellColumn > MAX_COLUMN) throw new XlsxReadError('LIMIT', `Row ${this.row} of the sheet "${this.options.sheetName}" has more than ${MAX_COLUMN} cells`)
         this.inFormulaCell = false
         this.cellHeld = false
         const markers = this.options.markers
@@ -257,6 +261,7 @@ export class SheetFill implements XmlRewriteHandler {
         const row = this.row
         const column = this.cellColumn
         const index = type === 'shared' ? Number(attributes.get('si') ?? -1) : -1
+        if (type === 'shared' && (!Number.isInteger(index) || index < -1)) throw new XlsxReadError('BAD_VALUE', `The sheet "${this.options.sheetName}" has a shared formula with the index "${attributes.get('si')}".`)
         const ref = attributes.get('ref')
         if (type === 'shared') {
             edit.removeAttribute('t')
@@ -297,10 +302,7 @@ export class SheetFill implements XmlRewriteHandler {
         }
         if (name === 'conditionalFormatting' || name === 'dataValidation') this.ruleRange = ` (range ${attributes.get('sqref') ?? ''})`
         if (!this.isAreaSheet || !this.afterData) return
-        if (TAIL_AFTER_MERGES.has(name) && this.needsNewMergeCells()) {
-            this.insertMergeCells(edit)
-            return
-        }
+        if (TAIL_AFTER_MERGES.has(name) && this.needsNewMergeCells()) this.insertMergeCells(edit)
         const plan = this.plan()
         const rangeAttribute = RANGE_ATTRIBUTE_ELEMENTS.get(name)
         if (rangeAttribute !== undefined) {

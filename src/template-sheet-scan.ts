@@ -223,7 +223,7 @@ export class WorksheetScan implements XmlHandler {
             case 'sheetData': this.inSheetData = true; this.checkPrefix(); break
             case 'mergeCells': this.checkPrefix(); break
             case 'row':
-                if (this.sheetDataClosed) throw new XlsxReadError('BAD_XML', `${options.partName} has a row after the end of the sheet data`)
+                if (this.sheetDataClosed && (this.scanner as XmlScanner).inMainNamespace) throw new XlsxReadError('BAD_XML', `${options.partName} has a row after the end of the sheet data`)
                 break
             case 'mergeCell': this.readMerge(attributes.get('ref')); break
             case 'dataValidation':

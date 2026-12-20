@@ -42,6 +42,45 @@ test('NO_AREA: no marker, with the fix in the message', async () => {
     await assert.rejects(openTemplate(source), (error: TemplateError) => messageHas(error, 'NO_AREA', 'no area to fill', '{{key}}', 'Fix:', 'table', 'cell'))
 })
 
+test('a key that starts or ends with white space is not a marker', async () => {
+    const texts = ['{{ date }}', '{{date }}', '{{ date}}', '{{\u00a0date}}', '{{date\u2003}}', '{{\u3000date}}', '{{ }}', '{{\u00a0}}', '{{  }}']
+    for (let index = 0; index < texts.length; index++) {
+        const source = oneSheetTemplate(`<row r="1">${inline('A1', texts[index])}</row>`)
+        await assert.rejects(openTemplate(source), (error: TemplateError) => messageHas(error, 'NO_AREA'), texts[index])
+    }
+})
+
+test('one rule for shared strings, inline strings, text results, single values and markers', async () => {
+    const sheet = `<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>`
+        + `<row r="2"><c r="A2" t="str"><v>{{ b }}</v></c><c r="B2" t="str"><v>{{x y}}</v></c></row>`
+        + `<row r="3">${inline('A3', '{{ c }}')}${inline('B3', '{{p q}}')}${inline('C3', '{{\u3000d}}')}</row>`
+        + `<row r="5">${inline('A5', '{{item}}')}</row>`
+    const source = buildPackage({
+        overrides: { 'xl/worksheets/sheet1.xml': `${CT}.spreadsheetml.worksheet+xml`, 'xl/sharedStrings.xml': `${CT}.spreadsheetml.sharedStrings+xml` },
+        parts: {
+            'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns="${MAIN_NS}" xmlns:r="${REL_NS}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+            'xl/_rels/workbook.xml.rels': rels(`<Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${REL_NS}/sharedStrings" Target="sharedStrings.xml"/>`),
+            'xl/sharedStrings.xml': `<?xml version="1.0"?><sst xmlns="${MAIN_NS}" count="2" uniqueCount="2"><si><t>{{ a }}</t></si><si><t>{{first name}}</t></si></sst>`,
+            'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData>${sheet}</sheetData></worksheet>`
+        }
+    })
+    const template = await openTemplate(source)
+    const found = template.markers.map(marker => marker.key)
+    assert.deepEqual(found, ['first name', 'x y', 'p q', 'item'])
+    const target = collect()
+    const writer = template.createWriter(target.stream, { values: { 'first name': 'a', 'x y': 'b', 'p q': 'c' } })
+    await writer.writeObjects([{ item: 'one' }])
+    await writer.end()
+    await template.close()
+})
+
+test('a key with inner spaces is a marker, and markers lists it', async () => {
+    const source = oneSheetTemplate(`<row r="1">${inline('A1', '{{first name}}')}${inline('B1', '{{ skipped }}')}${inline('C1', '{{a}}')}</row>`)
+    const template = await openTemplate(source)
+    assert.deepEqual(template.markers.map(marker => `${marker.cell}=${marker.key}`), ['A1=first name', 'C1=a'])
+    await template.close()
+})
+
 test('NO_AREA: a table that does not exist lists the tables that do', async () => {
     await assert.rejects(openTemplate(fullTemplate(), { area: { table: 'Nope' } } as never), (error: TemplateError) => messageHas(error, 'NO_AREA', '"Nope"', 'Sales'))
 })

@@ -12,7 +12,7 @@ export const MAX_LISTED_NAMES = 20
 export const DEFAULT_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 export const DEFAULT_MAX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
 
-export const PLACEHOLDER_PATTERN = /^\{\{([^{}\u0000-\u001f]{1,255})\}\}$/
+export const PLACEHOLDER_PATTERN = /^\{\{(?!\s)([^{}\u0000-\u001f]{1,255})(?<!\s)\}\}$/
 
 export type TemplateCellKind = 'placeholder' | 'formula' | 'constant' | 'empty'
 

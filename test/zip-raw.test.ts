@@ -352,6 +352,13 @@ test('validateForRawCopy refuses an entry name that is not valid UTF-8', async (
     }
 })
 
+test('the name in the message of a bad name has 80 characters at most, and a cut can split a surrogate pair', async () => {
+    const long = 'x'.repeat(100)
+    await refuses(buildZip([{ name: 'x', nameBytes: Buffer.concat([Buffer.from(long), Buffer.from([0xff])]) }]), 'BAD_ZIP', new RegExp(`^The zip entry name "x{80}" is not valid UTF-8\\. Save the file again in Excel\\.$`))
+    const split = Buffer.concat([Buffer.from('y'.repeat(79)), Buffer.from('\u{1f600}'), Buffer.from([0xff])])
+    await refuses(buildZip([{ name: 'x', nameBytes: split }]), 'BAD_ZIP', new RegExp(`^The zip entry name "y{79}\\\\ud83d" is not valid UTF-8\\. Save the file again in Excel\\.$`))
+})
+
 test('validateForRawCopy refuses overlong forms, surrogates and code points above U+10FFFF', async () => {
     const names: number[][] = [[0xc0, 0x80], [0xe0, 0x80, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80]]
     for (const tail of names) {

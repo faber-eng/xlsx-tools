@@ -84,7 +84,8 @@ export class XmlTagEdit {
 
     /**
      * Pauses the scanner before this tag. The output holds everything before the tag and not the tag, so the owner can write
-     * output at this place and then call `resume`. Only `drop` can go with it: the element is then dropped after the resume. Do not combine it with another edit of the same tag.
+     * output at this place and then call `resume`. `drop` and attribute edits can go with it: the element is dropped, or written with the new attributes, after the resume.
+     * Do not combine it with another edit of the same tag.
      */
     pauseBefore(): void {
         this.holdTag = true
@@ -294,6 +295,7 @@ export class XmlRewriter {
     private dropDepth = 0
     private mode = MODE_NONE
     private holdOffset = -1
+    private resumeText = ''
     private selfClosing = false
     private deferredTag: string | undefined
     private heldTag: string | undefined
@@ -337,6 +339,8 @@ export class XmlRewriter {
     }
 
     resume(): void {
+        this.output += this.resumeText
+        this.resumeText = ''
         this.holdOffset = -1
         this.events.pauseRequested = false
         this.scanner.resume()
@@ -428,6 +432,12 @@ export class XmlRewriter {
                 this.skipTo(tokenEnd)
                 this.dropDepth = 1
                 this.mode = MODE_DROP
+                return
+            }
+            if (hasAttributeEdit && edit.mode === MODE_NONE && edit.before === '' && edit.after === '') {
+                this.resumeText = rewriteTag(this.window.substring(tokenStart - this.windowStart, tokenEnd - this.windowStart), edit.names, edit.values, edit.prefixedFirst)
+                this.skipTo(tokenEnd)
+                this.holdOffset = tokenEnd
                 return
             }
             this.holdOffset = tokenStart

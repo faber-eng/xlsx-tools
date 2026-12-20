@@ -373,7 +373,7 @@ export class ZipArchive {
         for (let index = 0; index < count; index++) {
             const entry = entries[index]
             if (entry.invalidUtf8Name === true) {
-                throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(entry.name)} is not valid UTF-8. Save the file again in Excel.`)
+                throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(entry.name.substring(0, 80))} is not valid UTF-8. Save the file again in Excel.`)
             }
             refuseUnsafeName(entry.name)
             if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)

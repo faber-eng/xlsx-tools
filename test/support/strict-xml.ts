@@ -1,0 +1,79 @@
+import * as assert from 'node:assert/strict'
+import { strFromU8, unzipSync } from 'fflate'
+
+const NAME = /^[A-Za-z_:\u0080-\uffff][A-Za-z0-9_:.\-\u0080-\uffff]*$/
+
+/** A strict check of one XML text: names, end tags that name the open element, one root, and only white space, comments and processing instructions outside it. */
+export function strictXmlProblem(text: string): string | undefined {
+    const stack: string[] = []
+    let roots = 0
+    let position = text.charCodeAt(0) === 0xfeff ? 1 : 0
+    while (position < text.length) {
+        const open = text.indexOf('<', position)
+        const content = text.substring(position, open === -1 ? text.length : open)
+        if (stack.length === 0 && content.trim() !== '') return 'text outside the root'
+        if (open === -1) break
+        if (text.startsWith('<!--', open)) {
+            const end = text.indexOf('-->', open + 4)
+            if (end === -1) return 'comment not closed'
+            position = end + 3
+        } else if (text.startsWith('<![CDATA[', open)) {
+            if (stack.length === 0) return 'CDATA outside the root'
+            const end = text.indexOf(']]>', open)
+            if (end === -1) return 'CDATA not closed'
+            position = end + 3
+        } else if (text.startsWith('<?', open)) {
+            const end = text.indexOf('?>', open)
+            if (end === -1) return 'processing instruction not closed'
+            position = end + 2
+        } else if (text.startsWith('</', open)) {
+            const end = text.indexOf('>', open)
+            if (end === -1) return 'end tag not closed'
+            const name = text.substring(open + 2, end).trim()
+            if (stack.length === 0 || stack.pop() !== name) return `end tag </${name}> does not name the open element`
+            position = end + 1
+        } else {
+            const end = endOfStartTag(text, open + 1)
+            if (end === -1) return 'start tag not closed'
+            const inner = text.substring(open + 1, end - 1)
+            const selfClosing = inner.endsWith('/')
+            const body = selfClosing ? inner.substring(0, inner.length - 1) : inner
+            const match = /^([^\s]*)((?:\s+[^\s=]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*$/.exec(body)
+            if (match === null) return `start tag <${body}> is not valid`
+            if (!NAME.test(match[1])) return `element name ${match[1]} is not valid`
+            for (const attribute of match[2].matchAll(/\s+([^\s=]+)\s*=/g)) {
+                if (!NAME.test(attribute[1])) return `attribute name ${attribute[1]} is not valid`
+            }
+            if (stack.length === 0 && ++roots > 1) return 'more than one root'
+            if (!selfClosing) stack.push(match[1])
+            position = end
+        }
+    }
+    if (stack.length > 0) return 'elements not closed'
+    if (roots !== 1) return 'no root'
+    return undefined
+}
+
+function endOfStartTag(text: string, from: number): number {
+    let quote = ''
+    for (let index = from; index < text.length; index++) {
+        const character = text[index]
+        if (quote !== '') {
+            if (character === quote) quote = ''
+        } else if (character === '"' || character === "'") {
+            quote = character
+        } else if (character === '>') {
+            return index + 1
+        }
+    }
+    return -1
+}
+
+/** Checks each XML part of a package with the strict check. */
+export function assertPackageStrict(output: Uint8Array): void {
+    const files = unzipSync(output)
+    for (const name of Object.keys(files)) {
+        if (!/\.(xml|rels)$/.test(name)) continue
+        assert.equal(strictXmlProblem(strFromU8(files[name])), undefined, `${name} is not well formed`)
+    }
+}

@@ -5,7 +5,8 @@ import * as os from 'os'
 import * as path from 'path'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openTemplate, openWorkbook, TemplateError, XlsxReadError } from '../index'
-import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate, twoAreaTemplate } from './support/build-template'
+import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate, twoAreaTemplate } from './support/build-template'
+import { assertPackageStrict } from './support/strict-xml'
 
 const FULL_OPEN = { area: { sheet: 'Data', cell: 'A5' } } as { area: { sheet: string, cell: string } }
 
@@ -17,6 +18,7 @@ async function fillTemplate(source: Buffer, rows: Record<string, unknown>[], val
     await writer.end()
     await template.close()
     const buffer = sink.buffer()
+    assertPackageStrict(buffer)
     const files: Record<string, string> = {}
     for (const [name, bytes] of Object.entries(unzipSync(buffer))) files[name] = strFromU8(bytes)
     return { buffer, files }

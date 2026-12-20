@@ -479,7 +479,7 @@ export class SheetRun {
     rowTag: RowTagParts = MISSING_ROW_TAG
 
     constructor(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, private readonly handler: SheetFill, private readonly out: TextOutput) {
-        this.rewriter = new XmlRewriter(handler, entry.name)
+        this.rewriter = new XmlRewriter(handler, entry.name, undefined, true)
         handler.rewriter = this.rewriter
         this.iterator = archive.chunks(entry, registry)
     }

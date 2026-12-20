@@ -4,7 +4,7 @@ import { BufferRandomAccess, FileRandomAccess } from './random-access'
 import { DateStyleFlags } from './read-styles'
 import { TemplateError } from './template-error'
 import {
-    AttributeScan, ContentTypesScan, FormulaTextScan, HiddenNameScan, PlaceholderScan, StylesScan, TableScan, refuseCommentsBelow, scanPart
+    AttributeScan, ContentTypesScan, FormulaTextScan, HiddenNameScan, PlaceholderScan, StylesScan, TableScan, WellFormedScan, refuseCommentsBelow, scanPart
 } from './template-package-scan'
 import { HiddenNames, PlanSet, sheetKey, sheetMentionKeys } from './template-plan-set'
 import {
@@ -44,6 +44,7 @@ const MAIN_TYPE_SUFFIX = 'spreadsheetml.sheet.main+xml'
 const TEMPLATE_TYPE_SUFFIX = 'spreadsheetml.template.main+xml'
 const CHART_TYPE = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml'
 const CHART_EX_TYPE = 'application/vnd.ms-office.chartex+xml'
+const DRAWING_TYPE = 'application/vnd.openxmlformats-officedocument.drawing+xml'
 const TABLE_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml'
 const PIVOT_CACHE_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml'
 const WORKSHEET_REFUSED_RELATIONSHIPS = ['pivotTable', 'queryTable', 'oleObject', 'ctrlProp', 'control', 'activeXControl']
@@ -103,6 +104,7 @@ async function checkFormat(opened: OpenedSource): Promise<void> {
 
 async function scanWorksheet(archive: ZipArchive, registry: StreamRegistry, part: string, scan: WorksheetScan): Promise<SheetScanResult> {
     await scanPart(archive, part, registry, scan)
+    scan.assertComplete()
     return scan.result
 }
 
@@ -338,6 +340,10 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
         hiddenNames.observe(table.name)
         hiddenNames.observe(table.displayName)
     }
+    for (const [part, type] of contentTypes.overrides) {
+        if (type !== CHART_TYPE && type !== CHART_EX_TYPE && type !== DRAWING_TYPE) continue
+        await scanPart(archive, part, registry, new WellFormedScan(), false)
+    }
     const workbookRelationshipsPart = relationshipsPartOf(workbookPart)
     const workbookRelationships = await readRelationships(archive, registry, workbookRelationshipsPart)
     const baseDirectory = directoryOf(workbookPart)
@@ -358,6 +364,8 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
         else if (relationship.type.endsWith('/styles')) stylesPart = target
         else if (relationship.type.endsWith('/calcChain')) calcChainPart = target
     }
+
+    if (stylesPart !== undefined) await scanPart(archive, stylesPart, registry, new WellFormedScan(), false)
 
     const placeholders = new PlaceholderScan()
     if (sharedStringsPart !== undefined) await scanPart(archive, sharedStringsPart, registry, placeholders, false)

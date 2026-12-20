@@ -49,6 +49,24 @@ export interface XmlScannerOptions {
     rawDecoder?: (view: string) => string
     /** The offset of the first character that `write` gets. */
     baseOffset?: number
+    /** Refuses a part that is not well formed: an end tag that does not name the open element, a bad name, no root or more than one root, text outside the root. */
+    strict?: boolean
+}
+
+function isNameStart(code: number): boolean {
+    return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || code === 95 || code === 58 || code >= 128
+}
+
+function isNameChar(code: number): boolean {
+    return isNameStart(code) || (code >= 48 && code <= 57) || code === 45 || code === 46
+}
+
+function isXmlName(name: string): boolean {
+    if (name.length === 0 || !isNameStart(name.charCodeAt(0))) return false
+    for (let index = 1; index < name.length; index++) {
+        if (!isNameChar(name.charCodeAt(index))) return false
+    }
+    return true
 }
 
 function isSpace(code: number): boolean {
@@ -79,9 +97,13 @@ export class XmlScanner {
     private finish = 0
     private readonly attributes = new XmlAttributes()
     private readonly rawDecoder: ((view: string) => string) | undefined
+    private readonly strict: boolean
+    private readonly openNames: string[] = []
+    private rootSeen = false
 
     constructor(private readonly handler: XmlHandler, private readonly partName: string, options: XmlScannerOptions = {}) {
         this.rawDecoder = options.rawDecoder
+        this.strict = options.strict === true
         this.pendingOffset = options.baseOffset ?? 0
     }
 
@@ -145,8 +167,12 @@ export class XmlScanner {
 
     end(): void {
         if (this.stopped) return
-        if (this.pending.trim().length > 0) this.fail('the file ends inside a token')
+        if (this.pending.trim().length > 0) {
+            if (this.strict && this.depth === 0 && this.pending.charCodeAt(0) !== 60) this.fail('text is outside the root element')
+            this.fail('the file ends inside a token')
+        }
         if (this.depth !== 0) this.fail('the file ends before all elements close')
+        if (this.strict && !this.rootSeen) this.fail('the part has no root element')
     }
 
     private process(buffer: string): void {
@@ -160,6 +186,7 @@ export class XmlScanner {
             } else if (buffer.charCodeAt(position) !== 60) {
                 const next = buffer.indexOf('<', position)
                 if (next === -1) break
+                if (this.strict && this.depth === 0) this.checkOutsideRoot(buffer, position, next)
                 if (handler.wantsText) handler.text(this.decode(this.raw(buffer.substring(position, next))))
                 position = next
             } else {
@@ -267,6 +294,7 @@ export class XmlScanner {
             if (this.depth === 0) this.fail('an end tag has no start tag')
             let nameEnd = end
             while (nameEnd > position + 2 && isSpace(buffer.charCodeAt(nameEnd - 1))) nameEnd--
+            if (this.strict) this.checkEndTag(buffer, position + 2, nameEnd)
             this.depth--
             this.finish = this.pendingOffset + end + 1
             this.handler.close(localName(buffer.substring(position + 2, nameEnd)))
@@ -280,6 +308,18 @@ export class XmlScanner {
         return this.scanStartTag(buffer, position, length)
     }
 
+    private checkOutsideRoot(buffer: string, from: number, to: number): void {
+        for (let index = from; index < to; index++) {
+            if (!isSpace(buffer.charCodeAt(index))) this.fail('text is outside the root element')
+        }
+    }
+
+    private checkEndTag(buffer: string, from: number, to: number): void {
+        const expected = this.openNames[this.openNames.length - 1]
+        if (to - from !== expected.length || !buffer.startsWith(expected, from)) this.fail('an end tag does not name the open element')
+        this.openNames.pop()
+    }
+
     private scanDeclaration(buffer: string, position: number, length: number): number {
         if (length - position < 9) return -1
         if (buffer.startsWith('<!--', position)) {
@@ -289,6 +329,7 @@ export class XmlScanner {
         if (buffer.startsWith('<![CDATA[', position)) {
             const end = buffer.indexOf(']]>', position + 9)
             if (end === -1) return -1
+            if (this.strict && this.depth === 0) this.fail('text is outside the root element')
             if (this.handler.wantsText) this.handler.text(this.raw(buffer.substring(position + 9, end)))
             return end + 3
         }
@@ -304,7 +345,9 @@ export class XmlScanner {
         }
         if (index >= length) return -1
         if (index === position + 1) this.fail('an element has no name')
-        const name = localName(buffer.substring(position + 1, index))
+        const qualified = buffer.substring(position + 1, index)
+        const name = localName(qualified)
+        if (this.strict) this.checkStartName(qualified)
         const attributes = this.attributes
         attributes.count = 0
         for (;;) {
@@ -314,6 +357,10 @@ export class XmlScanner {
             if (code === 62) {
                 this.depth++
                 if (this.depth > MAX_XML_DEPTH) this.tooDeep()
+                if (this.strict) {
+                    this.openNames.push(qualified)
+                    this.rootSeen = true
+                }
                 this.finish = this.pendingOffset + index + 1
                 this.handler.open(name, attributes)
                 return index + 1
@@ -323,6 +370,7 @@ export class XmlScanner {
                 if (buffer.charCodeAt(index + 1) !== 62) this.fail(`the element ${name} has a bad end`)
                 if (this.depth + 1 > MAX_XML_DEPTH) this.tooDeep()
                 this.finish = this.pendingOffset + index + 2
+                this.rootSeen = true
                 this.handler.open(name, attributes)
                 this.skipName = undefined
                 this.handler.close(name)
@@ -336,6 +384,7 @@ export class XmlScanner {
             }
             if (index >= length) return -1
             const attributeName = buffer.substring(nameStart, index)
+            if (this.strict && !isXmlName(attributeName)) this.fail('an element or attribute name is not valid')
             while (index < length && isSpace(buffer.charCodeAt(index))) index++
             if (index >= length) return -1
             if (buffer.charCodeAt(index) !== 61) this.fail(`the attribute ${attributeName} has no value`)
@@ -356,6 +405,11 @@ export class XmlScanner {
             }
             index = close + 1
         }
+    }
+
+    private checkStartName(qualified: string): void {
+        if (!isXmlName(qualified)) this.fail('an element or attribute name is not valid')
+        if (this.depth === 0 && this.rootSeen) this.fail('the part has more than one root element')
     }
 
     private decode(text: string): string {

@@ -20,7 +20,7 @@ export async function scanPart(archive: ZipArchive, name: string, registry: Stre
         if (required) throw new XlsxReadError('MISSING_PART', `The part ${name} is not in the file`)
         return false
     }
-    const scanner = new XmlScanner(handler, entry.name)
+    const scanner = new XmlScanner(handler, entry.name, { strict: true })
     const decoder = new StringDecoder('utf8')
     const chunks = archive.chunks(entry, registry)
     try {
@@ -31,6 +31,14 @@ export async function scanPart(archive: ZipArchive, name: string, registry: Stre
         await chunks.return(undefined)
     }
     return true
+}
+
+/** Reads a part that the fill can rewrite, only to check that it is well formed. */
+export class WellFormedScan implements XmlHandler {
+    wantsText = false
+    open(_name: string): void {}
+    text(_text: string): void {}
+    close(_name: string): void {}
 }
 
 export class ContentTypesScan implements XmlHandler {

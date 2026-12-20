@@ -322,7 +322,7 @@ export class XmlRewriter {
     private maxChars = MAX_XML_TOKEN_CHARS
     readonly events: { wantsText: boolean, pauseRequested: boolean, open(name: string, attributes: XmlAttributes): void, text(text: string): void, close(name: string): void }
 
-    constructor(private readonly handler: XmlRewriteHandler, partName: string, private readonly maxHeldChars = MAX_HELD_CHARS) {
+    constructor(private readonly handler: XmlRewriteHandler, partName: string, private readonly maxHeldChars = MAX_HELD_CHARS, strict = false) {
         const self = this
         this.events = {
             wantsText: handler.wantsText === true,
@@ -331,7 +331,7 @@ export class XmlRewriter {
             text(text) { self.onText(text) },
             close(name) { self.onClose(name) }
         }
-        this.scanner = new XmlScanner(this.events, partName)
+        this.scanner = new XmlScanner(this.events, partName, { strict })
         this.edit.tagSource = () => this.window.substring(this.scanner.tokenStart - this.windowStart, this.scanner.tokenEnd - this.windowStart)
     }
 
@@ -615,9 +615,10 @@ export async function rewriteXml(
     handler: XmlRewriteHandler,
     partName: string,
     write: (bytes: Uint8Array) => void | Promise<void>,
-    maxHeldChars = MAX_HELD_CHARS
+    maxHeldChars = MAX_HELD_CHARS,
+    strict = false
 ): Promise<void> {
-    const rewriter = new XmlRewriter(handler, partName, maxHeldChars)
+    const rewriter = new XmlRewriter(handler, partName, maxHeldChars, strict)
     const decoder = new StringDecoder('utf8')
     const flush = async (force: boolean): Promise<void> => {
         if (rewriter.outputLength >= XML_OUTPUT_BUFFER_CHARS || (force && rewriter.outputLength > 0)) {

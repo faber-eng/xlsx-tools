@@ -837,7 +837,7 @@ class FillWriter implements TemplateWriter {
             const out = this.output.beginEntry(entry.name, false)
             const chunks = this.archive.chunks(entry, this.registry)
             try {
-                await rewriteXml(chunks, handler, entry.name, bytes => out.writeBytes(bytes))
+                await rewriteXml(chunks, handler, entry.name, bytes => out.writeBytes(bytes), undefined, true)
             } finally {
                 await chunks.return(undefined)
             }

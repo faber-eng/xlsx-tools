@@ -102,6 +102,7 @@ export class WorksheetScan implements XmlHandler {
     private rowsSeen = 0
     private lastSeen = 0
     private inSheetData = false
+    private sheetDataClosed = false
     private inInline = false
     private inRow = false
     private phonetic = 0
@@ -165,7 +166,7 @@ export class WorksheetScan implements XmlHandler {
     close(name: string): void {
         if (this.inSheetData) {
             switch (name) {
-                case 'sheetData': this.inSheetData = false; this.finishRows(); break
+                case 'sheetData': this.inSheetData = false; this.sheetDataClosed = true; this.finishRows(); break
                 case 'row': this.inRow = false; break
                 case 'c': this.closeCell(); break
                 case 'v': this.endText('v'); break
@@ -181,6 +182,11 @@ export class WorksheetScan implements XmlHandler {
             case 'sqref': this.endSparkline(); break
             case 'sparkline': this.inSparkline = false; break
         }
+    }
+
+    /** The reader needs the end of `sheetData` and refuses a sheet that has none. */
+    assertComplete(): void {
+        if (!this.sheetDataClosed) throw new XlsxReadError('BAD_XML', `${this.options.partName} ends before the end of the sheet data`)
     }
 
     private startText(target: string): void {
@@ -202,6 +208,9 @@ export class WorksheetScan implements XmlHandler {
         const options = this.options
         switch (name) {
             case 'sheetData': this.inSheetData = true; break
+            case 'row':
+                if (this.sheetDataClosed) throw new XlsxReadError('BAD_XML', `${options.partName} has a row after the end of the sheet data`)
+                break
             case 'mergeCell': this.readMerge(attributes.get('ref')); break
             case 'dataValidation':
                 this.ruleRange = ` (range ${attributes.get('sqref') ?? ''})`

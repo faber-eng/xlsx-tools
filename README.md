@@ -2106,20 +2106,22 @@ The memory tests read 262,144 rows of HTML and of SpreadsheetML with a 48 MB hea
 
 ### Memory of templates
 
-The tests use a JavaScript heap limit of 48 MB. They measure the live heap after a garbage collection.
+The numbers come from the bench box: Node.js 26, 1 CPU, 2 GB of memory, a JavaScript heap limit of 48 MB, version 0.28.0. The tests measure the live heap after a garbage collection.
 
 | Test | Result |
 |---|---|
-| 1,000,000 rows into a template with a chart, a table and conditional formats | The peak of the heap is 24.7 MB. The live heap stays between 8.1 and 9.7 MB. |
-| 200,000 rows into the same template | The peak is 24.4 MB. The live heap stays at about 9 MB. |
+| 1,000,000 rows into a template with a chart, a table and conditional formats | The peak of the heap is 25.8 MB. The live heap stays between 9.2 and 9.5 MB. |
+| 200,000 rows into the same template | The fill completes in the heap limit. The live heap stays flat. |
 | 100,000 rows into each of two areas, with a hidden name above the first area | The live heap stays flat. |
-| The output stops for 400 ms in the middle of 200,000 rows | The live heap stays between 9.1 and 9.4 MB. The output queue holds 21,706 bytes at most. The caller writes no row while the output stops. |
-| A template with 1,000,000 shared strings | The library never loads them. The live heap is 8.8 MB at most. |
-| A template with 500,000 rows above the area | The live heap is 9.2 MB at most. |
-| A template with 100,000 defined names | The live heap is 8.9 MB at most. |
-| A template with 19,990 extra parts | The live heap is 23.2 MB. The zip directory of the template has about 800 bytes for each entry. |
-| A template with 60,000 shared formula masters that are open at one time | The live heap is 36.5 MB at most, about 475 bytes for each master. It is 7.9 MB after the sheet. |
-| A template row of 16,384 cells with formulas of 8,000 characters | `openTemplate` fails with `LIMIT`. The peak of the heap is 14.9 MB. |
+| The output stops for 400 ms in the middle of 200,000 rows | The live heap stays between 8.9 and 9.2 MB. The output queue holds 21,706 bytes at most. The caller writes no row while the output stops. |
+| A template with 1,000,000 shared strings | The library never loads them. The live heap is 8.6 MB at most. |
+| A template with 500,000 rows above the area | The live heap is 9.0 MB at most. |
+| A template with 100,000 defined names | The live heap is 8.7 MB at most. |
+| A template with 19,990 extra parts | The live heap is 22.9 MB. The zip directory of the template has about 800 bytes for each entry. |
+| A template with 60,000 shared formula masters that are open at one time | The live heap is 36.3 MB at most, about 475 bytes for each master. It is 7.7 MB after the sheet. |
+| A template row of 16,384 cells with formulas of 8,000 characters | `openTemplate` fails with `LIMIT`. The peak of the heap is 16.0 MB. |
+| A cell tag with 30 MB of comments after it | The fill fails with `LIMIT`. The peak of the heap is 16.1 MB. |
+| 100,000 cells, each with a small comment and a processing instruction | The fill completes. The live heap is 9.2 MB at most. |
 
 Each test leaves no temporary file. The shared formula masters are the one part that grows with the template, up to the limit. See [Limits](#limits).
 

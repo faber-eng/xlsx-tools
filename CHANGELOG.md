@@ -9,14 +9,23 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
-## Unreleased
+## 0.28.0 (2026-12-20)
 
 ### Added
 
-- `openTemplate` fills a template. A template is an `.xlsx` or `.xltx` file with `{{key}}` cells in one row. You write the rows with `writeRows`, `writeObjects` or `writeChunk`. The library keeps the style of the row, repeats its formulas, and moves everything below it. Charts, tables, merges, conditional formats and data validations follow. The memory stays flat. A cell that waits for its formula holds at most 4,194,304 characters of comments and text, else `LIMIT`.
+- `openTemplate` fills a template. A template is an `.xlsx` or `.xltx` file with `{{key}}` cells in one row. You write the rows with `writeRows`, `writeObjects` or `writeChunk`. The library keeps the style of the row, repeats its formulas, and moves everything below it. Charts, tables, merges, conditional formats and data validations follow. The memory stays flat. A cell that waits for its formula holds at most 4,194,304 characters of comments, processing instructions, CDATA and text. Past that, the fill fails with `LIMIT`.
 - A `{{key}}` cell with a key in the option `values` is a single value. A marker such as `{{sales.amount}}` belongs to the area `sales`. A template can have many areas. Use `writer.area(name)`. Fill the areas in the order of the sheets, or the writer fails with `AREA_ORDER`.
 - A formula above an area that refers to the area, for example a grand total, works. The library writes a hidden name (`_fill_1`) and defines it after the last row.
-- `TemplateError` has the codes `NO_AREA`, `BAD_AREA`, `NO_KEYS`, `UNSUPPORTED_FEATURE`, `MACROS`, `ACTIVE_CONTENT`, `MISSING_VALUE` and `AREA_ORDER`. A template with external links, OLE objects, form controls, data connections, macro sheets, web extensions or a relationship to another file (except a hyperlink) fails with `ACTIVE_CONTENT`. The option `allowActiveContent` copies them.
+- `TemplateError` has the codes `NO_AREA`, `BAD_AREA`, `NO_KEYS`, `UNKNOWN_KEYS`, `UNSUPPORTED_FEATURE`, `MACROS`, `ACTIVE_CONTENT`, `MISSING_VALUE` and `AREA_ORDER`.
+- `writeObjects` ignores a key that no column has. But an object with keys and no key of the area fails with `UNKNOWN_KEYS`. A table area also accepts a key that differs only in upper and lower case, when exactly one column has that name.
+- `template.markers` lists each `{{key}}` cell as `{ key, area, sheet, cell }`. Use it when `template.areas` is empty, because the areas depend on `values`.
+- The output has no result of a formula. The library removes the stored result of each formula cell and sets the workbook to calculate when it opens. Excel and LibreOffice show the results. A reader that does not calculate gets no value for a formula cell.
+- The library opens the output file at the first write, after it checked the areas. A fill that fails a rule of the template leaves an existing file untouched.
+- After `template.close()`, an open writer of the template fails with `CLOSED`.
+- A template fails with `ACTIVE_CONTENT` when it has external links, OLE objects, form controls, data connections, macro sheets or web extensions. It also fails when it has a relationship to another file. Hyperlinks are the exception. A picture link with a `cid:` target is an exception too, because it cannot reach a file or the network. The option `allowActiveContent` copies the active parts.
+- The template limits are: a source of 64 MiB (`maxSourceBytes`) and 256 MiB of inflated bytes in each pass (`maxUncompressedBytes`). A template has 20,000 zip entries, 16,384 markers, 64 areas and 65,536 hidden names at most. A formula has 8,192 characters at most. The shared formula table holds 65,536 masters and 32 MiB at one time. A feature that the library cannot move fails with `UNSUPPORTED_FEATURE`.
+- A template with a cell that has its `<v>` value before its `<f>` formula fails with `BAD_XML`. The message names the cell and the sheet. Excel writes the formula first. Save the template again in Excel.
+- A template with a zip entry name that is not valid UTF-8 fails with `BAD_ZIP`. The Go version refuses the same names.
 - The example `examples/28-fill-template`.
 
 ### Fixed

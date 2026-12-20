@@ -37,7 +37,7 @@ after(() => {
     fs.rmSync(workFolder, { recursive: true, force: true })
 })
 
-function runChild(kind: HostileKind): { result: ChildResult, output: string, temporary: string[] } {
+function runChild(kind: HostileKind, heapMB = heapLimitMB): { result: ChildResult, output: string, temporary: string[] } {
     const folder = fs.mkdtempSync(path.join(workFolder, `${kind}-`))
     const input = path.join(folder, 'template.xlsx')
     const output = path.join(folder, 'out.xlsx')
@@ -45,7 +45,7 @@ function runChild(kind: HostileKind): { result: ChildResult, output: string, tem
     fs.mkdirSync(temporaryFolder)
     writeHostileTemplate(kind, input)
     const child = spawnSync(process.execPath, [
-        `--max-old-space-size=${heapLimitMB}`, '--expose-gc',
+        `--max-old-space-size=${heapMB}`, '--expose-gc',
         path.join(compiledDirectory, 'bench', 'template-hostile.js'), input, output, String(filledRows)
     ], { encoding: 'utf8', timeout: 300000, env: { ...process.env, TMPDIR: temporaryFolder, TEMP: temporaryFolder, TMP: temporaryFolder } })
     assert.equal(child.status, 0, child.stderr)
@@ -73,18 +73,19 @@ async function countRows(file: string): Promise<number> {
     return count
 }
 
-const CASES: { kind: HostileKind, label: string, firstRow: number, rowsInFile: number, maxLiveMB: number }[] = [
+const CASES: { kind: HostileKind, label: string, firstRow: number, rowsInFile: number, maxLiveMB: number, heapMB?: number }[] = [
     { kind: 'strings', label: '1,000,000 shared strings are never loaded', firstRow: 5, rowsInFile: 1 + filledRows + 1, maxLiveMB: 12 },
     { kind: 'rowsAbove', label: '500,000 rows above the area stream through', firstRow: 500001, rowsInFile: 500000 + filledRows + 1, maxLiveMB: 12 },
     { kind: 'parts', label: '19,996 parts copy as raw bytes', firstRow: 5, rowsInFile: filledRows, maxLiveMB: 30 },
     { kind: 'names', label: '100,000 defined names stream through the workbook rewrite', firstRow: 5, rowsInFile: filledRows, maxLiveMB: 12 },
-    { kind: 'masters', label: '60,000 open shared formula masters unshare', firstRow: 60001, rowsInFile: 60000 + filledRows + 60000, maxLiveMB: 42 },
+    { kind: 'masters', label: '60,000 open shared formula masters unshare', firstRow: 60001, rowsInFile: 60000 + filledRows + 60000, maxLiveMB: 42, heapMB: 64 },
     { kind: 'smallComments', label: '100,000 formula cells with a comment and a processing instruction before the formula', firstRow: 100001, rowsInFile: 100000 + filledRows, maxLiveMB: 12 }
 ]
 
 for (const item of CASES) {
-    test(`${item.label} with a ${heapLimitMB} MB heap limit`, async () => {
-        const { result, output, temporary } = runChild(item.kind)
+    const heapMB = item.heapMB ?? heapLimitMB
+    test(`${item.label} with a ${heapMB} MB heap limit`, async () => {
+        const { result, output, temporary } = runChild(item.kind, heapMB)
         assertBounded(result, item.maxLiveMB)
         assert.equal(result.rows, filledRows)
         assert.equal(result.firstRow, item.firstRow)

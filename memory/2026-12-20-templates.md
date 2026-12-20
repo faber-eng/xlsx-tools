@@ -103,3 +103,5 @@ The hostile template tests check the live heap after a forced collection and the
 - `SheetFill` checks the row number (1 to 1,048,576, `BAD_VALUE`), the shared formula index (`BAD_VALUE`) and the cell count of a row (16,384, `LIMIT`). The marker key `row * 16385 + column` needs the last limit.
 - Open: a test with a file that Excel saved, with a conditional format below the area. The tests use hand-built XML.
 
+
+- The hostile test with 60,000 open shared formula masters runs with a 64 MB heap limit, not 48 MB. Its live heap is 36.5 MB (the limit is 42 MB). At 48 MB, the peak before a garbage collection was 45 to 49 MB. Some CI runners stopped with out of memory, in 0.28.1 and 0.28.2 alike.

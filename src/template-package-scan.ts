@@ -1,4 +1,4 @@
-import { StringDecoder } from 'string_decoder'
+import { StrictUtf8Decoder } from './strict-utf8'
 import { MAX_ROW } from './formula-references'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS } from './read-styles'
 import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
@@ -21,11 +21,15 @@ export async function scanPart(archive: ZipArchive, name: string, registry: Stre
         return false
     }
     const scanner = new XmlScanner(handler, entry.name, { strict: true })
-    const decoder = new StringDecoder('utf8')
+    const decoder = new StrictUtf8Decoder(entry.name)
     const chunks = archive.chunks(entry, registry)
     try {
-        for await (const chunk of chunks) scanner.write(decoder.write(chunk))
-        scanner.write(decoder.end())
+        for await (const chunk of chunks) {
+            scanner.write(decoder.write(chunk))
+            decoder.throwIfProblem()
+        }
+        decoder.end()
+        decoder.throwIfProblem()
         scanner.end()
     } finally {
         await chunks.return(undefined)

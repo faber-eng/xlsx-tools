@@ -74,6 +74,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/crc32.ts` | CRC-32: `zlib.crc32`, or a table version that reads 8 bytes in each step. |
 | `src/zip-reader.ts` | Reads the zip directory (with Zip64) and streams one entry. Stops an entry that inflates past its declared size. `validateForRawCopy` and `rawChunks` give the compressed bytes of an entry for a template. They refuse unsafe names, shared bytes, encryption and Zip64. |
 | `src/xml-scanner.ts` | The small XML scanner. Keeps only an incomplete token (1,048,576 characters at most). No DTD. 256 levels of nesting. It pauses on request and can skip to an end tag. |
+| `src/strict-utf8.ts` | `StrictUtf8Decoder`: decodes the bytes of a template part. It refuses bytes that are not UTF-8 and characters that XML 1.0 does not allow. It gives the text before the first problem, so the first problem in the file wins. The strict paths (`scanPart`, `rewriteXml` with `strict`, `SheetRun`) use it. |
 | `src/xml-rewriter.ts` | `XmlRewriter` and `rewriteXml`: copies an XML part. It changes only what a handler names: an attribute, the content of an element, a whole element, or raw text near a tag. It uses `xml-scanner.ts`. The output buffer is 64 KiB, and the scanner pauses when it is full. |
 | `src/sheet-rows.ts` | Turns `sheetData` events into rows and cell values. |
 | `src/shared-strings.ts` | The packed shared string table with a byte limit. |

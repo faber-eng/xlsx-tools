@@ -23,9 +23,16 @@ const MARKER_ROW = `<row r="1">${inline('A1', '{{m}}')}</row>`
 export const FUZZ_SHEET = '<0><sheetData></><row><c t="inlineStr"><is><t>{{m}}</t></></c></sheetData></>'
 
 /** A worksheet from the second fuzz run, put into the full template. It keeps the drawing and table relationships of the template. */
-export function mutatedRealSheet(): Buffer {
+export function mutatedRealSheet(replaceBadBytes = false): Buffer {
     const files = unzipSync(fullTemplate())
-    files[PART] = readFileSync(path.join(__dirname, '..', 'fixtures', 'template', 'fuzz-mutated-sheet1.xml'))
+    const content = readFileSync(path.join(__dirname, '..', 'fixtures', 'template', 'fuzz-mutated-sheet1.xml'))
+    if (replaceBadBytes) {
+        for (let index = 0; index < content.length; index++) {
+            const byte = content[index]
+            if (byte >= 0x80 || (byte < 0x20 && byte !== 9 && byte !== 10 && byte !== 13)) content[index] = 0x78
+        }
+    }
+    files[PART] = content
     return Buffer.from(zipSync(files))
 }
 
@@ -42,7 +49,8 @@ const OUTSIDE_MESSAGE = `${PART} is not valid XML: text is outside the root elem
 
 export const MALFORMED_CASES: MalformedCase[] = [
     { label: 'fuzz input of 77 bytes', build: () => singleSheetPackage(FUZZ_SHEET), message: NAME_MESSAGE },
-    { label: 'fuzz input, a mutated real worksheet', build: mutatedRealSheet, message: END_MESSAGE },
+    { label: 'fuzz input, a mutated real worksheet (bytes that are not UTF-8 come before the wrong end tag)', build: mutatedRealSheet, message: `${PART} is not valid XML: the part has bytes that are not UTF-8` },
+    { label: 'fuzz input, a mutated real worksheet with the bad bytes replaced', build: () => mutatedRealSheet(true), message: END_MESSAGE },
     { label: 'empty end tag', build: () => singleSheetPackage(`${SHEET_OPEN}<row r="1"><c t="inlineStr"><is><t>{{m}}</t></is></c></></row></sheetData></worksheet>`), message: END_MESSAGE },
     { label: 'wrong end tag', build: () => singleSheetPackage(`${SHEET_OPEN}<row r="1"></c></row></sheetData></worksheet>`), message: END_MESSAGE },
     { label: 'end tag with the wrong case', build: () => singleSheetPackage(`${SHEET_OPEN}${MARKER_ROW}</sheetdata></worksheet>`), message: END_MESSAGE },

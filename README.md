@@ -2214,7 +2214,28 @@ Other agents can read the same file. It is a Markdown file.
 
 ## Roadmap
 
-Done: the writer, the reader for `.xlsx`, `.xls` and the HTML, XML and text files with an `.xls` name, the conversions, pictures, charts and formula reading. Done in 0.24: column width rules and text encodings for Japanese, Chinese, Korean and eastern European text. Done: templates (step 7). Next: `.ods` files, and more sheet features, with the same flat memory, then a speed pass and 1.0.0. A small release comes after 0.24. ISO date text with a trailing `Z` becomes a UTC date with `types: true`, and `addSheet` gets a sheet state option (visible, hidden, veryHidden).
+### Done
+
+- [x] Streaming `.xlsx` writer: styles, sheets, types, and the Go version
+- [x] Step 1: formulas, links, dropdown lists and objects
+- [x] Step 2: streaming `.xlsx` reader
+- [x] Step 3: CSV and JSON conversion, and the command line tool
+- [x] Step 4: `.xls` reader
+- [x] Step 4b: HTML, XML and text files with an `.xls` name
+- [x] Step 5: pictures
+- [x] Step 6: charts
+- [x] Step 6b: read formulas
+- [x] Step 6c: column width rules and input encodings
+- [x] Step 7: fill templates
+
+### Next
+
+- [ ] Step 8: read `.ods` files
+- [ ] Step 9: protection, passwords, comments, conditional formats and rich text
+- [ ] Speed pass and API review
+- [ ] 1.0.0
+
+Each step keeps the same flat memory.
 
 ```mermaid
 flowchart TB

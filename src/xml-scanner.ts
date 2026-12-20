@@ -42,6 +42,16 @@ export interface XmlHandler {
     open(name: string, attributes: XmlAttributes): void
     text(text: string): void
     close(name: string): void
+    /** The scanner calls this one time when it is made, so the handler can ask it for the namespace of the current element. */
+    attach?(scanner: XmlScanner): void
+}
+
+export const SPREADSHEET_MAIN_NAMESPACE = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+
+interface NamespaceBinding {
+    depth: number
+    prefix: string
+    uri: string
 }
 
 export interface XmlScannerOptions {
@@ -100,11 +110,52 @@ export class XmlScanner {
     private readonly strict: boolean
     private readonly openNames: string[] = []
     private rootSeen = false
+    private readonly bindings: NamespaceBinding[] = []
+    private readonly declared: NamespaceBinding[] = []
+    private tag = ''
 
     constructor(private readonly handler: XmlHandler, private readonly partName: string, options: XmlScannerOptions = {}) {
         this.rawDecoder = options.rawDecoder
         this.strict = options.strict === true
         this.pendingOffset = options.baseOffset ?? 0
+        handler.attach?.(this)
+    }
+
+    /** In `strict` mode, valid inside `open` and `close`: the name of the element with its prefix. */
+    get tagName(): string {
+        return this.tag
+    }
+
+    /**
+     * In `strict` mode, valid inside `open` and `close`: the prefix that an element written next to the element `qualified` (or inside it) needs,
+     * so that it is in the SpreadsheetML main namespace. It is empty when the default namespace is the main namespace, or when the element has no prefix.
+     * It fails with `BAD_XML` when no prefix in scope is bound to the main namespace.
+     */
+    mainPrefix(qualified: string): string {
+        if (this.resolve('') === SPREADSHEET_MAIN_NAMESPACE) return ''
+        const colon = qualified.indexOf(':')
+        if (colon === -1) return ''
+        const prefix = qualified.substring(0, colon)
+        if (this.resolve(prefix) === SPREADSHEET_MAIN_NAMESPACE) return prefix
+        const bindings = this.bindings
+        for (let index = bindings.length - 1; index >= 0; index--) {
+            const binding = bindings[index]
+            if (binding.prefix !== '' && binding.uri === SPREADSHEET_MAIN_NAMESPACE && this.resolve(binding.prefix) === binding.uri) return binding.prefix
+        }
+        throw new XlsxReadError('BAD_XML', `${this.partName} has an element with a prefix that is not bound to the main namespace`)
+    }
+
+    private resolve(prefix: string): string | undefined {
+        const bindings = this.bindings
+        for (let index = bindings.length - 1; index >= 0; index--) {
+            if (bindings[index].prefix === prefix) return bindings[index].uri
+        }
+        return undefined
+    }
+
+    private dropBindings(depth: number): void {
+        const bindings = this.bindings
+        while (bindings.length > 0 && bindings[bindings.length - 1].depth >= depth) bindings.pop()
     }
 
     get paused(): boolean {
@@ -295,9 +346,11 @@ export class XmlScanner {
             let nameEnd = end
             while (nameEnd > position + 2 && isSpace(buffer.charCodeAt(nameEnd - 1))) nameEnd--
             if (this.strict) this.checkEndTag(buffer, position + 2, nameEnd)
+            const closing = this.depth
             this.depth--
             this.finish = this.pendingOffset + end + 1
             this.handler.close(localName(buffer.substring(position + 2, nameEnd)))
+            if (this.strict && this.bindings.length > 0) this.dropBindings(closing)
             return end + 1
         }
         if (kind === 63) {
@@ -316,6 +369,7 @@ export class XmlScanner {
 
     private checkEndTag(buffer: string, from: number, to: number): void {
         const expected = this.openNames[this.openNames.length - 1]
+        this.tag = expected
         if (to - from !== expected.length || !buffer.startsWith(expected, from)) this.fail('an end tag does not name the open element')
         this.openNames.pop()
     }
@@ -338,16 +392,23 @@ export class XmlScanner {
 
     private scanStartTag(buffer: string, position: number, length: number): number {
         let index = position + 1
+        let validName = true
         while (index < length) {
             const code = buffer.charCodeAt(index)
             if (code === 62 || code === 47 || isSpace(code)) break
+            if (!isNameChar(code)) validName = false
             index++
         }
         if (index >= length) return -1
         if (index === position + 1) this.fail('an element has no name')
         const qualified = buffer.substring(position + 1, index)
         const name = localName(qualified)
-        if (this.strict) this.checkStartName(qualified)
+        if (this.strict) {
+            if (!validName || !isNameStart(buffer.charCodeAt(position + 1))) this.fail('an element or attribute name is not valid')
+            if (this.depth === 0 && this.rootSeen) this.fail('the part has more than one root element')
+            if (this.declared.length > 0) this.declared.length = 0
+            this.tag = qualified
+        }
         const attributes = this.attributes
         attributes.count = 0
         for (;;) {
@@ -360,6 +421,7 @@ export class XmlScanner {
                 if (this.strict) {
                     this.openNames.push(qualified)
                     this.rootSeen = true
+                    this.commitBindings(this.depth)
                 }
                 this.finish = this.pendingOffset + index + 1
                 this.handler.open(name, attributes)
@@ -371,9 +433,11 @@ export class XmlScanner {
                 if (this.depth + 1 > MAX_XML_DEPTH) this.tooDeep()
                 this.finish = this.pendingOffset + index + 2
                 this.rootSeen = true
+                if (this.strict) this.commitBindings(this.depth + 1)
                 this.handler.open(name, attributes)
                 this.skipName = undefined
                 this.handler.close(name)
+                if (this.strict) this.dropBindings(this.depth + 1)
                 return index + 2
             }
             const nameStart = index
@@ -395,6 +459,9 @@ export class XmlScanner {
             if (quote !== 34 && quote !== 39) this.fail(`the attribute ${attributeName} has no quotes`)
             const close = buffer.indexOf(quote === 34 ? '"' : "'", index + 1)
             if (close === -1) return -1
+            if (this.strict && attributeName.startsWith('xmlns') && (attributeName.length === 5 || attributeName.charCodeAt(5) === 58)) {
+                this.declared.push({ depth: 0, prefix: attributeName.length === 5 ? '' : attributeName.substring(6), uri: this.decode(this.raw(buffer.substring(index + 1, close))) })
+            }
             if (!attributeName.startsWith('xmlns')) {
                 if (attributes.count >= MAX_ATTRIBUTES) this.fail(`the element ${name} has more than ${MAX_ATTRIBUTES} attributes`)
                 const colon = attributeName.indexOf(':')
@@ -407,9 +474,14 @@ export class XmlScanner {
         }
     }
 
-    private checkStartName(qualified: string): void {
-        if (!isXmlName(qualified)) this.fail('an element or attribute name is not valid')
-        if (this.depth === 0 && this.rootSeen) this.fail('the part has more than one root element')
+    private commitBindings(depth: number): void {
+        const declared = this.declared
+        if (declared.length === 0) return
+        for (let index = 0; index < declared.length; index++) {
+            declared[index].depth = depth
+            this.bindings.push(declared[index])
+        }
+        declared.length = 0
     }
 
     private decode(text: string): string {

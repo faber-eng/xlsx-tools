@@ -848,7 +848,7 @@ Other refusals: a file with macros (`.xlsm`, `.xltm`) fails with `MACROS`. A tem
 
 A cell that has its `<v>` value before its `<f>` formula fails with `BAD_XML` when you open the template. The message names the cell and the sheet. Excel writes the formula first. Save the template again in Excel.
 
-A template with a part that is not well formed XML fails with `BAD_XML` when you open the template. The message names the part. An end tag must name the open element. A name must be valid. A part has one root element. Text cannot be outside the root element. A worksheet also needs the end of its `sheetData`, and it cannot have a `row` after it. Save the template again in Excel.
+A template with a part that is not well formed XML fails with `BAD_XML` when you open the template. The message names the part. An end tag must name the open element. A name must be valid. A part has one root element. Text cannot be outside the root element. A worksheet also needs the end of its `sheetData`, and it cannot have a `row` after it. A template can use a prefix for its elements (`<x:row>`). The library writes its elements with the prefix of the main namespace. If no prefix in scope is bound to the main namespace, the open fails with `BAD_XML`. Save the template again in Excel.
 
 - external links, OLE objects, ActiveX and form controls, data connections and query tables
 - Excel 4.0 macro sheets, dialog sheets and web extensions (task panes)

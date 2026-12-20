@@ -4,7 +4,7 @@ import { BufferRandomAccess, FileRandomAccess } from './random-access'
 import { DateStyleFlags } from './read-styles'
 import { TemplateError } from './template-error'
 import {
-    AttributeScan, ContentTypesScan, FormulaTextScan, HiddenNameScan, PlaceholderScan, StylesScan, TableScan, WellFormedScan, refuseCommentsBelow, scanPart
+    AttributeScan, ContentTypesScan, FormulaTextScan, HiddenNameScan, MainNamespaceScan, PlaceholderScan, StylesScan, TableScan, WellFormedScan, refuseCommentsBelow, scanPart
 } from './template-package-scan'
 import { HiddenNames, PlanSet, sheetKey, sheetMentionKeys } from './template-plan-set'
 import {
@@ -331,6 +331,7 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
     await scanPart(archive, workbookEntry.name, registry, workbook)
     const hiddenNames = new HiddenNameScan()
     await scanPart(archive, workbookEntry.name, registry, hiddenNames)
+    await scanPart(archive, workbookEntry.name, registry, new MainNamespaceScan())
     for (const [part, type] of contentTypes.overrides) {
         if (type !== TABLE_TYPE) continue
         const entry = archive.find(part)
@@ -365,7 +366,7 @@ export async function buildTemplateBase(opened: OpenedSource, options: OpenTempl
         else if (relationship.type.endsWith('/calcChain')) calcChainPart = target
     }
 
-    if (stylesPart !== undefined) await scanPart(archive, stylesPart, registry, new WellFormedScan(), false)
+    if (stylesPart !== undefined) await scanPart(archive, stylesPart, registry, new MainNamespaceScan(), false)
 
     const placeholders = new PlaceholderScan()
     if (sharedStringsPart !== undefined) await scanPart(archive, sharedStringsPart, registry, placeholders, false)

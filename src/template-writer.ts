@@ -21,7 +21,7 @@ import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
 import { XlsxReadError } from './xlsx-read-error'
 import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
-import { rewriteXml } from './xml-rewriter'
+import { prefixElements, rewriteXml } from './xml-rewriter'
 import { columnName } from './xml'
 
 const KEEP = '\u0001keep\u0001'
@@ -219,6 +219,8 @@ class AreaFill {
     readonly merges = new MergeList()
     private readonly prefix: string
     private readonly suffix: string
+    private readonly rowName: string
+    private readonly cellPrefix: string
     private readonly columnKeys: (string | undefined)[]
     private readonly keyLookup: KeyLookup
     private readonly formulas: (CompiledFormula | undefined)[]
@@ -234,6 +236,8 @@ class AreaFill {
         this.rowOffset = owner.planSet.offsetOf(index)
         this.prefix = rowTag.prefix
         this.suffix = rowTag.suffix
+        this.rowName = rowTag.name
+        this.cellPrefix = rowTag.childPrefix
         this.columnKeys = new Array(this.width)
         for (const [key, slots] of plan.keySlots) {
             for (let position = 0; position < slots.length; position++) {
@@ -286,7 +290,7 @@ class AreaFill {
     private buildRow(index: number, cells: GridCell[]): string {
         const plan = this.plan
         const rowNumber = plan.row + this.rowOffset + index
-        let xml = this.prefix + rowNumber + this.suffix
+        let xml = ''
         const templateCells = plan.cells
         for (let position = 0; position < templateCells.length; position++) {
             const template = templateCells[position]
@@ -295,7 +299,7 @@ class AreaFill {
             if (isKeep(given)) xml += this.templateCellXml(template, position, reference, index)
             else xml += cellXml(reference, this.owner.styles.styleFor(template.style, given as GridCell), given as GridCell)
         }
-        return xml + '</row>'
+        return `${this.prefix}${rowNumber}${this.suffix}${prefixElements(xml, this.cellPrefix)}</${this.rowName}>`
     }
 
     private templateCellXml(template: TemplateRowCell, position: number, reference: string, index: number): string {

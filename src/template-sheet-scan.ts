@@ -4,7 +4,7 @@ import { SharedFormulaTable } from './shared-formula-table'
 import { MAX_PLACEHOLDER_STRINGS, MAX_TEMPLATE_ROW_CHARS, MarkerCell, PLACEHOLDER_PATTERN, SharedMasterCell } from './template-plan'
 import { TemplateError } from './template-error'
 import { cellPosition, parseCellPosition, parseRangeText } from './template-refs'
-import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
+import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
 import { columnName } from './xml'
 
@@ -123,6 +123,18 @@ export class WorksheetScan implements XmlHandler {
     private valueSeen = false
     private inSparkline = false
     private ruleRange = ''
+    private scanner: XmlScanner | undefined
+    private cellTag = ''
+
+    attach(scanner: XmlScanner): void {
+        this.scanner = scanner
+    }
+
+    /** The fill writes elements next to this element. It needs a prefix that is bound to the main namespace here, so the open checks it. */
+    private checkPrefix(): void {
+        const scanner = this.scanner as XmlScanner
+        scanner.mainPrefix(scanner.tagName)
+    }
 
     constructor(private readonly options: SheetScanOptions) {
         this.shared = new SharedFormulaTable(options.maxExpandedChars, options.sheetName, options.expandedBudget)
@@ -207,7 +219,9 @@ export class WorksheetScan implements XmlHandler {
     private openOutsideData(name: string, attributes: XmlAttributes): void {
         const options = this.options
         switch (name) {
-            case 'sheetData': this.inSheetData = true; break
+            case 'worksheet': this.checkPrefix(); break
+            case 'sheetData': this.inSheetData = true; this.checkPrefix(); break
+            case 'mergeCells': this.checkPrefix(); break
             case 'row':
                 if (this.sheetDataClosed) throw new XlsxReadError('BAD_XML', `${options.partName} has a row after the end of the sheet data`)
                 break
@@ -319,6 +333,7 @@ export class WorksheetScan implements XmlHandler {
             data.rowsBelow = this.rowsSeen
             if (rows[this.nextArea] === row) {
                 data.seen = true
+                this.checkPrefix()
                 data.rowsBelow++
                 this.current = this.nextArea
             }
@@ -345,6 +360,7 @@ export class WorksheetScan implements XmlHandler {
         if (reference !== undefined && parseCellPosition(reference)) this.column = cellPosition.column
         else this.column++
         this.inCell = true
+        this.cellTag = (this.scanner as XmlScanner).tagName
         this.cellStyle = Number(attributes.get('s') ?? 0) || 0
         this.cellType = attributes.get('t') ?? ''
         this.value = ''
@@ -421,6 +437,7 @@ export class WorksheetScan implements XmlHandler {
         }
         const marker = this.markerOf()
         if (marker !== undefined) {
+            (this.scanner as XmlScanner).mainPrefix(this.cellTag)
             if (!this.inRow) throw new XlsxReadError('BAD_XML', `${options.partName} has a cell with a {{key}} text outside a row`)
             if (++options.markerBudget.used > MAX_PLACEHOLDER_STRINGS) {
                 throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_PLACEHOLDER_STRINGS} cells with a {{key}} text`)

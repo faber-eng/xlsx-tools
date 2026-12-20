@@ -41,6 +41,27 @@ export class WellFormedScan implements XmlHandler {
     close(_name: string): void {}
 }
 
+/** Reads a part of the main namespace that the fill writes into, to check that the elements that the fill adds can use a prefix of the main namespace. */
+export class MainNamespaceScan implements XmlHandler {
+    wantsText = false
+    private scanner: XmlScanner | undefined
+    private checked = false
+
+    attach(scanner: XmlScanner): void {
+        this.scanner = scanner
+    }
+
+    open(_name: string): void {
+        if (this.checked) return
+        this.checked = true
+        const scanner = this.scanner as XmlScanner
+        scanner.mainPrefix(scanner.tagName)
+    }
+
+    text(_text: string): void {}
+    close(_name: string): void {}
+}
+
 export class ContentTypesScan implements XmlHandler {
     wantsText = false
     readonly overrides = new Map<string, string>()

@@ -75,9 +75,12 @@ function isNameChar(code: number): boolean {
 }
 
 function isXmlName(name: string): boolean {
-    if (name.length === 0 || !isNameStart(name.charCodeAt(0))) return false
+    if (name.length === 0 || !isNameStart(name.charCodeAt(0)) || name.charCodeAt(0) === 58) return false
+    let colons = 0
     for (let index = 1; index < name.length; index++) {
-        if (!isNameChar(name.charCodeAt(index))) return false
+        const code = name.charCodeAt(index)
+        if (!isNameChar(code)) return false
+        if (code === 58 && (++colons > 1 || index === name.length - 1)) return false
     }
     return true
 }
@@ -118,6 +121,7 @@ export class XmlScanner {
     private readonly bound = new Map<string, boolean[]>()
     private readonly mainPrefixes = new Set<string>()
     private readonly seenNames: string[] = []
+    private readonly attributePrefixes: string[] = []
     private seenSet: Set<string> | undefined
     private tag = ''
 
@@ -437,13 +441,16 @@ export class XmlScanner {
 
     private scanStartTag(buffer: string, position: number, length: number): number {
         let index = position + 1
-        let validName = true
+        let validName = buffer.charCodeAt(index) !== 58
+        let colons = 0
         while (index < length) {
             const code = buffer.charCodeAt(index)
             if (code === 62 || code === 47 || isSpace(code)) break
             if (!isNameChar(code)) validName = false
+            else if (code === 58) colons++
             index++
         }
+        if (buffer.charCodeAt(index - 1) === 58 || colons > 1) validName = false
         if (index >= length) return -1
         if (index === position + 1) this.fail('an element has no name')
         const qualified = buffer.substring(position + 1, index)
@@ -453,6 +460,7 @@ export class XmlScanner {
             if (this.depth === 0 && this.rootSeen) this.fail('the part has more than one root element')
             if (this.declared.length > 0) this.declared.length = 0
             this.seenNames.length = 0
+            this.attributePrefixes.length = 0
             if (this.seenSet !== undefined && this.seenSet.size > 0) this.seenSet.clear()
             this.tag = qualified
         }
@@ -469,6 +477,7 @@ export class XmlScanner {
                     this.openNames.push(qualified)
                     this.rootSeen = true
                     this.commitBindings(this.depth)
+                    this.checkPrefixes(qualified)
                 }
                 this.finish = this.pendingOffset + index + 1
                 this.handler.open(name, attributes)
@@ -480,7 +489,10 @@ export class XmlScanner {
                 if (this.depth + 1 > MAX_XML_DEPTH) this.tooDeep()
                 this.finish = this.pendingOffset + index + 2
                 this.rootSeen = true
-                if (this.strict) this.commitBindings(this.depth + 1)
+                if (this.strict) {
+                    this.commitBindings(this.depth + 1)
+                    this.checkPrefixes(qualified)
+                }
                 this.handler.open(name, attributes)
                 this.skipName = undefined
                 this.handler.close(name)
@@ -520,11 +532,29 @@ export class XmlScanner {
                 const colon = attributeName.indexOf(':')
                 attributes.names[attributes.count] = colon === -1 ? attributeName : attributeName.substring(colon + 1)
                 attributes.prefixed[attributes.count] = colon !== -1
+                if (colon !== -1 && this.strict) this.attributePrefixes.push(attributeName.substring(0, colon))
                 attributes.values[attributes.count] = this.decode(this.raw(buffer.substring(index + 1, close)))
                 attributes.count++
             }
             index = close + 1
         }
+    }
+
+    private checkPrefixes(qualified: string): void {
+        const colon = qualified.indexOf(':')
+        if (colon !== -1 && !this.isBound(qualified.substring(0, colon))) this.unbound()
+        const prefixes = this.attributePrefixes
+        for (let index = 0; index < prefixes.length; index++) {
+            if (!this.isBound(prefixes[index])) this.unbound()
+        }
+    }
+
+    private isBound(prefix: string): boolean {
+        return prefix === 'xml' || this.bound.has(prefix)
+    }
+
+    private unbound(): never {
+        throw new XlsxReadError('BAD_XML', `${this.partName} has an element or attribute with a prefix that is not bound`)
     }
 
     private commitBindings(depth: number): void {

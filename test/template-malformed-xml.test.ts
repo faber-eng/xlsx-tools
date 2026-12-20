@@ -6,7 +6,7 @@ import * as path from 'node:path'
 import { openTemplate, readRows, XlsxReadError } from '../index'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { fullTemplate, inline, MAIN_NS } from './support/build-template'
-import { ACCEPTED_SHEETS, FUZZ_SHEET, MALFORMED_CASES, singleSheetPackage } from './support/malformed-sheets'
+import { ACCEPTED_SHEETS, FUZZ_SHEET, MALFORMED_CASES, singleSheetPackage, UNBOUND } from './support/malformed-sheets'
 import { assertPackageStrict, strictXmlProblem } from './support/strict-xml'
 
 async function fillAndRead(source: Buffer): Promise<void> {
@@ -111,4 +111,81 @@ test('many different attributes in one element are not repeated attributes', asy
     const attributes = Array.from({ length: 40 }, (_, index) => `a${index}="1"`).join(' ')
     const sheet = `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData><row r="1" ${attributes}>${inline('A1', '{{m}}')}</row></sheetData></worksheet>`
     await fillAndRead(singleSheetPackage(sheet))
+})
+
+const NAME_TEXT = 'is not valid XML: an element or attribute name is not valid'
+const WORKBOOK_UNBOUND = 'xl/workbook.xml has an element or attribute with a prefix that is not bound'
+
+test('the fuzz workbook with r:id:= is BAD_XML naming the workbook', async () => {
+    const files = unzipSync(fullTemplate())
+    const workbook = strFromU8(files['xl/workbook.xml'])
+    assert.ok(workbook.includes('r:id="rId1"'))
+    files['xl/workbook.xml'] = strToU8(workbook.replace('r:id="rId1"', 'r:id:="rId1"'))
+    await assert.rejects(openTemplate(Buffer.from(zipSync(files))), (error: XlsxReadError) =>
+        error.code === 'BAD_XML' && error.message === `xl/workbook.xml ${NAME_TEXT}`)
+})
+
+const NAME_MATRIX: [string, string, string | undefined][] = [
+    ['a: element', '<a:/>', `xl/workbook.xml ${NAME_TEXT}`],
+    [':a element', '<:a/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['a::b element', '<a::b xmlns:a="u"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['a:b:c element', '<a:b:c xmlns:a="u"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['xmlns: attribute', '<a xmlns:="u"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['a: attribute', '<a b:="1"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    [':a attribute', '<a :b="1"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['a::b attribute', '<a b::c="1"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['r:id: attribute', '<a xmlns:r="u" r:id:="1"/>', `xl/workbook.xml ${NAME_TEXT}`],
+    ['r:id attribute', '<a xmlns:r="u" r:id="1"/>', undefined],
+    ['xmlns alone', '<a xmlns="u"/>', undefined],
+    ['xml:space', '<a xml:space="preserve"/>', undefined],
+    ['é:a and a:é', '<é:a xmlns:é="u" xmlns:a="v" a:é="1" é:a="2"/>', undefined],
+    ['unbound element prefix', '<q:a/>', WORKBOOK_UNBOUND],
+    ['unbound attribute prefix', '<a q:b="1"/>', WORKBOOK_UNBOUND]
+]
+
+test('names that are not a QName are BAD_XML and the others open, in the workbook of a template', async () => {
+    for (const [label, element, message] of NAME_MATRIX) {
+        const files = unzipSync(fullTemplate())
+        files['xl/workbook.xml'] = strToU8(strFromU8(files['xl/workbook.xml']).replace('</workbook>', `${element}</workbook>`))
+        const source = Buffer.from(zipSync(files))
+        if (message === undefined) {
+            const template = await openTemplate(source)
+            await template.close()
+            continue
+        }
+        await assert.rejects(openTemplate(source), (error: XlsxReadError) => error.code === 'BAD_XML' && error.message === message, label)
+    }
+})
+
+test('the strict checker refuses names that are not a QName', () => {
+    for (const text of ['<a:/>', '<:a/>', '<a:b:c/>', '<a b:="1"/>', '<a :b="1"/>', '<a xmlns:="u"/>']) assert.notEqual(strictXmlProblem(text), undefined, text)
+    for (const text of ['<a q:b="1"/>', '<q:a/>']) assert.notEqual(strictXmlProblem(text), undefined, text)
+    for (const text of ['<r xmlns:q="u"><q:a q:b="1"/></r>', '<a:b xmlns:a="u" a:c="1"/>', '<é:a-1.b xmlns:é="u"/>']) assert.equal(strictXmlProblem(text), undefined, text)
+})
+
+function sheetWith(...parts: (string | number[])[]): Buffer {
+    const files = unzipSync(singleSheetPackage('<worksheet/>'))
+    files['xl/worksheets/sheet1.xml'] = new Uint8Array(Buffer.concat(parts.map(part => (typeof part === 'string' ? Buffer.from(part, 'utf8') : Buffer.from(part)))))
+    return Buffer.from(zipSync(files))
+}
+
+test('the first problem in the part wins between names, prefixes and bytes that are not UTF-8', async () => {
+    const head = `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData>`
+    const tail = '</sheetData></worksheet>'
+    const notUtf8 = 'xl/worksheets/sheet1.xml is not valid XML: the part has bytes that are not UTF-8'
+    const cases: [(string | number[])[], string][] = [
+        [[head, '<a:b:c/>', [0xff], tail], `xl/worksheets/sheet1.xml ${NAME_TEXT}`],
+        [[head, [0xff], '<a:b:c/>', tail], notUtf8],
+        [[head, '<q:a/>', [0xff], tail], UNBOUND],
+        [[head, [0xff], '<q:a/>', tail], notUtf8]
+    ]
+    for (const [parts, message] of cases) {
+        await assert.rejects(openTemplate(sheetWith(...parts)), (error: XlsxReadError) => error.code === 'BAD_XML' && error.message === message, message)
+    }
+})
+
+test('a prefix that is bound but not to the main namespace keeps the main namespace text', async () => {
+    const sheet = `<?xml version="1.0"?><q:worksheet xmlns:q="urn:other"><q:sheetData><q:row r="1">${inline('A1', '{{m}}')}</q:row></q:sheetData></q:worksheet>`
+    await assert.rejects(openTemplate(singleSheetPackage(sheet)), (error: XlsxReadError) =>
+        error.code === 'BAD_XML' && error.message === 'xl/worksheets/sheet1.xml has an element with a prefix that is not bound to the main namespace')
 })

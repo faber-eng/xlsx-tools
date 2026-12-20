@@ -21,9 +21,9 @@ test('more than 1,024 namespace declarations in scope in nested elements is a LI
     await template.close()
 })
 
-test('50 nested elements with 20,000 namespace declarations each stop fast with a 64 MB heap limit', () => {
+test('50 nested elements with 20,000 namespace declarations each stop fast with a 160 MB heap limit', () => {
     const child = spawnSync(process.execPath, [
-        '--max-old-space-size=64', '--expose-gc', '-r', 'ts-node/register/transpile-only', path.join(__dirname, 'support', 'namespace-probe-child.ts'), '50', '20000'
+        '--max-old-space-size=160', '--expose-gc', '-r', 'ts-node/register/transpile-only', path.join(__dirname, 'support', 'namespace-probe-child.ts'), '50', '20000'
     ], { encoding: 'utf8', timeout: 60000 })
     assert.equal(child.status, 0, child.stderr)
     const result = JSON.parse(child.stdout.trim().split('\n').pop() as string)

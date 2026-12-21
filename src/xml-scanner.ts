@@ -7,6 +7,9 @@ const MAX_ATTRIBUTES = 1024
 export const MAX_NAMESPACE_BINDINGS = 1024
 const LINEAR_ATTRIBUTE_NAMES = 8
 const MAX_PREFIX_CHARS = 64
+const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace'
+const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/'
+const XML_DECLARATION = /^[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(?:"1\.[0-9]+"|'1\.[0-9]+')(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:"([A-Za-z][A-Za-z0-9._-]*)"|'([A-Za-z][A-Za-z0-9._-]*)'))?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(?:"(?:yes|no)"|'(?:yes|no)'))?[ \t\r\n]*$/
 
 export class XmlAttributes {
     readonly names: string[] = []
@@ -54,6 +57,7 @@ export const SPREADSHEET_MAIN_NAMESPACE = 'http://schemas.openxmlformats.org/spr
 interface NamespaceBinding {
     depth: number
     prefix: string
+    uri: string
     isMain: boolean
 }
 
@@ -67,11 +71,16 @@ export interface XmlScannerOptions {
 }
 
 function isNameStart(code: number): boolean {
-    return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || code === 95 || code === 58 || code >= 128
+    if (code < 128) return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || code === 95 || code === 58
+    return (code >= 0xc0 && code <= 0xd6) || (code >= 0xd8 && code <= 0xf6) || (code >= 0xf8 && code <= 0x2ff) ||
+        (code >= 0x370 && code <= 0x37d) || (code >= 0x37f && code <= 0x1fff) || code === 0x200c || code === 0x200d ||
+        (code >= 0x2070 && code <= 0x218f) || (code >= 0x2c00 && code <= 0x2fef) || (code >= 0x3001 && code <= 0xdb7f) ||
+        (code >= 0xf900 && code <= 0xfdcf) || (code >= 0xfdf0 && code <= 0xfffd)
 }
 
 function isNameChar(code: number): boolean {
-    return isNameStart(code) || (code >= 48 && code <= 57) || code === 45 || code === 46
+    if (code < 128) return isNameStart(code) || (code >= 48 && code <= 57) || code === 45 || code === 46
+    return isNameStart(code) || code === 0xb7 || (code >= 0x300 && code <= 0x36f) || code === 0x203f || code === 0x2040 || (code >= 0xdc00 && code <= 0xdfff)
 }
 
 function isLocalStart(code: number): boolean {
@@ -87,6 +96,11 @@ function isXmlName(name: string): boolean {
         if (code === 58 && (++colons > 1 || !isLocalStart(name.charCodeAt(index + 1)))) return false
     }
     return true
+}
+
+function isXmlChar(code: number): boolean {
+    if (code >= 0x20) return code <= 0xd7ff || (code >= 0xe000 && code <= 0xfffd) || (code >= 0x10000 && code <= 0x10ffff)
+    return code === 9 || code === 10 || code === 13
 }
 
 function isSpace(code: number): boolean {
@@ -122,10 +136,12 @@ export class XmlScanner {
     private rootSeen = false
     private readonly bindings: NamespaceBinding[] = []
     private readonly declared: NamespaceBinding[] = []
-    private readonly bound = new Map<string, boolean[]>()
+    private readonly bound = new Map<string, NamespaceBinding[]>()
     private readonly mainPrefixes = new Set<string>()
     private readonly seenNames: string[] = []
     private readonly attributePrefixes: string[] = []
+    private readonly prefixedAttributes: string[] = []
+    private documentStart = 0
     private seenSet: Set<string> | undefined
     private tag = ''
 
@@ -164,7 +180,7 @@ export class XmlScanner {
 
     private isMainBound(prefix: string): boolean {
         const stack = this.bound.get(prefix)
-        return stack !== undefined && stack[stack.length - 1]
+        return stack !== undefined && stack[stack.length - 1].isMain
     }
 
     private pushBinding(binding: NamespaceBinding): void {
@@ -174,7 +190,7 @@ export class XmlScanner {
             stack = []
             this.bound.set(binding.prefix, stack)
         }
-        stack.push(binding.isMain)
+        stack.push(binding)
         if (binding.isMain) this.mainPrefixes.add(binding.prefix)
         else this.mainPrefixes.delete(binding.prefix)
     }
@@ -183,12 +199,12 @@ export class XmlScanner {
         const bindings = this.bindings
         while (bindings.length > 0 && bindings[bindings.length - 1].depth >= depth) {
             const prefix = (bindings.pop() as NamespaceBinding).prefix
-            const stack = this.bound.get(prefix) as boolean[]
+            const stack = this.bound.get(prefix) as NamespaceBinding[]
             stack.pop()
             if (stack.length === 0) {
                 this.bound.delete(prefix)
                 this.mainPrefixes.delete(prefix)
-            } else if (stack[stack.length - 1]) {
+            } else if (stack[stack.length - 1].isMain) {
                 this.mainPrefixes.add(prefix)
             } else {
                 this.mainPrefixes.delete(prefix)
@@ -257,12 +273,13 @@ export class XmlScanner {
         if (this.isPaused) throw new Error('The XML scanner is paused. Call resume() before write().')
         if (this.stopped) return
         let buffer = this.pending.length > 0 ? this.pending + block : block
-        if (!this.started) {
+        if (!this.started && buffer.length > 0) {
             this.started = true
             if (buffer.charCodeAt(0) === 0xfeff) {
                 buffer = buffer.substring(1)
                 this.pendingOffset++
             }
+            this.documentStart = this.pendingOffset
         }
         this.process(buffer)
     }
@@ -296,7 +313,10 @@ export class XmlScanner {
             } else if (buffer.charCodeAt(position) !== 60) {
                 const next = buffer.indexOf('<', position)
                 if (next === -1) break
-                if (this.strict && this.depth === 0) this.checkOutsideRoot(buffer, position, next)
+                if (this.strict) {
+                    if (this.depth === 0) this.checkOutsideRoot(buffer, position, next)
+                    this.checkUntil(buffer.substring(position, next), ']]>', 'text has the characters ]]>')
+                }
                 if (handler.wantsText) handler.text(this.decode(this.raw(buffer.substring(position, next))))
                 position = next
             } else {
@@ -414,7 +434,9 @@ export class XmlScanner {
         }
         if (kind === 63) {
             const end = buffer.indexOf('?>', position + 2)
-            return end === -1 ? -1 : end + 2
+            if (end === -1) return -1
+            if (this.strict) this.checkInstruction(buffer, position, end)
+            return end + 2
         }
         if (kind === 33) return this.scanDeclaration(buffer, position, length)
         return this.scanStartTag(buffer, position, length)
@@ -437,7 +459,9 @@ export class XmlScanner {
         if (length - position < 9) return -1
         if (buffer.startsWith('<!--', position)) {
             const end = buffer.indexOf('-->', position + 4)
-            return end === -1 ? -1 : end + 3
+            if (end === -1) return -1
+            if (this.strict && buffer.indexOf('--', position + 4) < end) this.fail('a comment has two hyphens together')
+            return end + 3
         }
         if (buffer.startsWith('<![CDATA[', position)) {
             const end = buffer.indexOf(']]>', position + 9)
@@ -471,6 +495,7 @@ export class XmlScanner {
             if (this.declared.length > 0) this.declared.length = 0
             this.seenNames.length = 0
             this.attributePrefixes.length = 0
+            this.prefixedAttributes.length = 0
             if (this.seenSet !== undefined && this.seenSet.size > 0) this.seenSet.clear()
             this.tag = qualified
         }
@@ -488,6 +513,7 @@ export class XmlScanner {
                     this.rootSeen = true
                     this.commitBindings(this.depth)
                     this.checkPrefixes(qualified)
+                    this.checkExpandedNames()
                 }
                 this.finish = this.pendingOffset + index + 1
                 this.handler.open(name, attributes)
@@ -502,6 +528,7 @@ export class XmlScanner {
                 if (this.strict) {
                     this.commitBindings(this.depth + 1)
                     this.checkPrefixes(qualified)
+                    this.checkExpandedNames()
                 }
                 this.handler.open(name, attributes)
                 this.skipName = undefined
@@ -530,14 +557,24 @@ export class XmlScanner {
             if (close === -1) return -1
             if (this.strict) {
                 this.checkAttributeTwice(attributeName)
+                const rawValue = buffer.substring(index + 1, close)
+                this.checkUntil(rawValue, '<', 'an attribute value has the character <')
+                const after = buffer.charCodeAt(close + 1)
+                if (close + 1 < length && after !== 62 && after !== 47 && !isSpace(after)) this.fail('attributes are not separated by white space')
                 if (attributeName.startsWith('xmlns') && (attributeName.length === 5 || attributeName.charCodeAt(5) === 58)) {
                     if (this.declared.length >= MAX_ATTRIBUTES) {
                         throw new XlsxReadError('LIMIT', `${this.partName} has an element with more than ${MAX_ATTRIBUTES} namespace declarations`)
                     }
-                    this.declared.push({ depth: 0, prefix: attributeName.length === 5 ? '' : attributeName.substring(6), isMain: this.isMainUri(buffer.substring(index + 1, close)) })
+                    const prefix = attributeName.length === 5 ? '' : attributeName.substring(6)
+                    const uri = this.decode(this.raw(rawValue))
+                    this.checkDeclaration(prefix, uri)
+                    this.declared.push({ depth: 0, prefix, uri, isMain: uri === SPREADSHEET_MAIN_NAMESPACE })
                 } else {
                     const colon = attributeName.indexOf(':')
-                    if (colon !== -1) this.attributePrefixes.push(attributeName.substring(0, colon))
+                    if (colon !== -1) {
+                        this.attributePrefixes.push(attributeName.substring(0, colon))
+                        this.prefixedAttributes.push(attributeName)
+                    }
                 }
             }
             if (!attributeName.startsWith('xmlns')) {
@@ -561,6 +598,52 @@ export class XmlScanner {
         }
     }
 
+    private checkExpandedNames(): void {
+        const names = this.prefixedAttributes
+        if (names.length < 2) return
+        for (let index = 0; index < names.length; index++) {
+            const colon = names[index].indexOf(':')
+            this.checkAttributeTwice(`\u0000${this.uriOf(names[index].substring(0, colon))}\u0000${names[index].substring(colon + 1)}`)
+        }
+    }
+
+    private uriOf(prefix: string): string {
+        if (prefix === 'xml') return XML_NAMESPACE
+        const stack = this.bound.get(prefix) as NamespaceBinding[]
+        return stack[stack.length - 1].uri
+    }
+
+    private checkDeclaration(prefix: string, uri: string): void {
+        const valid = prefix === 'xml'
+            ? uri === XML_NAMESPACE
+            : prefix !== 'xmlns' && uri !== XML_NAMESPACE && uri !== XMLNS_NAMESPACE && (uri !== '' || prefix === '')
+        if (!valid) this.fail('a namespace declaration is not valid')
+    }
+
+    /** Checks the references before the first `marker`, then refuses the marker, so the first problem in byte order wins. */
+    private checkUntil(text: string, marker: string, problem: string): void {
+        const at = text.indexOf(marker)
+        const checked = at === -1 ? text : text.substring(0, at)
+        if (checked.indexOf('&') !== -1) this.decode(this.raw(checked))
+        if (at !== -1) this.fail(problem)
+    }
+
+    private checkInstruction(buffer: string, position: number, end: number): void {
+        let index = position + 2
+        while (index < end && isNameChar(buffer.charCodeAt(index)) && buffer.charCodeAt(index) !== 58) index++
+        const target = buffer.substring(position + 2, index)
+        if (target.length === 0 || !isNameStart(target.charCodeAt(0)) || (index < end && !isSpace(buffer.charCodeAt(index)))) {
+            this.fail('a processing instruction has a name that is not valid')
+        }
+        if (target.length !== 3 || target.toLowerCase() !== 'xml') return
+        if (target !== 'xml') this.fail('a processing instruction has a name that is not valid')
+        if (this.pendingOffset + position !== this.documentStart) this.fail('the XML declaration is not at the start of the part')
+        const match = XML_DECLARATION.exec(buffer.substring(index, end))
+        if (match === null) this.fail('the XML declaration is not valid')
+        const encoding = match[1] ?? match[2]
+        if (encoding !== undefined && encoding.toLowerCase() !== 'utf-8') this.fail('the XML declaration names an encoding that is not UTF-8')
+    }
+
     private isBound(prefix: string): boolean {
         return prefix === 'xml' || this.bound.has(prefix)
     }
@@ -582,11 +665,6 @@ export class XmlScanner {
         declared.length = 0
     }
 
-    private isMainUri(raw: string): boolean {
-        if (raw === SPREADSHEET_MAIN_NAMESPACE) return true
-        return raw.indexOf('&') !== -1 && raw.length <= 8 * SPREADSHEET_MAIN_NAMESPACE.length && this.decode(this.raw(raw)) === SPREADSHEET_MAIN_NAMESPACE
-    }
-
     private decode(text: string): string {
         if (text.indexOf('&') === -1) return text
         let result = ''
@@ -594,7 +672,7 @@ export class XmlScanner {
         let ampersand = text.indexOf('&')
         while (ampersand !== -1) {
             let semicolon = text.indexOf(';', ampersand)
-            if (semicolon === -1 || semicolon - ampersand > 10) this.fail('a character reference is not complete')
+            if (semicolon === -1 || semicolon - ampersand > 10) this.fail(this.strict ? 'a reference is not valid' : 'a character reference is not complete')
             result += text.substring(last, ampersand)
             const reference = text.substring(ampersand + 1, semicolon)
             switch (reference) {
@@ -605,6 +683,7 @@ export class XmlScanner {
                 case 'apos': result += "'"; break
                 default: {
                     const codePoint = this.codePointOf(reference)
+                    if (this.strict && !isXmlChar(codePoint)) this.fail('a reference is not valid')
                     if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
                         const next = this.lowSurrogateAfter(text, semicolon + 1)
                         if (next === -1) this.refuse(reference)
@@ -632,6 +711,7 @@ export class XmlScanner {
     }
 
     private refuse(reference: string): never {
+        if (this.strict) this.fail('a reference is not valid')
         this.fail(`the reference &${reference}; is not allowed. A surrogate must be a high and a low reference together, and only 5 named references and numeric references work.`)
     }
 

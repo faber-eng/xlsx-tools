@@ -1,22 +1,58 @@
 import * as assert from 'node:assert/strict'
 import { strFromU8, unzipSync } from 'fflate'
 
-const NAME = /^[A-Za-z_\u0080-\uffff][A-Za-z0-9_.\-\u0080-\uffff]*(?::[A-Za-z_\u0080-\uffff][A-Za-z0-9_.\-\u0080-\uffff]*)?$/
+const START = 'A-Za-z_\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2FF}\\u{370}-\\u{37D}\\u{37F}-\\u{1FFF}\\u{200C}-\\u{200D}\\u{2070}-\\u{218F}\\u{2C00}-\\u{2FEF}\\u{3001}-\\u{D7FF}\\u{F900}-\\u{FDCF}\\u{FDF0}-\\u{FFFD}\\u{10000}-\\u{EFFFF}'
+const CHAR = `${START}0-9.\\-\\u{B7}\\u{300}-\\u{36F}\\u{203F}-\\u{2040}`
+const NCNAME = `[${START}][${CHAR}]*`
+const NAME = new RegExp(`^${NCNAME}(?::${NCNAME})?$`, 'u')
+const PI_TARGET = new RegExp(`^${NCNAME}$`, 'u')
+const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace'
+const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/'
+const DECLARATION = /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*("1\.[0-9]+"|'1\.[0-9]+')([ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*("[A-Za-z][A-Za-z0-9._-]*"|'[A-Za-z][A-Za-z0-9._-]*'))?([ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*("(yes|no)"|'(yes|no)'))?[ \t\r\n]*\?>$/
+
+function isXmlCharacter(code: number): boolean {
+    return code === 9 || code === 10 || code === 13 || (code >= 0x20 && code <= 0xd7ff) || (code >= 0xe000 && code <= 0xfffd) || (code >= 0x10000 && code <= 0x10ffff)
+}
+
+/** Decodes the references of a text, or returns undefined when one is not valid XML. */
+function decodeReferences(text: string): string | undefined {
+    const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+    let failed = false
+    const result = text.replace(/&([^;&]*)(;?)/g, (_whole, body: string, semicolon: string) => {
+        if (semicolon === '') {
+            failed = true
+            return ''
+        }
+        if (body in named) return named[body]
+        const number = /^#x([0-9a-fA-F]+)$/.exec(body) ?? /^#([0-9]+)$/.exec(body)
+        const code = number === null ? NaN : parseInt(number[1], body.startsWith('#x') ? 16 : 10)
+        if (!isXmlCharacter(code)) {
+            failed = true
+            return ''
+        }
+        return String.fromCodePoint(code)
+    })
+    return failed ? undefined : result
+}
 
 /** A strict check of one XML text: names, end tags that name the open element, one root, no attribute twice in one element, and only white space, comments and processing instructions outside it. */
 export function strictXmlProblem(text: string): string | undefined {
     const stack: string[] = []
-    const scopes: string[][] = []
+    const scopes: Map<string, string>[] = []
     let roots = 0
     let position = text.charCodeAt(0) === 0xfeff ? 1 : 0
     while (position < text.length) {
         const open = text.indexOf('<', position)
         const content = text.substring(position, open === -1 ? text.length : open)
         if (stack.length === 0 && content.trim() !== '') return 'text outside the root'
+        if (content.includes(']]>')) return 'text has ]]>'
+        if (decodeReferences(content) === undefined) return 'text has a reference that is not valid'
         if (open === -1) break
         if (text.startsWith('<!--', open)) {
             const end = text.indexOf('-->', open + 4)
             if (end === -1) return 'comment not closed'
+            const comment = text.substring(open + 4, end)
+            if (comment.includes('--') || comment.endsWith('-')) return 'comment has two hyphens together'
             position = end + 3
         } else if (text.startsWith('<![CDATA[', open)) {
             if (stack.length === 0) return 'CDATA outside the root'
@@ -26,6 +62,16 @@ export function strictXmlProblem(text: string): string | undefined {
         } else if (text.startsWith('<?', open)) {
             const end = text.indexOf('?>', open)
             if (end === -1) return 'processing instruction not closed'
+            const instruction = text.substring(open, end + 2)
+            const target = /^<\?([^ \t\r\n?]*)/.exec(instruction)?.[1] ?? ''
+            if (!PI_TARGET.test(target)) return `processing instruction target ${target} is not valid`
+            if (target.toLowerCase() === 'xml') {
+                const start = text.charCodeAt(0) === 0xfeff ? 1 : 0
+                if (target !== 'xml' || open !== start) return 'XML declaration not at the start'
+                const declaration = DECLARATION.exec(instruction)
+                if (declaration === null) return 'XML declaration not valid'
+                if (declaration[3] !== undefined && declaration[3].slice(1, -1).toLowerCase() !== 'utf-8') return 'XML declaration names an encoding that is not UTF-8'
+            }
             position = end + 2
         } else if (text.startsWith('</', open)) {
             const end = text.indexOf('>', open)
@@ -40,22 +86,49 @@ export function strictXmlProblem(text: string): string | undefined {
             const inner = text.substring(open + 1, end - 1)
             const selfClosing = inner.endsWith('/')
             const body = selfClosing ? inner.substring(0, inner.length - 1) : inner
-            const match = /^([^\s]*)((?:\s+[^\s=]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*$/.exec(body)
+            const match = /^([^ \t\r\n]*)((?:[ \t\r\n]+[^ \t\r\n=]+[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*'))*)[ \t\r\n]*$/.exec(body)
             if (match === null) return `start tag <${body}> is not valid`
             if (!NAME.test(match[1])) return `element name ${match[1]} is not valid`
             const names = new Set<string>()
-            const declared: string[] = []
-            for (const attribute of match[2].matchAll(/\s+([^\s=]+)\s*=/g)) {
-                if (!NAME.test(attribute[1])) return `attribute name ${attribute[1]} is not valid`
-                if (names.has(attribute[1])) return `attribute ${attribute[1]} is twice in one element`
-                names.add(attribute[1])
-                if (attribute[1].startsWith('xmlns:')) declared.push(attribute[1].substring(6))
+            const declared = new Map<string, string>()
+            for (const attribute of match[2].matchAll(/[ \t\r\n]+([^ \t\r\n=]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/g)) {
+                const name = attribute[1]
+                const raw = attribute[2] ?? attribute[3]
+                if (!NAME.test(name)) return `attribute name ${name} is not valid`
+                if (names.has(name)) return `attribute ${name} is twice in one element`
+                names.add(name)
+                if (raw.includes('<')) return `attribute ${name} has <`
+                const value = decodeReferences(raw)
+                if (value === undefined) return `attribute ${name} has a reference that is not valid`
+                if (name === 'xmlns' || name.startsWith('xmlns:')) {
+                    const prefix = name === 'xmlns' ? '' : name.substring(6)
+                    const valid = prefix === 'xml'
+                        ? value === XML_NAMESPACE
+                        : prefix !== 'xmlns' && value !== XML_NAMESPACE && value !== XMLNS_NAMESPACE && (value !== '' || prefix === '')
+                    if (!valid) return `namespace declaration ${name} is not valid`
+                    declared.set(prefix, value)
+                }
             }
-            const bound = (prefix: string): boolean => prefix === 'xml' || declared.includes(prefix) || scopes.some(scope => scope.includes(prefix))
+            const uriOf = (prefix: string): string | undefined => {
+                if (prefix === 'xml') return XML_NAMESPACE
+                if (declared.has(prefix)) return declared.get(prefix)
+                for (let index = scopes.length - 1; index >= 0; index--) {
+                    if (scopes[index].has(prefix)) return scopes[index].get(prefix)
+                }
+                return undefined
+            }
+            const expanded = new Set<string>()
             const used = [match[1], ...[...names].filter(name => name !== 'xmlns' && !name.startsWith('xmlns:'))]
-            for (const name of used) {
+            for (let index = 0; index < used.length; index++) {
+                const name = used[index]
                 const colon = name.indexOf(':')
-                if (colon !== -1 && !bound(name.substring(0, colon))) return `the prefix of ${name} is not bound`
+                if (colon === -1) continue
+                const uri = uriOf(name.substring(0, colon))
+                if (uri === undefined || uri === '') return `the prefix of ${name} is not bound`
+                if (index === 0) continue
+                const key = `${uri} ${name.substring(colon + 1)}`
+                if (expanded.has(key)) return `attribute ${name} has the same expanded name as another attribute`
+                expanded.add(key)
             }
             if (!selfClosing) scopes.push(declared)
             if (stack.length === 0 && ++roots > 1) return 'more than one root'

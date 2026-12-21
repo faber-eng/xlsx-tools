@@ -1,6 +1,7 @@
 import { Readable } from 'stream'
 import { StringDecoder } from 'string_decoder'
 import { CellValue, DateTimeZone } from './cell-values'
+import { preferDamage } from './entry-damage'
 import { FormulaValue, ReadCellValue } from './object-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
@@ -404,9 +405,11 @@ class WorkbookReader implements RawWorkbook {
         const decoder = new StringDecoder('utf8')
         const chunks = this.archive.chunks(entry, this.registry)
         try {
-            for await (const chunk of chunks) {
+            for (;;) {
+                const next = await chunks.next()
+                if (next.done === true) break
                 if (handler.finished) continue
-                scanner.write(decoder.write(chunk))
+                scanner.write(decoder.write(next.value))
                 yield* settle(scanner, handler.queue)
             }
             if (handler.finished) return
@@ -415,6 +418,8 @@ class WorkbookReader implements RawWorkbook {
             if (handler.finished) return
             scanner.end()
             if (!handler.finished) throw new XlsxReadError('BAD_XML', `${part} ends before the end of the sheet data`)
+        } catch (error) {
+            await preferDamage(chunks, error)
         } finally {
             await chunks.return(undefined)
         }
@@ -547,9 +552,15 @@ export async function scanEntry(archive: ZipArchive, entry: ZipEntry, registry: 
     const decoder = new StringDecoder('utf8')
     const chunks = archive.chunks(entry, registry)
     try {
-        for await (const chunk of chunks) scanner.write(decoder.write(chunk))
+        for (;;) {
+            const next = await chunks.next()
+            if (next.done === true) break
+            scanner.write(decoder.write(next.value))
+        }
         scanner.write(decoder.end())
         scanner.end()
+    } catch (error) {
+        await preferDamage(chunks, error)
     } finally {
         await chunks.return(undefined)
     }

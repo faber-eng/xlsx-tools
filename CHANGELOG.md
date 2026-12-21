@@ -26,6 +26,7 @@ Each version has these sections when they apply:
   - a name with a character that is not a name character of XML 1.0, such as `a$b` or `a×b`.
 - A part that declares the encoding ISO-8859-1 with only ASCII text opened. Now it fails with `the XML declaration names an encoding that is not UTF-8`.
 - A byte order mark that came in two reads was not removed. The open of a template then failed with `text is outside the root element`. This fix also applies to the readers.
+- A zip entry with a bad CRC-32 and also a problem in its data gave the error of the data. An example is `BAD_VALUE` for a bad row number. Now a damaged entry gives `BAD_ZIP`, whatever else is wrong in its data. After an error in the data, the library reads the rest of the entry to check it. This applies to the template open and to the readers. A size limit during this read keeps the error of the data.
 - The first problem in the file wins. The check of the prefixes and the check of two attributes with the same namespace run at the end of a start tag. The readers do not change. The Go port has the same rules.
 
 ## 0.28.6 (2026-12-21)

@@ -234,12 +234,13 @@ test('the first problem in byte order wins', async () => {
     for (const [label, sheet, message] of cases) assert.equal(await openMessage(sheetPackage(sheet)), message, label)
 })
 
-test('an ISO-8859-1 declaration with only ASCII content keeps opening, and a Latin-1 byte is refused', async () => {
+test('an ISO-8859-1 declaration is refused, also with only ASCII content', async () => {
     const declaration = '<?xml version="1.0" encoding="ISO-8859-1"?>'
+    const encoding = `${SHEET} is not valid XML: the XML declaration names an encoding that is not UTF-8`
     const ascii = sheetOf(declaration, `<worksheet xmlns="${MAIN_NS}"><sheetData><row r="1">`, MARKER_CELL, SHEET_TAIL)
-    assert.equal(await openMessage(ascii), 'opened')
+    assert.equal(await openMessage(ascii), encoding)
     const latin = sheetOf(declaration, `<worksheet xmlns="${MAIN_NS}"><sheetData><row r="1">`, inline('A1', 'caf'), [0xe9], SHEET_TAIL)
-    assert.equal(await openMessage(latin), `${SHEET} is not valid XML: ${NOT_UTF8}`)
+    assert.equal(await openMessage(latin), encoding)
 })
 
 test('a UTF-16 part with a byte order mark is refused with the UTF-8 text', async () => {

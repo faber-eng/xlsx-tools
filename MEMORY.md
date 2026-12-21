@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [Strict template XML and damaged entries](memory/2026-12-22-strict-template-xml.md) - The template open refuses what a namespace-aware XML 1.0 parser refuses. The first problem in byte order wins, except the two prefix checks at the end of a start tag. A damaged zip entry gives `BAD_ZIP`, whatever else is wrong in its data.
 - [Fill templates](memory/2026-12-20-templates.md) - Rule T for rows below an area. Areas from the markers and `values`, no heuristic. Several areas in sheet order (`AREA_ORDER`). Hidden names `_fill_<n>` for totals above the data. `ACTIVE_CONTENT` and `allowActiveContent`. Known limit of the sheet name fold. Memory numbers.
 - [Background deflate](memory/2026-12-18-background-deflate.md) - `backgroundCompression: true` (off by default) compresses each sheet in one zlib stream, off the main thread. The default is the sync compression of 0.26.0. With 2 CPUs the stream costs 33% to 42% more CPU time. `createStreamProcessor` stays sync. The `WritableSink.flushed()` drain race. The queue of uncompressed XML has a 128 KiB limit.
 - [No runtime dependencies](memory/2026-12-18-zero-dependencies.md) - `fflate` and `htmlparser2` are gone. The HTML input of the writer uses the reader tokenizer. Own streaming zip writer with Zip64 records, byte for byte the same output as `fflate`. The workbook writer keeps the 4 GiB limit.

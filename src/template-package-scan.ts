@@ -1,3 +1,4 @@
+import { preferDamage } from './entry-damage'
 import { StrictUtf8Decoder } from './strict-utf8'
 import { MAX_ROW } from './formula-references'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS } from './read-styles'
@@ -24,13 +25,17 @@ export async function scanPart(archive: ZipArchive, name: string, registry: Stre
     const decoder = new StrictUtf8Decoder(entry.name)
     const chunks = archive.chunks(entry, registry)
     try {
-        for await (const chunk of chunks) {
-            scanner.write(decoder.write(chunk))
+        for (;;) {
+            const next = await chunks.next()
+            if (next.done === true) break
+            scanner.write(decoder.write(next.value))
             decoder.throwIfProblem()
         }
         decoder.end()
         decoder.throwIfProblem()
         scanner.end()
+    } catch (error) {
+        await preferDamage(chunks, error)
     } finally {
         await chunks.return(undefined)
     }

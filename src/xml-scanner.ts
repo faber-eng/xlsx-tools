@@ -559,8 +559,9 @@ export class XmlScanner {
                 this.checkAttributeTwice(attributeName)
                 const rawValue = buffer.substring(index + 1, close)
                 this.checkUntil(rawValue, '<', 'an attribute value has the character <')
+                if (close + 1 >= length) return -1
                 const after = buffer.charCodeAt(close + 1)
-                if (close + 1 < length && after !== 62 && after !== 47 && !isSpace(after)) this.fail('attributes are not separated by white space')
+                if (after !== 62 && after !== 47 && !isSpace(after)) this.fail('attributes are not separated by white space')
                 if (attributeName.startsWith('xmlns') && (attributeName.length === 5 || attributeName.charCodeAt(5) === 58)) {
                     if (this.declared.length >= MAX_ATTRIBUTES) {
                         throw new XlsxReadError('LIMIT', `${this.partName} has an element with more than ${MAX_ATTRIBUTES} namespace declarations`)

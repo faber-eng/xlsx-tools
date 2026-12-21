@@ -284,7 +284,10 @@ test('every split of the input gives the same result as the whole input', () => 
         ...DECLARATIONS.map(([, declaration]) => workbookText('', declaration)),
         ...ACCEPTED.map(([, inside]) => workbookText(inside)),
         ...DECLARATIONS_ACCEPTED.map(([, declaration]) => workbookText('', declaration)),
-        '<?xml version="1.0"?><a x="&amp;&#x41;&#65;">t&lt;&#x1F600;]]&gt;<!-- c - d --><?pi a?></a>'
+        '<?xml version="1.0"?><a x="&amp;&#x41;&#65;">t&lt;&#x1F600;]]&gt;<!-- c - d --><?pi a?></a>',
+        '<root xmlns:p=""a="1"/>',
+        '<root xmlns:p=""a="&bad;"/>',
+        '<root xmlns:p="u"a="1"/>'
     ]
     for (const document of documents) {
         const whole = scanOutcome([document])

@@ -1,6 +1,6 @@
 # Strict template XML and damaged entries
 
-Date: 2026-12-22. Version 0.28.7. The Go port v0.18.2 has the same rules.
+Date: 2026-12-21. Version 0.28.7. The Go port v0.18.2 has the same rules.
 
 ## Decision
 

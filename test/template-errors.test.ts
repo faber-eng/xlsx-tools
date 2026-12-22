@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { openTemplate, TemplateError, XlsxReadError } from '../index'
+import { image, openTemplate, readRows, TemplateError, XlsxReadError } from '../index'
 import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate, twoAreaTemplate } from './support/build-template'
 
 const FULL_OPEN = { area: { sheet: 'Data', cell: 'A5' } } as { area: { sheet: string, cell: string } }
@@ -48,6 +48,89 @@ test('a key that starts or ends with white space is not a marker', async () => {
         const source = oneSheetTemplate(`<row r="1">${inline('A1', texts[index])}</row>`)
         await assert.rejects(openTemplate(source), (error: TemplateError) => messageHas(error, 'NO_AREA'), texts[index])
     }
+})
+
+const INVISIBLE_ENDS = [0xad, 0x61c, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202e, 0x2060, 0x2064, 0x206f, 0xfeff]
+
+test('a key that starts or ends with an invisible character is not a marker', async () => {
+    for (let index = 0; index < INVISIBLE_ENDS.length; index++) {
+        const hidden = String.fromCharCode(INVISIBLE_ENDS[index])
+        const texts = [`{{${hidden}date}}`, `{{date${hidden}}}`, `{{${hidden}}}`, `{{items${hidden}.price}}`, `{{items.${hidden}price}}`]
+        for (let position = 0; position < texts.length; position++) {
+            const source = oneSheetTemplate(`<row r="1">${inline('A1', texts[position])}</row>`)
+            await assert.rejects(openTemplate(source), (error: TemplateError) => messageHas(error, 'NO_AREA'), JSON.stringify(texts[position]))
+        }
+    }
+})
+
+test('an invisible character inside a key stays, and the characters next to the list are not in it', async () => {
+    const keys = ['a.b\u200b.c', 'a.b.\u200bc', 'St. Name', 'a\u200cb', 'a\u00adb', '\u00acx\u00ae', '\u2010x\u2027', '\u2070x\u2070', '\ud83c\udff4\udb40\udc67\udb40\udc7f']
+    for (let index = 0; index < keys.length; index++) {
+        const template = await openTemplate(oneSheetTemplate(`<row r="1">${inline('A1', `{{${keys[index]}}}`)}</row>`))
+        assert.deepEqual(template.markers.map(marker => marker.key), [keys[index]])
+        await template.close()
+    }
+})
+
+type FillWriter = ReturnType<Awaited<ReturnType<typeof openTemplate>>['createWriter']>
+
+async function rejectsWrite(source: Buffer, write: (writer: FillWriter) => Promise<unknown>, check: (error: Error) => true, values?: Record<string, never>): Promise<void> {
+    const template = await openTemplate(source)
+    try {
+        const writer = template.createWriter(collect().stream, { values })
+        await assert.rejects(async () => {
+            await write(writer)
+            await writer.end()
+        }, check)
+    } finally {
+        await template.close()
+    }
+}
+
+test('TOO_MANY_CELLS: a row with more cells than the area', async () => {
+    const source = oneSheetTemplate(`<row r="1">${inline('A1', '{{a}}')}${inline('B1', '{{b}}')}</row>`)
+    await rejectsWrite(source, writer => writer.writeRows([{ cells: [{ value: 1 }, { value: 2 }, { value: 3 }] }]),
+        error => messageHas(error as TemplateError, 'TOO_MANY_CELLS', 'The row has 3 cells, but the area has 2 columns (A to B).'))
+})
+
+test('UNSUPPORTED_FEATURE: a header row and a picture in the rows or in a single value', async () => {
+    const source = oneSheetTemplate(`<row r="1">${inline('A1', '{{a}}')}</row>`)
+    const picture = image(Buffer.from('not read'))
+    await rejectsWrite(source, writer => writer.writeRows([{ header: true, cells: [{ value: 1 }] }]), error => messageHas(error as TemplateError, 'UNSUPPORTED_FEATURE', 'no header rows'))
+    await rejectsWrite(source, writer => writer.writeObjects([{ a: picture }]), error => messageHas(error as TemplateError, 'UNSUPPORTED_FEATURE', 'Pictures in the rows'))
+    const single = oneSheetTemplate(`<row r="1">${inline('A1', '{{logo}}')}</row><row r="2">${inline('A2', '{{a}}')}</row>`)
+    await rejectsWrite(single, writer => writer.writeObjects([{ a: 1 }]), error => messageHas(error as TemplateError, 'UNSUPPORTED_FEATURE', 'Pictures in the cells'), { logo: picture as never })
+})
+
+test('LIMIT: a new date style on a template with the largest number of cell styles', async () => {
+    const styles = `<?xml version="1.0"?><styleSheet xmlns="${MAIN_NS}"><cellXfs count="65490">${'<xf numFmtId="0"/>'.repeat(65490)}</cellXfs></styleSheet>`
+    const source = buildPackage({
+        overrides: { 'xl/worksheets/sheet1.xml': `${CT}.spreadsheetml.worksheet+xml`, 'xl/styles.xml': `${CT}.spreadsheetml.styles+xml` },
+        parts: {
+            'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns="${MAIN_NS}" xmlns:r="${REL_NS}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+            'xl/_rels/workbook.xml.rels': rels(`<Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${REL_NS}/styles" Target="styles.xml"/>`),
+            'xl/styles.xml': styles,
+            'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData><row r="1">${inline('A1', '{{a}}')}</row></sheetData></worksheet>`
+        }
+    })
+    await rejectsWrite(source, writer => writer.writeObjects([{ a: new Date(0) }]), error => {
+        assert.ok(error instanceof XlsxReadError, String(error))
+        assert.equal(error.code, 'LIMIT')
+        assert.ok(error.message.includes('65490 different cell styles'), error.message)
+        return true
+    })
+})
+
+test('a key with white space after a dot is a single value', async () => {
+    const template = await openTemplate(oneSheetTemplate(`<row r="1">${inline('A1', '{{St. Name}}')}</row><row r="2">${inline('A2', '{{a}}')}</row>`))
+    const target = collect()
+    const writer = template.createWriter(target.stream, { values: { 'St. Name': 'ok' } })
+    await writer.writeObjects([{ a: 'x' }])
+    await writer.end()
+    await template.close()
+    const rows: unknown[][] = []
+    for await (const row of readRows(target.buffer())) rows.push(row.values)
+    assert.deepEqual(rows, [['ok'], ['x']])
 })
 
 test('one rule for shared strings, inline strings, text results, single values and markers', async () => {

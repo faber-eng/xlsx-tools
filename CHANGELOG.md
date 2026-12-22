@@ -13,7 +13,7 @@ Each version has these sections when they apply:
 
 ### Changed
 
-- A template key cannot start or end with an invisible character. Before, a `{{date}}` cell with a zero width space before `date` was a marker with a different key, and the fill left the column empty. Now the cell is plain text, the same as `{{ date }}`. The characters are U+00AD, U+061C, U+180E, U+200B to U+200F, U+202A to U+202E, U+2060 to U+206F and U+FEFF. An invisible character inside a key does not change. If the library does not find a marker that looks right, type the cell again.
+- A template key cannot start or end with an invisible character. The first dot of a key such as `{{items.price}}` cannot have one next to it. Before, a `{{date}}` cell with a zero width space before `date` was a marker with a different key, and the fill left the column empty. Now the cell is plain text, the same as `{{ date }}`. The characters are U+00AD, U+061C, U+180E, U+200B to U+200F, U+202A to U+202E, U+2060 to U+206F and U+FEFF. An invisible character at another place in a key does not change. If the library does not find a marker that looks right, type the cell again.
 - The template writer gives named errors where it gave a plain `Error`. If your code compares the class or the name of these errors, change it. The messages do not change.
   - A row with more cells than the area has columns: `TemplateError` with the new code `TOO_MANY_CELLS`.
   - A header row, a picture in the rows, or a picture in `values`: `TemplateError` with the code `UNSUPPORTED_FEATURE`.

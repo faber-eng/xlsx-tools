@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { image, openTemplate, TemplateError, XlsxReadError } from '../index'
+import { image, openTemplate, readRows, TemplateError, XlsxReadError } from '../index'
 import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate, twoAreaTemplate } from './support/build-template'
 
 const FULL_OPEN = { area: { sheet: 'Data', cell: 'A5' } } as { area: { sheet: string, cell: string } }
@@ -55,7 +55,7 @@ const INVISIBLE_ENDS = [0xad, 0x61c, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x2
 test('a key that starts or ends with an invisible character is not a marker', async () => {
     for (let index = 0; index < INVISIBLE_ENDS.length; index++) {
         const hidden = String.fromCharCode(INVISIBLE_ENDS[index])
-        const texts = [`{{${hidden}date}}`, `{{date${hidden}}}`, `{{${hidden}}}`]
+        const texts = [`{{${hidden}date}}`, `{{date${hidden}}}`, `{{${hidden}}}`, `{{items${hidden}.price}}`, `{{items.${hidden}price}}`]
         for (let position = 0; position < texts.length; position++) {
             const source = oneSheetTemplate(`<row r="1">${inline('A1', texts[position])}</row>`)
             await assert.rejects(openTemplate(source), (error: TemplateError) => messageHas(error, 'NO_AREA'), JSON.stringify(texts[position]))
@@ -64,7 +64,7 @@ test('a key that starts or ends with an invisible character is not a marker', as
 })
 
 test('an invisible character inside a key stays, and the characters next to the list are not in it', async () => {
-    const keys = ['a\u200cb', 'a\u00adb', '\u00acx\u00ae', '\u2010x\u2027', '\u2070x\u2070', '\ud83c\udff4\udb40\udc67\udb40\udc7f']
+    const keys = ['a.b\u200b.c', 'a.b.\u200bc', 'St. Name', 'a\u200cb', 'a\u00adb', '\u00acx\u00ae', '\u2010x\u2027', '\u2070x\u2070', '\ud83c\udff4\udb40\udc67\udb40\udc7f']
     for (let index = 0; index < keys.length; index++) {
         const template = await openTemplate(oneSheetTemplate(`<row r="1">${inline('A1', `{{${keys[index]}}}`)}</row>`))
         assert.deepEqual(template.markers.map(marker => marker.key), [keys[index]])
@@ -119,6 +119,18 @@ test('LIMIT: a new date style on a template with the largest number of cell styl
         assert.ok(error.message.includes('65490 different cell styles'), error.message)
         return true
     })
+})
+
+test('a key with white space after a dot is a single value', async () => {
+    const template = await openTemplate(oneSheetTemplate(`<row r="1">${inline('A1', '{{St. Name}}')}</row><row r="2">${inline('A2', '{{a}}')}</row>`))
+    const target = collect()
+    const writer = template.createWriter(target.stream, { values: { 'St. Name': 'ok' } })
+    await writer.writeObjects([{ a: 'x' }])
+    await writer.end()
+    await template.close()
+    const rows: unknown[][] = []
+    for await (const row of readRows(target.buffer())) rows.push(row.values)
+    assert.deepEqual(rows, [['ok'], ['x']])
 })
 
 test('one rule for shared strings, inline strings, text results, single values and markers', async () => {

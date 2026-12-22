@@ -12,7 +12,8 @@ export const MAX_LISTED_NAMES = 20
 export const DEFAULT_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 export const DEFAULT_MAX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
 
-export const PLACEHOLDER_PATTERN = /^\{\{(?!\s)([^{}\u0000-\u001f]{1,255})(?<!\s)\}\}$/
+/** The ends of a key cannot be white space or an invisible character. The list is fixed, because the Unicode tables of Node.js and Go can differ. */
+export const PLACEHOLDER_PATTERN = /^\{\{(?![\s\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f])([^{}\u0000-\u001f]{1,255})(?<![\s\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f])\}\}$/
 
 export type TemplateCellKind = 'placeholder' | 'formula' | 'constant' | 'empty'
 

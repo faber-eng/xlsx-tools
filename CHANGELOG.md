@@ -9,6 +9,17 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.28.8 (2026-12-22)
+
+### Changed
+
+- A template key cannot start or end with an invisible character. Before, a `{{date}}` cell with a zero width space before `date` was a marker with a different key, and the fill left the column empty. Now the cell is plain text, the same as `{{ date }}`. The characters are U+00AD, U+061C, U+180E, U+200B to U+200F, U+202A to U+202E, U+2060 to U+206F and U+FEFF. An invisible character inside a key does not change. If the library does not find a marker that looks right, type the cell again.
+- The template writer gives named errors where it gave a plain `Error`. If your code compares the class or the name of these errors, change it. The messages do not change.
+  - A row with more cells than the area has columns: `TemplateError` with the new code `TOO_MANY_CELLS`.
+  - A header row, a picture in the rows, or a picture in `values`: `TemplateError` with the code `UNSUPPORTED_FEATURE`.
+  - More than 65,490 cell styles, because the fill adds styles for dates: `XlsxReadError` with the code `LIMIT`.
+- The README says which parts of a template the library checks. The library copies the other parts as they are.
+
 ## 0.28.7 (2026-12-21)
 
 ### Fixed

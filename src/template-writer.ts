@@ -130,7 +130,7 @@ class StyleDeriver {
         const raw = styles.rawXf.get(base)
         if (raw === undefined) return base
         if (styles.cellXfCount + this.xfs.length >= MAX_TEMPLATE_CELLXFS) {
-            throw new Error(`The workbook has more than ${MAX_TEMPLATE_CELLXFS} different cell styles. Excel cannot open it. Use fewer different date columns in the template.`)
+            throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_TEMPLATE_CELLXFS} different cell styles. Excel cannot open it. Use fewer different date columns in the template.`)
         }
         let formatId = this.formatIds.get(formatCode)
         if (formatId === undefined) {
@@ -279,7 +279,7 @@ class AreaFill {
 
     private emitRow(cells: GridCell[]): void {
         if (cells.length > this.width) {
-            throw new Error(`The row has ${cells.length} cells, but the area has ${this.width} columns (${columnName(this.plan.firstColumn - 1)} to ${columnName(this.plan.lastColumn - 1)}).`)
+            throw new TemplateError('TOO_MANY_CELLS', `The row has ${cells.length} cells, but the area has ${this.width} columns (${columnName(this.plan.firstColumn - 1)} to ${columnName(this.plan.lastColumn - 1)}).`)
         }
         const index = this.layout.rowCount
         this.owner.assertCanWrite(this.index, index + 1)
@@ -327,13 +327,13 @@ class AreaFill {
 
     private prepare(row: RowInput): RowInput {
         if (row.header === true) {
-            throw new Error('A template has no header rows to write. The header is in the template. Remove the header row or th cells.')
+            throw new TemplateError('UNSUPPORTED_FEATURE', 'A template has no header rows to write. The header is in the template. Remove the header row or th cells.')
         }
         const cells = row.cells
         let copy: CellInput[] | undefined
         for (let index = 0; index < cells.length; index++) {
             const cell = cells[index]
-            if (cell.image !== undefined || cell.value instanceof ImageValue) throw new Error('Pictures in the rows of a template are not supported yet.')
+            if (cell.image !== undefined || cell.value instanceof ImageValue) throw new TemplateError('UNSUPPORTED_FEATURE', 'Pictures in the rows of a template are not supported yet.')
             if ((cell.value === null || cell.value === undefined || cell.value === '') && cell.formula === undefined && cell.link === undefined) {
                 if (copy === undefined) copy = cells.slice()
                 copy[index] = { ...cell, value: KEEP, type: 'text' }
@@ -803,7 +803,7 @@ class FillWriter implements TemplateWriter {
         let captured: GridCell = { value: null }
         const layout = new TableLayout({ writeRow(cells) { captured = cells[0] }, skipRows() {}, addMerge() {} }, this.typing)
         const input: CellInput = value === null || value === undefined ? { value: null } : objectCell(value, { key })
-        if (value instanceof ImageValue || input.image !== undefined) throw new Error('Pictures in the cells of a template are not supported yet.')
+        if (value instanceof ImageValue || input.image !== undefined) throw new TemplateError('UNSUPPORTED_FEATURE', 'Pictures in the cells of a template are not supported yet.')
         layout.addRow({ cells: [input] })
         return cellXml(`${columnName(column - 1)}${row}`, this.styles.styleFor(style, captured), captured)
     }

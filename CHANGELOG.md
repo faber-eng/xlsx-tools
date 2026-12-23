@@ -9,7 +9,7 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
-## 0.29.0 (unreleased)
+## 0.29.0 (2026-12-23)
 
 ### Changed
 

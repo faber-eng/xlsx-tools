@@ -44,12 +44,12 @@ for (const [name, run, cells] of conversions) {
         })
     })
 
-    test(`${name} uses the cell limit by default and removes its output`, async () => {
+    test(`${name} uses the cell limit by default and keeps the old file`, async () => {
         await assertStops('maxCells', 1000, options => run(new CollectingWritable(), options))
         const file = temporaryPath('stopped.xlsx')
         fs.writeFileSync(file, 'old')
         await assert.rejects(run(file, { maxCells: cells - 1 }), { code: 'LIMIT' })
-        assert.equal(fs.existsSync(file), false)
+        assert.equal(fs.readFileSync(file, 'utf8'), 'old')
         const sink = new CollectingWritable()
         await assert.rejects(run(sink, { maxCells: cells - 1 }), { code: 'LIMIT' })
         assert.equal(sink.destroyed, true)
@@ -162,20 +162,19 @@ test('a stopped convert does not open or change the output file', async () => {
     }
 })
 
-test('a stopped stream processor and a stopped writer remove the output file', async () => {
+test('a stopped stream processor and a stopped writer keep the old file', async () => {
     const processed = temporaryPath('processor.xlsx')
     fs.writeFileSync(processed, 'old')
     const processor = createStreamProcessor(processed, { maxHtmlCells: 150 })
     processor.writeHeader('<tr><th>a</th></tr>')
     assert.throws(() => processor.writeChunk(SPAN_ROWS), { code: 'LIMIT' })
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(fs.existsSync(processed), false)
+    assert.equal(fs.readFileSync(processed, 'utf8'), 'old')
 
     const written = temporaryPath('writer.xlsx')
     fs.writeFileSync(written, 'old')
     const writer = createXlsxWriter(written, { maxHtmlCells: 150 })
     await assert.rejects(writer.writeChunk(SPAN_ROWS), { code: 'LIMIT' })
-    assert.equal(fs.existsSync(written), false)
+    assert.equal(fs.readFileSync(written, 'utf8'), 'old')
 
     const sink = new CollectingWritable()
     await assert.rejects(createXlsxWriter(sink, { maxHtmlCells: 150 }).writeChunk(SPAN_ROWS), { code: 'LIMIT' })

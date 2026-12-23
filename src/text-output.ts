@@ -1,6 +1,7 @@
 import { Writable } from 'stream'
 import { absolutePath } from './absolute-path'
-import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
+import { ByteSink, WritableSink } from './byte-sink'
+import { openFileOutput } from './file-output'
 import { Budget, limitMessage } from './limits'
 import { XlsxReadError } from './xlsx-read-error'
 
@@ -60,7 +61,7 @@ export class TextOutput {
 
     private open(): ByteSink {
         if (this.sink === undefined) {
-            this.sink = typeof this.destination === 'string' ? new FileStreamSink(this.destination) : new WritableSink(this.destination)
+            this.sink = typeof this.destination === 'string' ? openFileOutput(this.destination) : new WritableSink(this.destination)
         }
         return this.sink
     }

@@ -292,7 +292,7 @@ test('temp files are removed after end, abort and a failed write', async () => {
     const folder = tempFolder()
     const ended = createXlsxWriter(path.join(folder, 'ok.xlsx'), { tempDir: folder })
     await ended.writeRows([cellImageRow(colorPng(4, 4, 1))])
-    assert.equal(leftovers(folder).filter(name => name !== 'ok.xlsx').length, 1)
+    assert.equal(leftovers(folder).filter(name => name !== 'ok.xlsx' && !name.endsWith('.tmp')).length, 1)
     await ended.end()
     assert.deepEqual(leftovers(folder), ['ok.xlsx'])
 

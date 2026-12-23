@@ -8,7 +8,8 @@ import { monitorEventLoopDelay } from 'perf_hooks'
 import { Transform, Writable } from 'stream'
 import { createStreamProcessor, createXlsxWriter, readRows } from '../index'
 import { BackgroundZipDeflate, NativeZipDeflate } from '../src/native-deflate'
-import { BufferSink, SyncFileSink, WritableSink } from '../src/byte-sink'
+import { BufferSink, WritableSink } from '../src/byte-sink'
+import { openFileOutput } from '../src/file-output'
 import { WorkbookStreamWriter } from '../src/workbook-writer'
 import { utf8Bytes, ZipWriter } from '../src/zip-writer'
 import { isBun } from './support/runtime'
@@ -170,7 +171,7 @@ test('the stream path and the sync path write the same cells', async () => {
     const streamFile = temporaryFile('a.xlsx')
     const syncFile = temporaryFile('b.xlsx')
     await writeSample(streamFile, 3000)
-    const writer = new WorkbookStreamWriter(new SyncFileSink(syncFile), {})
+    const writer = new WorkbookStreamWriter(openFileOutput(syncFile, { syncWrites: true }), {})
     for (let index = 0; index < 3000; index++) {
         const row = sampleRow(index)
         writer.writeRow(row.cells)
@@ -436,7 +437,7 @@ test('abort during end() with a sheet still compressing rejects with the cause o
 
 test('a media entry of zero bytes ends and does not hang', async () => {
     const target = temporaryFile('empty-media.xlsx')
-    const writer = new WorkbookStreamWriter(new SyncFileSink(target), { backgroundDeflate: true })
+    const writer = new WorkbookStreamWriter(openFileOutput(target, { syncWrites: true }), { backgroundDeflate: true })
     writer.writeRow([{ value: 1 }])
     ;(writer as any).images = {
         count: 1,
@@ -458,7 +459,7 @@ test('a large styles part goes through the stream path', async () => {
     const streams = mock.method(BackgroundZipDeflate.prototype as any, 'createStream')
     const syncSizes = syncInputSizes()
     try {
-        const writer = new WorkbookStreamWriter(new SyncFileSink(target), { backgroundDeflate: true })
+        const writer = new WorkbookStreamWriter(openFileOutput(target, { syncWrites: true }), { backgroundDeflate: true })
         const styles = (writer as any).styles
         const original = styles.toXml.bind(styles)
         styles.toXml = () => original().replace('</styleSheet>', `<!--${'y'.repeat(600 * 1024)}--></styleSheet>`)

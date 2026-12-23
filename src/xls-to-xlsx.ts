@@ -1,4 +1,5 @@
 import { Writable } from 'stream'
+import { mentionLeftover } from './file-output'
 import { CellValue, dateToSerial } from './cell-values'
 import { assertDestination } from './text-output'
 import { CellInput, EXCEL_MAX_COLUMNS, PACKED_ROW, PackedRowInput, RowInput } from './table-layout'
@@ -77,7 +78,7 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
     const writerOptions: XlsxWriterOptions = { ...options, detectNumbers: false, freezeRows: options.freezeRows ?? (hasHeader ? 1 : undefined) }
     const target = new XlsxTarget(destination, writerOptions, overflow)
     const workbook = await openWorkbook(source, options).catch(async error => {
-        await target.abort(error as Error).catch(() => {})
+        await target.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
         throw error
     })
     try {
@@ -132,7 +133,7 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
         await flush()
         return await target.end()
     } catch (error) {
-        await target.abort(error as Error).catch(() => {})
+        await target.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
         throw error
     } finally {
         await workbook.close()

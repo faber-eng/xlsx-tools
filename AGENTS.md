@@ -19,7 +19,7 @@ node bench/compare/convert.js all 1000000   # conversion benchmark, needs dist/ 
 
 Run `npm test` and `npm run examples:check` before each commit.
 
-CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main`. It runs the tests, the examples (`scripts/ci/run-examples.js`) and the command line tool (`scripts/ci/cli-smoke.js`) on Node.js 22, 24 and 26 and on Bun, on Ubuntu, Windows and macOS. A bench job writes the time and the peak memory of 100,000 rows to the job summary. Do a release only after CI passes on `main`. Tests that cannot run on Bun have `skip: isBun` with the reason (see `test/support/runtime.ts`).
+CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main`. It runs the tests, the examples (`scripts/ci/run-examples.js`) and the command line tool (`scripts/ci/cli-smoke.js`) on Node.js 22, 24 and 26 and on Bun, on Ubuntu and Windows. On macOS it uses only Node.js 24 and Bun, because GitHub runs 5 macOS jobs at the same time at most. A bench job writes the time and the peak memory of 100,000 rows to the job summary. Do a release only after CI passes on `main`. Tests that cannot run on Bun have `skip: isBun` with the reason (see `test/support/runtime.ts`).
 
 ## Structure
 
@@ -45,8 +45,8 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/html-table-tracker.ts` | `HtmlTableTracker`: the table rules of the HTML reader and of the HTML input of the writer. |
 | `src/css-style.ts` | Reads the `style` and `class` attributes. |
 | `src/html-template.ts` | The `html` template function and `escapeHtml`. |
-| `src/byte-sink.ts` | Outputs: file, `Writable`, buffer. |
-| `src/file-output.ts` | The output path of a template fill: a temporary file in the same folder, and a rename at the end. A failed fill keeps the old file. |
+| `src/byte-sink.ts` | Outputs: `Writable`, buffer. |
+| `src/file-output.ts` | Each output path: a temporary file in the same folder, and a rename at the end. A failed export keeps the old file. |
 | `src/read-stream.ts` | `ReadStream` and `readStream`: adds `toArray({ maxRows })` to an async generator. Used by `readRows`, `readObjects` and the `XlsxWorkbook` returned by `openWorkbook`. |
 | `src/xlsx-reader.ts` | The reader API: `readRows`, `readObjects`, `openWorkbook`. Finds the format from the first bytes. Finds the `.xlsx` parts through the relationships. |
 | `src/workbook-source.ts` | `openSource` (makes the temporary file for a `Readable`), `detectSource` and `detectFormat`. Finds the format and the text encoding from the first 64 KiB. |

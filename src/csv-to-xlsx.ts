@@ -1,5 +1,6 @@
 import { StringDecoder } from 'string_decoder'
 import { Writable } from 'stream'
+import { mentionLeftover } from './file-output'
 import { CellInput, RowInput } from './table-layout'
 import { ConvertError } from './convert-error'
 import { CsvParser } from './csv-parser'
@@ -331,7 +332,7 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
         await flush()
         return await target.end()
     } catch (error) {
-        await target.abort(error as Error).catch(() => {})
+        await target.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
         throw error
     }
 }

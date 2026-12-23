@@ -92,7 +92,8 @@ test('an abort during the raw copy with a template from a stream and an output f
     const copiedBytes = () => fs.readdirSync(folder).filter(name => name.endsWith('.tmp')).reduce((total, name) => total + fs.statSync(path.join(folder, name)).size, 0)
     const writer = template.createWriter(target)
     const pending = writer.writeObjects(ROWS).then(() => 'finished', error => error as Error)
-    for (let attempt = 0; attempt < 2000 && copiedBytes() <= 20000; attempt++) await new Promise(resolve => setImmediate(resolve))
+    const deadline = Date.now() + 20000
+    while (Date.now() < deadline && copiedBytes() <= 20000) await new Promise(resolve => setImmediate(resolve))
     assert.ok(copiedBytes() > 20000, 'the copy did not start')
     await writer.abort(new Error('stop the file'))
     const outcome = await pending

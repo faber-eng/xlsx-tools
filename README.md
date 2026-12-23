@@ -122,7 +122,7 @@ Not supported: formula calculation, rich text, comments, protection, conditional
 | Item | Value |
 |---|---|
 | Runtime | Node.js 22 or later (`engines`: `node >=22`). Bun. |
-| Tested in CI | Node.js 22, 24 and 26, and Bun, on Ubuntu, Windows and macOS. |
+| Tested in CI | Node.js 22, 24 and 26, and Bun, on Ubuntu and Windows. Node.js 24 and Bun on macOS (Apple silicon). |
 | Dependencies | None. The package has no runtime dependencies. |
 | Package | A CommonJS build with TypeScript types. `import` and `require` both work. |
 | Not supported | The browser. |

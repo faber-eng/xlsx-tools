@@ -310,9 +310,9 @@ Rules:
 - Each sheet name must be different. Upper case and lower case letters count as the same. A name cannot hold a control character, a lone surrogate, U+FFFE or U+FFFF.
 - If you call `addSheet` before the first row, it names the first sheet.
 - A `rowspan` that is open at `addSheet` stops at the last row of its sheet.
-- An error in `addSheet`, for example a name that is already used, stops the export and removes the partial file.
+- An error in `addSheet`, for example a name that is already used, stops the export. An old file at the path does not change.
 - **Hidden sheets.** Set `state` in `addSheet` to `'hidden'` or `'veryHidden'`. The default is `'visible'`. A hidden sheet shows in the Excel menu "Unhide". A very hidden sheet shows only in the VBA editor. For the first sheet, set `sheetState` in `createXlsxWriter`. The values are the same as the `state` of `sheets` in the reader, so `openWorkbook` reads them back.
-- At least one sheet must stay visible. If all sheets are hidden, `end()` throws an `Error` and removes the partial file. When the first tab is not visible, the writer sets `activeTab` and `firstSheet` of the workbook view to the first visible tab. Excel then opens on a visible sheet.
+- At least one sheet must stay visible. If all sheets are hidden, `end()` throws an `Error`. An old file at the path does not change. When the first tab is not visible, the writer sets `activeTab` and `firstSheet` of the workbook view to the first visible tab. Excel then opens on a visible sheet.
 - A hidden sheet is a good place for the data of a chart or for a lookup list. A chart can use the data of a hidden sheet.
 
 To export more than 1,048,576 rows into one file, start a new sheet before the limit. Use `remainingRows`. See [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets).
@@ -1735,7 +1735,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Pictures** (`ImageError`) | | | |
 | | `BAD_IMAGE`, `UNSUPPORTED_IMAGE`, `IMAGE_TOO_LARGE`, `IMAGE_SOURCE` | A bad image. The writer skips it. With `onImageError: 'error'`, the export stops. | Fix the image, or use `onImageError: 'skip'`. |
 | | `TOO_MANY_IMAGES`, `TOO_MANY_IMAGE_FILES`, `IMAGE_TOTAL_TOO_LARGE`, `TOO_MANY_ENTRIES` | A workbook limit. The export always stops, also with `onImageError: 'skip'`. An invalid option or size causes a normal `Error`. | Use fewer or smaller pictures. See [Limits](#limits). |
-| **Charts** (`ChartError`) | | A chart error stops the export. The writer removes the partial file, and each later call fails. You cannot skip a bad chart and continue. | |
+| **Charts** (`ChartError`) | | A chart error stops the export. An old file at the path does not change, and each later call fails. You cannot skip a bad chart and continue. | |
 | | `BAD_RANGE` | A range is not a column or a range of one row or one column, or it is outside the sheet. Also a `{ key }` that the data sheet does not have or that the writer did not store (key limit). Also a key in more than one column, or a key that shares its column with a different key. | Use a column letter or a range. |
 | | `BAD_SHEET` | `dataSheet` does not exist. | Write the data sheet first. |
 | | `BAD_OPTION` | A wrong value, for example an unknown `type`, a text that is too long, or a color that is not `#RRGGBB`. | Fix the option. |

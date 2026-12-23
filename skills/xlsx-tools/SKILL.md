@@ -224,7 +224,7 @@ const { rows, bytes } = await writer.end()
 - `await` each call. Memory stays flat, and a slow output slows your loop.
 - Values: `string`, `number`, `bigint`, `boolean`, `Date`, `null`, `undefined`. The text is the same as in `xlsxToCsv`.
 - Defaults: UTF-8 byte order mark, CRLF, comma, `escapeFormulas: true`. A text that starts with `=`, `+`, `-`, `@`, a tab or a CR gets a `'`. Numbers are not changed.
-- A row has 16,384 fields at most (`ConvertError` `TOO_MANY_FIELDS`). A bad option is `BAD_OPTION`. After `end()`, `abort()` or an error, each call rejects, and a failed writer removes the partial file.
+- A row has 16,384 fields at most (`ConvertError` `TOO_MANY_FIELDS`). A bad option is `BAD_OPTION`. After `end()`, `abort()` or an error, each call rejects, and an old file at the path does not change.
 
 ## Pictures
 
@@ -253,7 +253,7 @@ await writer.addChart({ type: 'pie', cell: 'A1', dataSheet: 'Sheet1', categories
 - The data sheet (`dataSheet`, default the open sheet) must be open or already complete. Write the data sheet first, then add the summary sheet with the charts.
 - The series name is the header cell. `name` and `color: '#RRGGBB'` replace the defaults.
 - The file has no cached values. Excel, LibreOffice and Google Sheets show the chart. macOS Quick Look and Numbers show an empty chart.
-- A bad option, range or sheet throws `ChartError` (`BAD_RANGE`, `BAD_SHEET`, `BAD_OPTION`, `TOO_MANY_SERIES`, `TOO_MANY_CHARTS`). The limits are 255 series, 64 charts on a sheet and 4,096 in a workbook. Memory stays flat. The error stops the writer: it removes the partial file, and each later call fails. A key is ambiguous when it is in two columns, or when a different key is in its column. Use a column letter then.
+- A bad option, range or sheet throws `ChartError` (`BAD_RANGE`, `BAD_SHEET`, `BAD_OPTION`, `TOO_MANY_SERIES`, `TOO_MANY_CHARTS`). The limits are 255 series, 64 charts on a sheet and 4,096 in a workbook. Memory stays flat. The error stops the writer. An old file at the path does not change, and each later call fails. A key is ambiguous when it is in two columns, or when a different key is in its column. Use a column letter then.
 
 ## More
 

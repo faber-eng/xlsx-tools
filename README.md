@@ -1128,7 +1128,7 @@ Before you write formulas from a file you do not trust, check each one. Read the
 
 ### Read files from users
 
-A small file can make much work. It can repeat one long text in many cells, or make many cell slots. Three limits have a default:
+A small file can make much work. It can repeat one long text in many cells, or make many cell slots. Four limits have a default:
 
 | Option | Default | What it counts |
 |---|---|---|
@@ -1137,7 +1137,7 @@ A small file can make much work. It can repeat one long text in many cells, or m
 | `maxHtmlCells` | 500,000,000 | The cells that a writer makes from HTML input. |
 | `maxOutputBytes` | 4,294,967,296 (4 GiB) | The bytes that `xlsxToCsv` and `xlsxToJson` write. |
 
-`maxSourceBytes` and `maxUncompressedBytes` have no default. Each of the three limits with a default takes a higher or a lower value. `Infinity` sets no limit. Set a higher value when a trusted file is larger than a default.
+`maxSourceBytes` and `maxUncompressedBytes` have no default. Each of the four limits with a default takes a higher or a lower value. `Infinity` sets no limit. Set a higher value when a trusted file is larger than a default.
 
 **The defaults are a last stop.** A server that reads files from users must set lower values. Choose values for your largest valid file. These values are a start:
 
@@ -1152,7 +1152,11 @@ const limits = {
 for await (const row of readRows(upload, limits)) {
     save(row)
 }
+```
 
+A conversion also takes `maxOutputBytes`:
+
+```ts
 await xlsxToCsv(upload, response, { ...limits, maxOutputBytes: 1024 * 1024 * 1024 })
 ```
 

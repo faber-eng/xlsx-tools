@@ -30,9 +30,10 @@ for (const [name, source, rows] of [
     })
 }
 
-test('the 539 KB file of empty cells ends fast without a limit hit', async () => {
+test('the 539 KB file of empty cells ends fast, and each row without a cell counts as one slot', async () => {
     const started = Date.now()
-    assert.equal((await readAll(emptyWideCells(2000), { maxCells: 1000 })).length, 2000)
+    assert.equal((await readAll(emptyWideCells(2000), { maxCells: 2000 })).length, 2000)
+    await assert.rejects(readAll(emptyWideCells(2000), { maxCells: 1999 }), { code: 'LIMIT', message: /maxCells/ })
     assert.ok(Date.now() - started < FAST_MS)
 })
 

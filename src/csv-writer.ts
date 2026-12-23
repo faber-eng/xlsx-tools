@@ -1,6 +1,7 @@
 import { Writable } from 'stream'
+import { mentionLeftover, openFileOutput } from './file-output'
 import { DateTimeZone } from './cell-values'
-import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
+import { ByteSink, WritableSink } from './byte-sink'
 import { ConvertError } from './convert-error'
 import { assertDestination, TEXT_FLUSH_CHARS } from './text-output'
 import { CsvFieldWriter, checkedDelimiter } from './value-text'
@@ -44,7 +45,7 @@ export interface CsvWriter {
     addRows(rows: readonly (readonly CsvValue[])[]): Promise<void>
     /** Completes the file. Call this one time, after the last row. */
     end(): Promise<CsvWriteResult>
-    /** Stops the export. Removes the partial file, or destroys the output stream with `error`, so that the reader gets an error and not a complete file. */
+    /** Stops the export. An old file at the path does not change. An output stream is destroyed with `error`, so that the reader gets an error and not a complete file. */
     abort(error?: Error): Promise<void>
     /** The number of rows that the writer wrote so far. */
     readonly rowCount: number
@@ -157,7 +158,7 @@ class StreamingCsvWriter implements CsvWriter {
         try {
             return await operation()
         } catch (error) {
-            if (!this.finished) await this.abort(error as Error).catch(() => {})
+            if (!this.finished) await this.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
             throw error
         }
     }
@@ -166,7 +167,7 @@ class StreamingCsvWriter implements CsvWriter {
 /**
  * Makes a writer that streams a CSV file to a file path or to a Node.js `Writable`.
  *
- * `output` is a file path or a `Writable`, for example an HTTP response. The writer opens the output at once.
+ * `output` is a file path or a `Writable`, for example an HTTP response. The writer opens the output at once. An old file at a path stays until `end()` completes.
  * Always call `end()` or `abort()`. After `end()`, after `abort()` and after an error, each call rejects with an error.
  *
  * A value has the same text as in `xlsxToCsv`: a number is `String(number)` (`NaN` and `Infinity` too), a boolean is `TRUE` or `FALSE`,
@@ -187,6 +188,6 @@ export function createCsvWriter(output: string | Writable, options: CsvWriterOpt
     const bom = checkedFlag(options.bom, 'bom')
     const escapeFormulas = checkedFlag(options.escapeFormulas, 'escapeFormulas')
     const timeZone = checkedTimeZone(options.dateTimeZone)
-    const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)
+    const sink = typeof output === 'string' ? openFileOutput(output) : new WritableSink(output)
     return new StreamingCsvWriter(sink, new CsvFieldWriter({ delimiter, eol, escapeFormulas, timeZone }), bom)
 }

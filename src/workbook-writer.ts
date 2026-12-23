@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { mentionLeftover } from './file-output'
 import { utf8Bytes, ZipWriter } from './zip-writer'
 import { ByteSink } from './byte-sink'
 import { ChartDataSheet, chartPartXml } from './chart-part'
@@ -573,6 +574,7 @@ export class WorkbookStreamWriter {
     private zipFailure: Error | undefined
     private hasFormulas = false
     private state: 'open' | 'finished' | 'aborted' = 'open'
+    private closingOutput = false
     private readonly imageOptions: ResolvedImageOptions
     private images: ImageStore | undefined
     private drawingSheets = 0
@@ -819,11 +821,14 @@ export class WorkbookStreamWriter {
         this.throwZipFailure()
 
         this.state = 'finished'
+        this.closingOutput = true
         try {
             await this.sink.close()
         } catch (error) {
-            await this.sink.abort(error as Error).catch(() => {})
+            await this.sink.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
             throw error
+        } finally {
+            this.closingOutput = false
         }
         const sheets: SheetSummary[] = []
         for (const tab of this.tabs) sheets.push({ name: tab.name, rows: tab.rows })
@@ -887,6 +892,7 @@ export class WorkbookStreamWriter {
     }
 
     async abort(error?: Error): Promise<void> {
+        if (this.closingOutput) return this.sink.abort(error)
         if (this.state !== 'open') return
         this.state = 'aborted'
         this.images?.cancel()

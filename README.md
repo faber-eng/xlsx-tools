@@ -273,7 +273,7 @@ How this code works:
 1. `html` escapes each value. A customer name such as `Tom & Jerry` or `<b>` stays as text. It does not break the table.
 2. `await writer.writeChunk(...)` waits until the file accepts the rows. Then the loop reads the next page. Pages do not collect in memory.
 3. `end()` completes the file.
-4. If an error occurs, `abort()` removes the partial file.
+4. If an error occurs, `abort()` removes the new data. An old file at the path does not change.
 
 **Note about streams:** `end()` waits until the reader takes all the data. If the reader stops, for example after an upload fails, `end()` does not resolve. Listen for the upload error and call `abort(error)`.
 
@@ -310,9 +310,9 @@ Rules:
 - Each sheet name must be different. Upper case and lower case letters count as the same. A name cannot hold a control character, a lone surrogate, U+FFFE or U+FFFF.
 - If you call `addSheet` before the first row, it names the first sheet.
 - A `rowspan` that is open at `addSheet` stops at the last row of its sheet.
-- An error in `addSheet`, for example a name that is already used, stops the export and removes the partial file.
+- An error in `addSheet`, for example a name that is already used, stops the export. An old file at the path does not change.
 - **Hidden sheets.** Set `state` in `addSheet` to `'hidden'` or `'veryHidden'`. The default is `'visible'`. A hidden sheet shows in the Excel menu "Unhide". A very hidden sheet shows only in the VBA editor. For the first sheet, set `sheetState` in `createXlsxWriter`. The values are the same as the `state` of `sheets` in the reader, so `openWorkbook` reads them back.
-- At least one sheet must stay visible. If all sheets are hidden, `end()` throws an `Error` and removes the partial file. When the first tab is not visible, the writer sets `activeTab` and `firstSheet` of the workbook view to the first visible tab. Excel then opens on a visible sheet.
+- At least one sheet must stay visible. If all sheets are hidden, `end()` throws an `Error`. An old file at the path does not change. When the first tab is not visible, the writer sets `activeTab` and `firstSheet` of the workbook view to the first visible tab. Excel then opens on a visible sheet.
 - A hidden sheet is a good place for the data of a chart or for a lookup list. A chart can use the data of a hidden sheet.
 
 To export more than 1,048,576 rows into one file, start a new sheet before the limit. Use `remainingRows`. See [06-multiple-sheets](https://github.com/faber-eng/xlsx-tools/tree/main/examples/06-multiple-sheets).
@@ -883,8 +883,8 @@ console.log(result.rows, result.bytes)
 - A field has quotes when it contains the delimiter, `"`, CR or LF, or has a space at the start or at the end. A `"` becomes `""`.
 - `escapeFormulas` is on by default. A text that starts with `=`, `+`, `-`, `@`, a tab or a CR gets a `'` at the start. Numbers, bigints, booleans and dates are not changed, so the number `-5` stays `-5`. Set `escapeFormulas: false` when the text does not come from users and you need the exact text.
 - A row has 16,384 fields at most. A longer row causes a `ConvertError` with the code `TOO_MANY_FIELDS`.
-- After `end()`, after `abort()` and after an error, each call rejects. After an error, the writer removes the partial file or destroys the output stream.
-- Call `abort(error)` when your own code fails. It removes the partial file, or destroys the output stream with the error. After `end()`, `abort()` does nothing, so the complete file stays.
+- After `end()`, after `abort()` and after an error, each call rejects. After an error, an old file at the path does not change, and the writer destroys an output stream.
+- Call `abort(error)` when your own code fails. An old file at the path does not change. An output stream gets the error. After `end()`, `abort()` does nothing, so the complete file stays.
 
 ### Read files
 
@@ -1166,10 +1166,9 @@ What the output holds after a limit stops the work:
 
 | Function | File destination | Stream destination |
 |---|---|---|
-| `xlsxToCsv`, `xlsxToJson`, `xlsToXlsx` | The function removes the file. If the stop comes before the first write, an old file at the path does not change. | The function destroys the stream with the error. |
-| `csvToXlsx`, `jsonToXlsx` | The function removes the file, also an old file at the path. | The function destroys the stream with the error. |
-| `convert`, `convertToFile`, `convertStream` | The function stops before it opens the file. An old file at the path does not change. | |
-| `createXlsxWriter`, `createStreamProcessor` | The writer removes the file, also an old file at the path. | The writer destroys the stream with the error. |
+| `xlsxToCsv`, `xlsxToJson`, `xlsToXlsx`, `csvToXlsx`, `jsonToXlsx` | An old file at the path does not change. Without an old file, there is no file. | The function destroys the stream with the error. |
+| `createXlsxWriter`, `createStreamProcessor`, a template writer | The same. | The writer destroys the stream with the error. |
+| `convert`, `convertToFile`, `convertStream` | The same. | |
 
 The bytes that already went to a stream stay there. The reader of the stream must treat the error as a failed result.
 
@@ -1215,7 +1214,7 @@ xlsToXlsx(source: XlsxSource, destination: string | Writable, options?: XlsToXls
 
 `xlsxToCsv` and `xlsxToJson` also read `.xls` files, HTML tables, SpreadsheetML 2003 files and tab-separated text. The reader finds the format from the first bytes. They take the read option `types`. `sheet` in the result is the name of the sheet that the function read. Without the `sheet` option, this is the first worksheet, also when a chart sheet comes first.
 
-`source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. With a `Writable`, the functions wait for `drain` and then end the stream. On an error, they remove the partial file or destroy the stream with the error. The output opens at the first row. A missing or bad input does not replace an existing output file.
+`source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. With a `Writable`, the functions wait for `drain` and then end the stream. On an error, an existing output file does not change, and a stream gets the error. See [The output file](#the-output-file).
 
 **The output cannot be the input file.** When both paths are the same file, the function throws `ConvertError` with the code `BAD_OPTION` and does not change the file. It also finds a link to the file and a different spelling of the path. Write to a new file. When the new file is complete, rename it to the old name if necessary. The function also does this check for an input from `fs.createReadStream` and for a file on standard input. It cannot do it for a `Writable` output or for another `Readable`. For these, make sure that the files are different.
 
@@ -1306,6 +1305,37 @@ The options and the exit codes are in [Command line options](#command-line-optio
 | `EXCEL_MAX_ROWS` | Constant | 1,048,576, the number of rows in one sheet. | [Limits](#limits) |
 | `XlsxTools` (default export), `TableToXlsx` | Class | The class with the functions for small tables. `TableToXlsx` is the old name. | [Other ways to import](#other-ways-to-import) |
 
+### The output file
+
+**Private reports: read this first.** The new file can give more people access than the old file. Access lists are the cause. On Windows, the new file gets the access list of the folder, not the list of the old file. On Linux and macOS, the library does not see access lists. The new file gets the mode of the old file, and it can get the default list of the folder. If you limit who can read the report, limit the folder. Or write directly into the old file with a stream: `createXlsxWriter(fs.createWriteStream(path))`. A failed export then destroys the old file.
+
+This section applies to each function that writes to a path: the writers, the conversions, the `convert` functions, the templates and the command line.
+
+The library makes a temporary file in the folder of the output. At the end it renames this file over the output. Thus a failed export keeps the old file, and a half file is never at the path.
+
+- **Disk space.** The old and the new file exist at the same time.
+- **Mode and owner (Linux and macOS).** The new file gets the mode, the group and the owner of the old file. Only root can keep the owner of a different user. When the group or the owner cannot stay, the writer makes the mode smaller, so nobody gets more access from the mode.
+- **Windows.** When another program has the old file open, the library tries for 2 seconds. Then `end()` fails, and the old file stays.
+- **Links.** A symbolic link stays, and the file behind it is new. The other name of a hard link keeps the old bytes.
+- **Files that stay.** When somebody stops the process (`process.exit()`, Ctrl+C, a kill), a temporary file stays in the folder. Its name is `.xlsx-tools-<16 hex characters>.tmp`. The library does not remove old ones, because another process can own them. Call `abort()` in your handler for Ctrl+C.
+- **Programs that watch the folder.** They see the temporary file and then a rename. They do not see a file that grows.
+- **Power failure.** After a power failure, the old file can still be at the path, also when `end()` reported success.
+- **Extended attributes.** The new file does not keep them.
+
+The library checks the output when it opens it. In these cases it fails and changes nothing:
+
+| Case | Code | What to do |
+|---|---|---|
+| The user cannot make a file in the folder of the output | `EACCES` or `EPERM` | Use a different folder, or a stream. |
+| The output is one file that a container mounts | `EBUSY` | Mount its folder, or use a stream. |
+| The folder has the sticky bit (such as `/tmp`), and the file belongs to a different user | `EPERM` | Use a different folder, or a stream. |
+| The old file is read-only | `EACCES` or `EPERM` | Change its mode, or use a different file. |
+| The output is a link of a different user in a folder such as `/tmp` | `EACCES` | Use the path of the file. |
+
+A device or a pipe, such as `/dev/null`, gets the bytes directly.
+
+`createXlsxWriter` and `createCsvWriter` open the output at once, so they throw these errors. `createStreamProcessor` opens it in `writeHeader`. A template writer and a conversion open it at the first write.
+
 ### `createXlsxWriter(output, options?)`
 
 Makes a writer for one `.xlsx` file. Use it for large tables. The file can have more than one sheet.
@@ -1315,7 +1345,7 @@ Makes a writer for one `.xlsx` file. Use it for large tables. The file can have 
 - A file path, for example `'report.xlsx'`.
 - A Node.js `Writable` stream, for example an HTTP response or an S3 upload stream.
 
-The writer opens the output at once. Always call `end()` or `abort()`.
+The writer opens the output at once. Always call `end()` or `abort()`. An old file at a path stays until `end()` completes. See [The output file](#the-output-file).
 
 | Option | Default | What it does |
 |---|---|---|
@@ -1352,7 +1382,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `addImage(source, options)` | Puts a picture on the open sheet. See [Pictures](#pictures). |
 | `addChart(options)` | Puts a chart on the open sheet. See [Charts](#charts). |
 | `end()` | Completes the file. Returns `{ rows, sheets }`. `rows` is the number of rows in all sheets. `sheets` gives the name and the number of rows of each sheet, in tab order. With pictures, the result also has `images` and `skippedImages`. |
-| `abort(error?)` | Stops the export. Removes the partial file, or destroys the stream with `error`. The reader of the stream gets the error, not a complete file. |
+| `abort(error?)` | Stops the export. An old file at the path does not change. A stream gets `error`. The reader of the stream gets the error, not a complete file. |
 | `rowCount` | The number of rows in the open sheet, with the header. |
 | `remainingRows` | The number of rows that the open sheet can still hold. |
 
@@ -1488,7 +1518,7 @@ await XlsxTools.convert(html, 'report.xlsx')
 createCsvWriter(output: string | Writable, options?: CsvWriterOptions): CsvWriter
 ```
 
-`output` is a file path or a `Writable`. The writer opens the output at once.
+`output` is a file path or a `Writable`. The writer opens the output at once. An old file at a path stays until `end()` completes. See [The output file](#the-output-file).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -1505,7 +1535,7 @@ The methods:
 | `addRow(values)` | Writes one row. The values are `string`, `number`, `bigint`, `boolean`, `Date`, `null` or `undefined`. |
 | `addRows(rows)` | Writes the rows of an array, in order. |
 | `end()` | Completes the file. Returns `{ rows, bytes }`. `bytes` counts the byte order mark. |
-| `abort(error?)` | Stops the export. Removes the partial file, or destroys the stream with `error`. |
+| `abort(error?)` | Stops the export. An old file at the path does not change. A stream gets `error`. |
 | `rowCount` | The number of rows that the writer wrote so far. |
 
 ### `openTemplate(source, options?)`
@@ -1529,7 +1559,7 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `areas` | The areas that the markers decide, as `{ name, sheet, row, firstColumn, lastColumn, keys }`. It is empty when the areas depend on `values`. |
 | `area` | The first item of `areas`, or `undefined`. |
 | `markers` | A copy of the list of the `{{key}}` cells, as `{ key, area, sheet, cell }`. |
-| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. It throws `CLOSED` after `template.close()`, a `TypeError` for a `maxRows` that is not a whole number of 1 or more, and `LIMIT` for more than 64 areas. The library opens the output file at the first write, when the plan of the areas is ready. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis of the template) leaves an existing file untouched. Each later error (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or any write error) also keeps an existing file. See [The output file of a template](#the-output-file-of-a-template). |
+| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. It throws `CLOSED` after `template.close()`, a `TypeError` for a `maxRows` that is not a whole number of 1 or more, and `LIMIT` for more than 64 areas. The library opens the output file at the first write, when the plan of the areas is ready. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis of the template) leaves an existing file untouched. Each later error (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or any write error) also keeps an existing file. See [The output file](#the-output-file). |
 | `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED`, and an existing output file does not change. After `close()`, `createWriter` throws `CLOSED`. |
 
 The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers`, `dateTimeZone` (`'local'` by default) and `maxHtmlCells`.
@@ -1552,33 +1582,6 @@ The options of `createWriter` are `values` (the single values, by key), `maxRows
 The output cannot be the template file. `createWriter` then throws `XlsxReadError` with the code `IO` and does not change the template.
 
 If a call fails, the writer aborts, and an existing output file does not change. After `end()` or `abort()`, the write methods and `end()` fail with `CLOSED`. `abort()` after `end()` does nothing, and `area(name)` still gives an area writer, but its write methods fail with `CLOSED`.
-
-#### The output file of a template
-
-**Private reports: read this first.** The new file can give more people access than the old file. Access lists are the cause. On Windows, the new file gets the access list of the folder, not the list of the old file. On Linux, the library does not see access lists. The new file gets the mode of the old file, and it can get the default list of the folder. If you limit who can read the report, limit the folder. Or write directly into the old file with a stream: `template.createWriter(fs.createWriteStream(path))`. A failed fill then destroys the old file.
-
-With a path, the writer makes a temporary file in the folder of the output. At the end it renames this file over the output. Thus a failed fill keeps the old file, and a half file is never at the path.
-
-- **Disk space.** The old and the new file exist at the same time.
-- **Mode and owner (Linux and macOS).** The new file gets the mode, the group and the owner of the old file. Only root can keep the owner of a different user. When the group or the owner cannot stay, the writer makes the mode smaller, so nobody gets more access from the mode.
-- **Windows.** When another program has the old file open, the writer tries for 2 seconds. Then `end()` fails, and the old file stays.
-- **Links.** A symbolic link stays, and the file behind it is new. The other name of a hard link keeps the old bytes.
-- **Files that stay.** When somebody stops the process (`process.exit()`, Ctrl+C, a kill), a temporary file stays in the folder. Its name is `.xlsx-tools-<16 hex characters>.tmp`. The library does not remove old ones, because another process can own them. Call `abort()` in your handler for Ctrl+C.
-- **Programs that watch the folder.** They see the temporary file and then a rename. They do not see a file that grows.
-- **Power failure.** After a power failure, the old file can still be at the path, also when `end()` reported success.
-- **Extended attributes.** The new file does not keep them.
-
-The first write fails, and changes nothing, in these cases:
-
-| Case | Code | What to do |
-|---|---|---|
-| The user cannot make a file in the folder of the output | `EACCES` or `EPERM` | Use a different folder, or a stream. |
-| The output is one file that a container mounts | `EBUSY` | Mount its folder, or use a stream. |
-| The folder has the sticky bit (such as `/tmp`), and the file belongs to a different user | `EPERM` | Use a different folder, or a stream. |
-| The old file is read-only | `EACCES` or `EPERM` | Change its mode, or use a different file. |
-| The output is a link of a different user in a folder such as `/tmp` | `EACCES` | Use the path of the file. |
-
-A device or a pipe, such as `/dev/null`, gets the bytes directly.
 
 **`TemplateError`** is a class with a `code`. See [Errors](#errors).
 
@@ -1732,7 +1735,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Pictures** (`ImageError`) | | | |
 | | `BAD_IMAGE`, `UNSUPPORTED_IMAGE`, `IMAGE_TOO_LARGE`, `IMAGE_SOURCE` | A bad image. The writer skips it. With `onImageError: 'error'`, the export stops. | Fix the image, or use `onImageError: 'skip'`. |
 | | `TOO_MANY_IMAGES`, `TOO_MANY_IMAGE_FILES`, `IMAGE_TOTAL_TOO_LARGE`, `TOO_MANY_ENTRIES` | A workbook limit. The export always stops, also with `onImageError: 'skip'`. An invalid option or size causes a normal `Error`. | Use fewer or smaller pictures. See [Limits](#limits). |
-| **Charts** (`ChartError`) | | A chart error stops the export. The writer removes the partial file, and each later call fails. You cannot skip a bad chart and continue. | |
+| **Charts** (`ChartError`) | | A chart error stops the export. An old file at the path does not change, and each later call fails. You cannot skip a bad chart and continue. | |
 | | `BAD_RANGE` | A range is not a column or a range of one row or one column, or it is outside the sheet. Also a `{ key }` that the data sheet does not have or that the writer did not store (key limit). Also a key in more than one column, or a key that shares its column with a different key. | Use a column letter or a range. |
 | | `BAD_SHEET` | `dataSheet` does not exist. | Write the data sheet first. |
 | | `BAD_OPTION` | A wrong value, for example an unknown `type`, a text that is too long, or a color that is not `#RRGGBB`. | Fix the option. |
@@ -2115,7 +2118,7 @@ Memory stays flat for any number of rows when you obey these rules:
 2. Send rows in pages, for example 1,000 rows for each call. In one call, the writer waits for a slow output after each 256 rows. But all rows of one call, or the HTML of one `writeChunk`, stay in memory until the call is complete.
 3. Set `columnWidths` or `columns` for very long text, or set `autoWidth: false`. Without fixed widths, the writer keeps the first 1,000 rows in memory to calculate the widths. It keeps 131,072 cells or 1,048,576 characters of text at most.
 4. Keep the number of different styles low. The writer keeps each different style in memory until the end. The limit is 65,490 styles.
-5. Call `abort(error)` when something fails. It removes the partial file, or destroys the output stream with the error.
+5. Call `abort(error)` when something fails. An old file at the path does not change. An output stream gets the error.
 
 These parts of memory do not grow with the number of rows:
 

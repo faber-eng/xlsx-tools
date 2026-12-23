@@ -47,7 +47,7 @@ try {
 1. **Always use `html` for values from data.** It escapes `&`, `<`, `>`, `"` and `'`. Do not put data in a plain template string.
 2. **Always `await` each write.** The promise waits for a slow output. Without `await`, the calls run in order, but pages collect in memory. Keep each call to about 1,000 rows. Keep the number of different colors and formats low: more than 65,490 different styles cause an error.
 3. **Read one page at a time.** Do not load all rows into one array. Use keyset pagination: `WHERE id > $cursor ORDER BY id LIMIT $n`.
-4. **Call `abort(error)` on an error.** It removes the partial file, or destroys the stream with the error. The reader of the stream gets the error, so an upload does not keep a partial file.
+4. **Call `abort(error)` on an error.** An old file at the path does not change. A stream gets the error. The reader of the stream gets the error, so an upload does not keep a partial file.
 5. **Use `for` loops and add to one string.** Do not use `page.map(...).join('')`. It makes one more array for each page.
 6. **Write the header one time, before the data.**
 
@@ -202,7 +202,7 @@ await xlsToXlsx('old.xls', 'new.xlsx')                                   // valu
 ```
 
 - `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. Give a path or a stream. Do not read the input into one string first.
-- The functions stream. Memory stays flat. A slow `Writable` slows the reading. On an error, the function removes the partial file or destroys the stream with the error.
+- The functions stream. Memory stays flat. A slow `Writable` slows the reading. On an error, an old file at the path does not change, and a stream gets the error.
 - CSV to `.xlsx`: `delimiter` (`'auto'` by default), `encoding` (a WHATWG label such as `'shift_jis'`, `'gb2312'`, `'euc-kr'`, `'windows-1251'` or `'iso-8859-2'`, or `'utf8'`, `'latin1'` (windows-1252) or `'utf16le'`), `header` (bold and frozen), `types` (numbers, dates, `TRUE` and `FALSE`). Text such as `007`, long digit strings and `+5` stays text, `skipEmptyLines`. A byte order mark wins over `encoding`. A bad label is `BAD_OPTION`. A text that starts with `=` is always text.
 - JSON to `.xlsx`: an array of objects or NDJSON (`format: 'auto'`). The columns come from the first object, in text order. A later object with a new key causes `UNKNOWN_KEY`. Use `objectColumns` or `extraKeys: 'ignore'` when the objects differ. `types` is false by default.
 - `.xlsx` to CSV: `delimiter`, `eol`, `bom`, `escapeFormulas` (use it when people open the CSV in a spreadsheet program and the text comes from users), and the reader options. Each row has its own number of fields. A date is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`.
@@ -224,7 +224,7 @@ const { rows, bytes } = await writer.end()
 - `await` each call. Memory stays flat, and a slow output slows your loop.
 - Values: `string`, `number`, `bigint`, `boolean`, `Date`, `null`, `undefined`. The text is the same as in `xlsxToCsv`.
 - Defaults: UTF-8 byte order mark, CRLF, comma, `escapeFormulas: true`. A text that starts with `=`, `+`, `-`, `@`, a tab or a CR gets a `'`. Numbers are not changed.
-- A row has 16,384 fields at most (`ConvertError` `TOO_MANY_FIELDS`). A bad option is `BAD_OPTION`. After `end()`, `abort()` or an error, each call rejects, and a failed writer removes the partial file.
+- A row has 16,384 fields at most (`ConvertError` `TOO_MANY_FIELDS`). A bad option is `BAD_OPTION`. After `end()`, `abort()` or an error, each call rejects, and an old file at the path does not change.
 
 ## Pictures
 
@@ -253,7 +253,7 @@ await writer.addChart({ type: 'pie', cell: 'A1', dataSheet: 'Sheet1', categories
 - The data sheet (`dataSheet`, default the open sheet) must be open or already complete. Write the data sheet first, then add the summary sheet with the charts.
 - The series name is the header cell. `name` and `color: '#RRGGBB'` replace the defaults.
 - The file has no cached values. Excel, LibreOffice and Google Sheets show the chart. macOS Quick Look and Numbers show an empty chart.
-- A bad option, range or sheet throws `ChartError` (`BAD_RANGE`, `BAD_SHEET`, `BAD_OPTION`, `TOO_MANY_SERIES`, `TOO_MANY_CHARTS`). The limits are 255 series, 64 charts on a sheet and 4,096 in a workbook. Memory stays flat. The error stops the writer: it removes the partial file, and each later call fails. A key is ambiguous when it is in two columns, or when a different key is in its column. Use a column letter then.
+- A bad option, range or sheet throws `ChartError` (`BAD_RANGE`, `BAD_SHEET`, `BAD_OPTION`, `TOO_MANY_SERIES`, `TOO_MANY_CHARTS`). The limits are 255 series, 64 charts on a sheet and 4,096 in a workbook. Memory stays flat. The error stops the writer. An old file at the path does not change, and each later call fails. A key is ambiguous when it is in two columns, or when a different key is in its column. Use a column letter then.
 
 ## More
 

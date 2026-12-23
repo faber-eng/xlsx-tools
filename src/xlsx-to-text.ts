@@ -1,4 +1,5 @@
 import { Writable } from 'stream'
+import { mentionLeftover } from './file-output'
 import { CellValue } from './cell-values'
 import { ConvertError } from './convert-error'
 import { budgetOf } from './limits'
@@ -79,7 +80,7 @@ async function runConversion(
         await output.close()
         return { rows, sheet: sheetName(workbook, sheet) }
     } catch (error) {
-        await output.abort(error as Error).catch(() => {})
+        await output.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
         throw error
     } finally {
         await workbook.close()

@@ -252,25 +252,25 @@ test('an output of exactly maxOutputBytes passes and one byte less stops, counte
     }
 })
 
-test('the output limit removes a file destination and keeps an old file when nothing was written', async () => {
+test('the output limit leaves no file, and keeps an old file', async () => {
     const source = table('<tr><td>k</td></tr>' + `<tr><td>${TEXT}</td></tr>`.repeat(500))
     const written = temporaryPath('stopped.csv')
     await assert.rejects(xlsxToCsv(source, written, { maxOutputBytes: 200000 }), { code: 'LIMIT' })
     assert.equal(fs.existsSync(written), false)
     const old = temporaryPath('old.csv')
     fs.writeFileSync(old, 'old')
-    await assert.rejects(xlsxToCsv(source, old, { maxOutputBytes: 10 }), { code: 'LIMIT' })
+    for (const maxOutputBytes of [10, 200000]) await assert.rejects(xlsxToCsv(source, old, { maxOutputBytes }), { code: 'LIMIT' })
     assert.equal(fs.readFileSync(old, 'utf8'), 'old')
 })
 
-test('a stopped xlsToXlsx removes a file that it opened and keeps an old file that it did not open', async () => {
+test('a stopped xlsToXlsx leaves no file, and keeps an old file', async () => {
     const source = farRightXlsx(10)
     const written = temporaryPath('stopped.xlsx')
     await assert.rejects(xlsToXlsx(source, written, { maxCells: 40000 }), { code: 'LIMIT' })
     assert.equal(fs.existsSync(written), false)
     const old = temporaryPath('old.xlsx')
     fs.writeFileSync(old, 'old')
-    await assert.rejects(xlsToXlsx(source, old, { maxCells: 1 }), { code: 'LIMIT' })
+    for (const maxCells of [1, 40000]) await assert.rejects(xlsToXlsx(source, old, { maxCells }), { code: 'LIMIT' })
     assert.equal(fs.readFileSync(old, 'utf8'), 'old')
     const sink = new CollectingWritable()
     await assert.rejects(xlsToXlsx(source, sink, { maxCells: 40000 }), { code: 'LIMIT' })

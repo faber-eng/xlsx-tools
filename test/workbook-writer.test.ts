@@ -5,7 +5,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { PassThrough, Writable } from 'stream'
-import { BufferSink, FileStreamSink, SyncFileSink, WritableSink } from '../src/byte-sink'
+import { BufferSink, WritableSink } from '../src/byte-sink'
+import { openFileOutput } from '../src/file-output'
 import { GridCell, SheetRowLimitError, WorkbookStreamWriter, columnWidths, rowHeight } from '../src/workbook-writer'
 import { escapeXml, columnName } from '../src/xml'
 import { readXlsx } from './support/read-xlsx'
@@ -107,7 +108,7 @@ test('the writer throws SheetRowLimitError before it writes a row past the limit
 })
 
 test('abort removes the partial file', async () => {
-    for (const createSink of [(target: string) => new SyncFileSink(target), (target: string) => new FileStreamSink(target)]) {
+    for (const createSink of [(target: string) => openFileOutput(target, { syncWrites: true }), (target: string) => openFileOutput(target)]) {
         const target = temporaryPath('partial.xlsx')
         const writer = new WorkbookStreamWriter(createSink(target), { widthSampleRows: 1 })
         writer.writeRow([{ value: 'x'.repeat(100000) }])
@@ -118,7 +119,7 @@ test('abort removes the partial file', async () => {
 })
 
 test('the sync file sink and the stream sink make files that open', async () => {
-    for (const createSink of [(target: string) => new SyncFileSink(target), (target: string) => new FileStreamSink(target)]) {
+    for (const createSink of [(target: string) => openFileOutput(target, { syncWrites: true }), (target: string) => openFileOutput(target)]) {
         const target = temporaryPath('complete.xlsx')
         const writer = new WorkbookStreamWriter(createSink(target))
         writer.writeRow([{ value: 'hello' }])

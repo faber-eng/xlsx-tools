@@ -226,6 +226,16 @@ function writeAll(descriptor: number, chunks: Uint8Array[], done: (error: Error 
     })
 }
 
+function writeAllNow(descriptor: number, chunk: Uint8Array): void {
+    let offset = 0
+    while (offset < chunk.length) offset += fs.writeSync(descriptor, chunk, offset, chunk.length - offset)
+}
+
+export interface FileOutputOptions {
+    /** Each write call writes to the disk before it returns, for callers that cannot wait. An abort then also removes the temporary file before it returns. */
+    syncWrites?: boolean
+}
+
 /**
  * Writes to a temporary file in the folder of the output, and renames it over the output at the end. Until the rename, the output path keeps the old file.
  * The state changes to `committed` directly before the rename. An abort before that wins. An abort after that waits for the result and does not change it.
@@ -242,7 +252,7 @@ class ReplacingFileSink implements ByteSink {
     private descriptor: number | undefined
     private access: fs.Stats | undefined
 
-    constructor(private readonly target: Target, private readonly temporary: string, descriptor: number, private readonly output: string) {
+    constructor(private readonly target: Target, private readonly temporary: string, descriptor: number, private readonly output: string, private readonly syncWrites: boolean) {
         this.descriptor = descriptor
         this.access = target.old
     }
@@ -251,6 +261,10 @@ class ReplacingFileSink implements ByteSink {
         if (this.failure !== undefined) throw this.failure
         if (this.closing !== undefined) throw new Error('The output file is closed')
         if (chunk.length === 0) return
+        if (this.syncWrites) {
+            this.writeNow(chunk)
+            return
+        }
         this.queue.push(chunk)
         this.queuedBytes += chunk.length
         this.pump()
@@ -273,6 +287,15 @@ class ReplacingFileSink implements ByteSink {
         }
         if (this.closing !== undefined) await this.closing.catch(() => {})
         if (this.state === 'aborted') await this.discard()
+    }
+
+    private writeNow(chunk: Uint8Array): void {
+        try {
+            writeAllNow(this.descriptor as number, chunk)
+        } catch (error) {
+            this.failure = error as Error
+            throw error
+        }
     }
 
     private pump(): void {
@@ -356,6 +379,7 @@ class ReplacingFileSink implements ByteSink {
     }
 
     private async removeTemporary(): Promise<void> {
+        if (this.syncWrites && this.removeNow()) return
         await this.idle()
         this.queue = []
         await this.closeDescriptor().catch(() => {})
@@ -364,6 +388,46 @@ class ReplacingFileSink implements ByteSink {
         } catch (error) {
             if (codeOf(error) !== 'ENOENT') throw new LeftoverFileError(this.temporary, error)
         }
+    }
+
+    private removeNow(): boolean {
+        const descriptor = this.descriptor
+        this.descriptor = undefined
+        if (descriptor !== undefined) attempt(() => fs.closeSync(descriptor))
+        try {
+            fs.unlinkSync(this.temporary)
+            return true
+        } catch (error) {
+            return codeOf(error) === 'ENOENT'
+        }
+    }
+}
+
+/** Writes to a device or a pipe before each call returns. */
+class DirectSyncSink implements ByteSink {
+    private descriptor: number | undefined
+
+    constructor(file: string) {
+        this.descriptor = fs.openSync(file, 'w')
+    }
+
+    write(chunk: Uint8Array): void {
+        if (this.descriptor === undefined) throw new Error('The output file is closed')
+        writeAllNow(this.descriptor, chunk)
+    }
+
+    flushed(): Promise<void> {
+        return Promise.resolve()
+    }
+
+    async close(): Promise<void> {
+        const descriptor = this.descriptor
+        this.descriptor = undefined
+        if (descriptor !== undefined) fs.closeSync(descriptor)
+    }
+
+    abort(): Promise<void> {
+        return this.close()
     }
 }
 
@@ -380,11 +444,12 @@ function removeAfterFailedStart(file: string, descriptor: number, error: unknown
  * Opens an output path. A normal file is replaced at the end, so a failed export keeps the old file.
  * A device or a pipe has no old bytes to keep: the sink writes into it, and a failure does not remove it.
  */
-export function openFileOutput(file: string): ByteSink {
+export function openFileOutput(file: string, options: FileOutputOptions = {}): ByteSink {
+    const syncWrites = options.syncWrites === true
     const output = absolutePath(file)
     assertNamesFile(output)
     const target = findTarget(output)
-    if (target.direct) return new WritableSink(fs.createWriteStream(output))
+    if (target.direct) return syncWrites ? new DirectSyncSink(output) : new WritableSink(fs.createWriteStream(output))
     const old = target.old === undefined ? undefined : openOldFile(target, output)
     try {
         assertCanReplace(target, output)
@@ -398,7 +463,7 @@ export function openFileOutput(file: string): ByteSink {
             removeAfterFailedStart(temporary, descriptor, error)
             throw error
         }
-        return new ReplacingFileSink(target, temporary, descriptor, output)
+        return new ReplacingFileSink(target, temporary, descriptor, output, syncWrites)
     } finally {
         if (old !== undefined) fs.closeSync(old)
     }

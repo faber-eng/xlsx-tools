@@ -12,7 +12,7 @@ npx ts-node examples/05-outputs/index.ts
 const writer = createXlsxWriter('/data/exports/report.xlsx')
 ```
 
-`abort()` removes the partial file.
+`abort()` removes the new data.
 
 ## HTTP response
 

@@ -1,14 +1,4 @@
-import * as fs from 'fs'
 import { Writable, finished } from 'stream'
-import { absolutePath } from './absolute-path'
-
-function removeFileIfPresent(path: string): void {
-    try {
-        fs.unlinkSync(path)
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-}
 
 export interface ByteSink {
     write(chunk: Uint8Array): void
@@ -101,60 +91,6 @@ export class WritableSink implements ByteSink {
             })
             this.writable.destroy(error ?? new Error('The export stopped before it was complete'))
         })
-    }
-}
-
-export class FileStreamSink extends WritableSink {
-    private readonly path: string
-
-    constructor(path: string) {
-        const file = absolutePath(path)
-        super(fs.createWriteStream(file))
-        this.path = file
-    }
-
-    async abort(error?: Error): Promise<void> {
-        await super.abort(error)
-        removeFileIfPresent(this.path)
-    }
-}
-
-export class SyncFileSink implements ByteSink {
-    private readonly path: string
-    private descriptor: number | undefined
-
-    constructor(path: string) {
-        this.path = absolutePath(path)
-        this.descriptor = fs.openSync(this.path, 'w')
-    }
-
-    write(chunk: Uint8Array): void {
-        if (this.descriptor === undefined) throw new Error('The output file is closed')
-        let offset = 0
-        while (offset < chunk.length) {
-            offset += fs.writeSync(this.descriptor, chunk, offset, chunk.length - offset)
-        }
-    }
-
-    flushed(): Promise<void> {
-        return Promise.resolve()
-    }
-
-    close(): Promise<void> {
-        this.closeDescriptor()
-        return Promise.resolve()
-    }
-
-    abort(): Promise<void> {
-        this.closeDescriptor()
-        removeFileIfPresent(this.path)
-        return Promise.resolve()
-    }
-
-    private closeDescriptor(): void {
-        if (this.descriptor === undefined) return
-        fs.closeSync(this.descriptor)
-        this.descriptor = undefined
     }
 }
 

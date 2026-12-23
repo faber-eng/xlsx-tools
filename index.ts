@@ -1,5 +1,6 @@
 import { absolutePath } from './src/absolute-path'
-import { BufferSink, FileStreamSink, SyncFileSink } from './src/byte-sink'
+import { BufferSink } from './src/byte-sink'
+import { mentionLeftover, openFileOutput } from './src/file-output'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'
 import { HtmlInput } from './src/html-template'
 import { Budget, budgetOf, cellLimitError } from './src/limits'
@@ -7,7 +8,7 @@ import { WorkbookLimitError } from './src/workbook-limits'
 import { CellStyle } from './src/style-registry'
 import { LayoutTarget, RowInput, TableLayout, asHeaderRows } from './src/table-layout'
 import { CellTypingOptions } from './src/cell-values'
-import { WorkbookStreamWriter } from './src/workbook-writer'
+import { WorkbookStreamWriter, assertSheetLayout } from './src/workbook-writer'
 
 export { createXlsxWriter } from './src/xlsx-writer'
 export { formula, image, link } from './src/object-values'
@@ -103,7 +104,7 @@ export interface TableStreamProcessor {
     writeRow: (rowHtml: HtmlInput) => void
     writeChunk: (htmlChunk: HtmlInput) => void
     finalize: () => Promise<string | Buffer>
-    /** Stops the export, closes the output file and deletes it. Call it when your data source fails. */
+    /** Stops the export, and an existing output file does not change. Call it when your data source fails. */
     abort: (error?: Error) => Promise<void>
     getProcessedRows: () => number
 }
@@ -127,8 +128,9 @@ async function writeTable(
     onRow?: (rowCount: number) => void
 ): Promise<string | Buffer> {
     const minimumColumnCount = tableWidth(rows, budget)
+    assertSheetLayout(widthOptions(typingOptions))
     const bufferSink = outputPath ? undefined : new BufferSink()
-    const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string), { ...widthOptions(typingOptions), backgroundDeflate: bufferSink === undefined && typingOptions.backgroundCompression === true })
+    const writer = new WorkbookStreamWriter(bufferSink ?? openFileOutput(outputPath as string), { ...widthOptions(typingOptions), backgroundDeflate: bufferSink === undefined && typingOptions.backgroundCompression === true })
     const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount })
     try {
         for (const row of rows) {
@@ -140,7 +142,7 @@ async function writeTable(
         layout.finish()
         await writer.finish()
     } catch (error) {
-        await writer.abort().catch(() => {})
+        await writer.abort().catch(cleanUpError => mentionLeftover(error, cleanUpError))
         throw error
     }
     return bufferSink ? bufferSink.toBuffer() : outputPath as string
@@ -257,8 +259,9 @@ export default class XlsxTools {
             writeHeader: (headerHtml: HtmlInput) => {
                 if (session) throw new Error('Header already processed')
                 try {
+                    assertSheetLayout(widthOptions(options))
                     const bufferSink = outputFile ? undefined : new BufferSink()
-                    const writer = new WorkbookStreamWriter(bufferSink ?? new SyncFileSink(outputFile as string), widthOptions(options))
+                    const writer = new WorkbookStreamWriter(bufferSink ?? openFileOutput(outputFile as string, { syncWrites: true }), widthOptions(options))
                     session = { writer, layout: new TableLayout(writer, options), bufferSink }
                     const rows = asHeaderRows(parseHtmlRows(headerHtml))
                     for (const row of rows) session.layout.addRow(row, budget)

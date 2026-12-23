@@ -105,7 +105,7 @@ try {
 
 - `html` escapes each value. A customer name such as `Tom & Jerry` or `<b>` stays as text.
 - The examples use `for` loops and add to one string. They do not use `map(...).join('')`, because that makes one more array for each page.
-- `abort()` removes the partial file when an error occurs.
+- `abort()` removes the new data when an error occurs.
 
 ## Check the examples
 

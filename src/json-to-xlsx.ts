@@ -1,4 +1,5 @@
 import { Writable } from 'stream'
+import { mentionLeftover } from './file-output'
 import { ConvertError } from './convert-error'
 import { JSON_MAX_RECORD_BYTES, JsonFormat, JsonRecordScanner } from './json-scanner'
 import { EXCEL_MAX_COLUMNS, RowInput } from './table-layout'
@@ -166,7 +167,7 @@ export async function jsonToXlsx(source: XlsxSource, destination: string | Writa
         await flush()
         return await target.end()
     } catch (error) {
-        await target.abort(error as Error).catch(() => {})
+        await target.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
         throw error
     }
 }

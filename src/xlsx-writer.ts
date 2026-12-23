@@ -1,6 +1,7 @@
+import { mentionLeftover, openFileOutput } from './file-output'
 import { FormulaValue, ImageValue, LinkValue } from './object-values'
 import { Writable } from 'stream'
-import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
+import { ByteSink, WritableSink } from './byte-sink'
 import { parseHtmlRows } from './html-rows'
 import { HtmlFragment, HtmlInput } from './html-template'
 import { CellType, CellTypingOptions, CellValue } from './cell-values'
@@ -64,7 +65,7 @@ export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, Image
     /**
      * A limit for the cells that the writer makes from HTML input (`writeHeader` with HTML and `writeChunk`), with the cells that
      * `colspan`, `rowspan` and the padding add, over all sheets. It does not count the rows of `writeRows` and `writeObjects`.
-     * Past the limit, the writer throws a `WorkbookLimitError` with the code `LIMIT` and removes the file. The default is 500,000,000. `Infinity` sets no limit.
+     * Past the limit, the writer throws a `WorkbookLimitError` with the code `LIMIT`, and an old file at the path does not change. The default is 500,000,000. `Infinity` sets no limit.
      */
     maxHtmlCells?: number
     /** A function that receives progress messages. The writer does not write to the console. */
@@ -177,7 +178,7 @@ export interface XlsxWriter {
     addSheet(name: string, options?: AddSheetOptions): Promise<void>
     /** Completes the file. Call this one time, after the last row. */
     end(): Promise<XlsxWriteResult>
-    /** Stops the export. Removes the partial file, or destroys the output stream with `error`, so that the reader gets an error and not a complete file. */
+    /** Stops the export. An old file at the path does not change. An output stream is destroyed with `error`, so that the reader gets an error and not a complete file. */
     abort(error?: Error): Promise<void>
     /** The number of rows in the open sheet, with the header rows. */
     readonly rowCount: number
@@ -501,7 +502,7 @@ class StreamingXlsxWriter implements XlsxWriter {
         try {
             return await operation()
         } catch (error) {
-            await this.abort(error as Error).catch(() => {})
+            await this.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
             throw error
         }
     }
@@ -511,7 +512,7 @@ class StreamingXlsxWriter implements XlsxWriter {
  * Makes a writer that streams an .xlsx file with one or more sheets to a file path or to a Node.js `Writable`.
  *
  * `output` is a file path or a `Writable`, for example an HTTP response or an S3 upload stream.
- * The writer opens the output at once. Always call `end()` or `abort()`.
+ * The writer opens the output at once. An old file at a path stays until `end()` completes. Always call `end()` or `abort()`.
  * @throws SheetRowLimitError If `options.expectedRows` is more than the sheet limit. The writer does not write data in this case.
  *
  * @example
@@ -529,6 +530,6 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     resolveImageOptions(options)
     const { [COUNT_ALL_CELLS]: countAll, maxCells } = options as { [COUNT_ALL_CELLS]?: boolean, maxCells?: number }
     const budget = countAll ? budgetOf(maxCells, 'maxCells') : budgetOf(options.maxHtmlCells, 'maxHtmlCells')
-    const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)
+    const sink = typeof output === 'string' ? openFileOutput(output) : new WritableSink(output)
     return new StreamingXlsxWriter(sink, options, maxRows, budget)
 }

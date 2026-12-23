@@ -1307,7 +1307,7 @@ The options and the exit codes are in [Command line options](#command-line-optio
 
 ### The output file
 
-**Private reports: read this first.** The new file can give more people access than the old file. Access lists are the cause. On Windows, the new file gets the access list of the folder, not the list of the old file. On Linux, the library does not see access lists. The new file gets the mode of the old file, and it can get the default list of the folder. If you limit who can read the report, limit the folder. Or write directly into the old file with a stream: `createXlsxWriter(fs.createWriteStream(path))`. A failed export then destroys the old file.
+**Private reports: read this first.** The new file can give more people access than the old file. Access lists are the cause. On Windows, the new file gets the access list of the folder, not the list of the old file. On Linux and macOS, the library does not see access lists. The new file gets the mode of the old file, and it can get the default list of the folder. If you limit who can read the report, limit the folder. Or write directly into the old file with a stream: `createXlsxWriter(fs.createWriteStream(path))`. A failed export then destroys the old file.
 
 This section applies to each function that writes to a path: the writers, the conversions, the `convert` functions, the templates and the command line.
 

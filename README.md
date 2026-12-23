@@ -1143,6 +1143,12 @@ for await (const row of readRows(upload, limits)) {
 }
 ```
 
+**Size of the JSON output.** `xlsxToJson` writes the column names again in each object. The four options do not limit this. A small file with long column names can thus make a very large JSON file. For files from users, use `rows: 'arrays'`. It writes the column names one time. The command option is `--arrays`.
+
+```ts
+await xlsxToJson(upload, response, { ...limits, rows: 'arrays' })
+```
+
 - A `Readable` goes to a temporary file in `os.tmpdir()`. The copy uses disk, not memory. `maxSourceBytes` stops the copy with `LIMIT`. The reader removes the file.
 - The four options stop a zip bomb, a file that repeats one long string in many cells, and a file that makes many cell slots. See [Read options](#read-options) for each one.
 - The command line has the options `--max-source-bytes`, `--max-uncompressed-bytes`, `--max-text-chars` and `--max-cells`. See [Command line options](#command-line-options).

@@ -107,6 +107,19 @@ for (const [name, build] of repeatedText) {
     })
 }
 
+test('the text limit stops a file with spaces that hide the ratio of text to sheet XML, and a file with many cells in each row', async () => {
+    const text = 'k'.repeat(32767)
+    const cell = '<c t="s"><v>0</v></c>'
+    const sharedStrings = sharedStringsXml([text])
+    const padded = buildXlsx(sheetXml(`<row>${cell}${' '.repeat(40000)}</row>`.repeat(ROWS)), { sharedStrings })
+    const manyCells = buildXlsx(sheetXml(`<row>${cell.repeat(50)}</row>`.repeat(20)), { sharedStrings })
+    for (const [source, cells] of [[padded, ROWS], [manyCells, 1000]] as const) {
+        assert.ok(source.length < 20000, `${source.length} bytes`)
+        await assertStops('maxTextChars', cells * text.length - 1, options => drain(source, options))
+        await drain(source, { maxTextChars: cells * text.length })
+    }
+})
+
 test('the text limit and the cell limit stop one sheet part that many sheets use', async () => {
     const source = manySheetsOnePart(20)
     await assertStops('maxTextChars', 5000, options => drain(source, options))

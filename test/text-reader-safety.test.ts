@@ -163,7 +163,7 @@ test('text readers import no file or network modules', () => {
         const usesNetwork = /from ['"](?:node:)?(?:http|https|net|tls|dgram|child_process|dns|http2|worker_threads)['"]/.test(source)
         assert.ok(!usesNetwork, `${base} imports a network module`)
         if (/from ['"](?:node:)?fs['"]/.test(source) && !allowed.includes(base)) {
-            assert.ok(['byte-sink', 'csv-to-xlsx', 'json-to-xlsx', 'text-source', 'text-output', 'xlsx-target', 'zip-reader', 'xlsx-writer', 'workbook-writer', 'native-deflate', 'xlsx-reader', 'drawing-part', 'image-store', 'same-file'].includes(base), `${base} imports fs`)
+            assert.ok(['byte-sink', 'csv-to-xlsx', 'json-to-xlsx', 'text-source', 'text-output', 'xlsx-target', 'zip-reader', 'xlsx-writer', 'workbook-writer', 'native-deflate', 'xlsx-reader', 'drawing-part', 'image-store', 'same-file', 'file-output'].includes(base), `${base} imports fs`)
         }
     }
 })

@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [A failed export keeps the old output file](memory/2026-12-23-keep-output.md) - Temporary file and rename in `src/file-output.ts`. The mode never grows, access lists get lost, one commit point. The template writer has it first.
 - [The output cannot be the input file](memory/2026-12-23-same-file.md) - The conversions and the template writer compare device and inode before the output opens. The writers make each output path absolute at the start.
 - [Default limits against small files with much output](memory/2026-12-23-default-limits.md) - `maxTextChars` 1 GiB, `maxCells` and `maxHtmlCells` 500,000,000 and `maxOutputBytes` 4 GiB are on by default. `Infinity` turns one off. The writers count cells for CSV and JSON (`maxCells`) and HTML input (`maxHtmlCells`) only, not for `writeRows`. A packed row has values only.
 - [Strict template XML and damaged entries](memory/2026-12-22-strict-template-xml.md) - The template open refuses what a namespace-aware XML 1.0 parser refuses. The first problem in byte order wins, except the two prefix checks at the end of a start tag. A damaged zip entry gives `BAD_ZIP`, whatever else is wrong in its data.

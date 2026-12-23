@@ -1,4 +1,5 @@
 import { Writable } from 'stream'
+import { absolutePath } from './absolute-path'
 import { ConvertError } from './convert-error'
 import { RowInput } from './table-layout'
 import { XlsxWriteResult, XlsxWriter, XlsxWriterOptions, createXlsxWriter } from './xlsx-writer'
@@ -23,15 +24,17 @@ export function assertSheetOverflow(value: unknown): SheetOverflow {
 export class XlsxTarget {
     private writer: XlsxWriter | undefined
     private sheetNumber = 1
+    private readonly destination: string | Writable
 
     constructor(
-        private readonly destination: string | Writable,
+        destination: string | Writable,
         private readonly options: XlsxWriterOptions,
         private readonly overflow: SheetOverflow
     ) {
         if ((options as { sheetState?: unknown }).sheetState !== undefined) {
             throw new ConvertError('BAD_OPTION', 'A conversion writes one visible sheet. Remove the sheetState option.')
         }
+        this.destination = typeof destination === 'string' ? absolutePath(destination) : destination
     }
 
     get started(): boolean {

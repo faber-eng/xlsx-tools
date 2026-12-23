@@ -1,3 +1,4 @@
+import { absolutePath } from './src/absolute-path'
 import { BufferSink, FileStreamSink, SyncFileSink } from './src/byte-sink'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'
 import { HtmlInput } from './src/html-template'
@@ -228,6 +229,7 @@ export default class XlsxTools {
         const chunkSize = chunkSizeOf(options)
         const log = options.logger ?? (() => {})
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
+        const outputFile = outputPath ? absolutePath(outputPath) : undefined
         let session: { writer: WorkbookStreamWriter, layout: TableLayout, bufferSink?: BufferSink } | undefined
         let dataRows = 0
         let chunkNumber = 0
@@ -255,8 +257,8 @@ export default class XlsxTools {
             writeHeader: (headerHtml: HtmlInput) => {
                 if (session) throw new Error('Header already processed')
                 try {
-                    const bufferSink = outputPath ? undefined : new BufferSink()
-                    const writer = new WorkbookStreamWriter(bufferSink ?? new SyncFileSink(outputPath as string), widthOptions(options))
+                    const bufferSink = outputFile ? undefined : new BufferSink()
+                    const writer = new WorkbookStreamWriter(bufferSink ?? new SyncFileSink(outputFile as string), widthOptions(options))
                     session = { writer, layout: new TableLayout(writer, options), bufferSink }
                     const rows = asHeaderRows(parseHtmlRows(headerHtml))
                     for (const row of rows) session.layout.addRow(row, budget)

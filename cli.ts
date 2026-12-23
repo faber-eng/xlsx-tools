@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as util from 'util'
 import { csvToXlsx, jsonToXlsx, openWorkbook, xlsToXlsx, xlsxToCsv, xlsxToJson } from './index'
+import { isSameFile } from './src/same-file'
 import { labelEncoding, TEXT_ENCODING_NAMES } from './src/text-encoding'
 import type { CsvToXlsxOptions, JsonToXlsxOptions, XlsToXlsxOptions, XlsxToCsvOptions, XlsxToJsonOptions } from './index'
 
@@ -229,7 +230,7 @@ async function sheetOf(input: string, sheet: string | undefined, encoding?: stri
 }
 
 function sameFile(input: string, output: string): boolean {
-    return input !== '-' && output !== '-' && path.resolve(input) === path.resolve(output)
+    return input !== '-' && output !== '-' && (path.resolve(input) === path.resolve(output) || isSameFile(input, output))
 }
 
 async function convert(positionals: string[], values: Values, streams: { stdinUsed: boolean }): Promise<void> {

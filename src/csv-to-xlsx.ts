@@ -11,6 +11,7 @@ import {
     decodeLatin1View, EightBitEncoding, isMultiByteEncoding, labelEncoding, legacyEncodingOf, TEXT_ENCODING_NAMES, TextEncoding, TextEncodingName,
     Utf16BigEndianSwapper
 } from './text-encoding'
+import { assertOtherFile } from './same-file'
 import { byteChunks } from './text-source'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { XlsxSource } from './xlsx-reader'
@@ -275,6 +276,7 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
     const encoding = checkEncoding(options.encoding)
     const overflow = assertSheetOverflow(options.sheetOverflow)
     budgetOf(options.maxCells, 'maxCells')
+    assertOtherFile(source, destination)
     const hasHeader = options.header !== false
     const types = options.types !== false
     const writerOptions = {

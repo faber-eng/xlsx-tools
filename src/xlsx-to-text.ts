@@ -2,6 +2,7 @@ import { Writable } from 'stream'
 import { CellValue } from './cell-values'
 import { ConvertError } from './convert-error'
 import { budgetOf } from './limits'
+import { assertOtherFile } from './same-file'
 import { TextOutput, assertDestination } from './text-output'
 import { CsvFieldWriter, checkedDelimiter, jsonValueText } from './value-text'
 import { KeyedRow, OpenWorkbookOptions, ReadOptions, XlsxSource, XlsxWorkbook, keyedRows, openWorkbook, resolveSheetIndex } from './xlsx-reader'
@@ -70,6 +71,7 @@ async function runConversion(
 ): Promise<ConvertSummary> {
     assertDestination(destination)
     const budget = budgetOf(openOptions.maxOutputBytes, 'maxOutputBytes')
+    assertOtherFile(source, destination)
     const workbook = await openWorkbook(source, openOptions)
     const output = new TextOutput(destination, budget)
     try {

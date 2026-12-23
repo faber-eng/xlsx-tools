@@ -330,6 +330,47 @@ test('--max-output-bytes stops a CSV or JSON conversion and none removes the lim
     }
 })
 
+test('convert refuses a link and a different spelling of the input as the output', () => {
+    const input = temporaryPath('links.csv')
+    fs.writeFileSync(input, 'a,b\n1,2\n')
+    const outputs = [input, path.relative(process.cwd(), input)]
+    if (process.platform === 'win32') outputs.push(input.toUpperCase())
+    for (const [name, link] of [['hard.xlsx', fs.linkSync], ['soft.xlsx', fs.symlinkSync]] as const) {
+        const output = path.join(path.dirname(input), name)
+        try {
+            link(input, output)
+        } catch {
+            continue
+        }
+        outputs.push(output)
+    }
+    for (const output of outputs) {
+        const result = run(['convert', input, output, '--to', 'xlsx'])
+        assert.equal(result.status, 2, output)
+        assert.match(result.stderr.toString(), /The input and the output are the same file/)
+        assert.equal(fs.readFileSync(input, 'utf8'), 'a,b\n1,2\n')
+    }
+})
+
+test('convert refuses an output that is the file on standard input', () => {
+    const input = temporaryPath('redirect.csv')
+    const text = 'a,b\n' + '1,2\n'.repeat(50000)
+    fs.writeFileSync(input, text)
+    const convertFrom = (output: string) => {
+        const descriptor = fs.openSync(input, 'r')
+        try {
+            return spawnSync(process.execPath, [cli, 'convert', '-', output, '--from', 'csv', '--to', 'xlsx'], { stdio: [descriptor, 'pipe', 'pipe'], timeout: 120000 })
+        } finally {
+            fs.closeSync(descriptor)
+        }
+    }
+    const refused = convertFrom(input)
+    assert.equal(refused.status, 1, refused.stderr.toString())
+    assert.match(refused.stderr.toString(), /The input and the output are the same file/)
+    assert.equal(fs.readFileSync(input, 'utf8'), text)
+    assert.equal(convertFrom(temporaryPath('redirect.xlsx')).status, 0)
+})
+
 test('each --max- limit option accepts none', () => {
     const options = ['--max-uncompressed-bytes', '--max-source-bytes', '--max-text-chars', '--max-cells', '--max-output-bytes']
     const args = options.flatMap(option => [option, 'none'])

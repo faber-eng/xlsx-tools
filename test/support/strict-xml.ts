@@ -15,7 +15,7 @@ function isXmlCharacter(code: number): boolean {
 }
 
 /** Decodes the references of a text, or returns undefined when one is not valid XML. */
-function decodeReferences(text: string): string | undefined {
+export function decodeReferences(text: string): string | undefined {
     const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
     let failed = false
     const result = text.replace(/&([^;&]*)(;?)/g, (_whole, body: string, semicolon: string) => {

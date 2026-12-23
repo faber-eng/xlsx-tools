@@ -9,6 +9,18 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.29.1 (2026-12-23)
+
+### Fixed
+
+- **A conversion to its own input file lost data.** With the same file as the input and the output, `csvToXlsx` could give a file with only a part of the rows and no error. `jsonToXlsx`, `xlsToXlsx`, `xlsxToCsv`, `xlsxToJson` and a template fill could remove the input file. All versions with these functions have this problem. Now each function stops with an error before it changes the file.
+- An `abort` after `process.chdir()` could remove a file with the same name in the new folder, and leave the partial file in the old folder. The writers, the conversions and the option `tempDir` now keep the folder of the start.
+- The command line compared only the text of the two paths. It now also finds a link and a different spelling of the same file.
+
+### Changed
+
+- The same path as input and output is now always an error: `ConvertError` with the code `BAD_OPTION`, or `XlsxReadError` with the code `IO` for a template. Before, this often worked for a small file, and a larger file lost data. If your code does this, write to a new file, then rename it.
+
 ## 0.29.0 (2026-12-23)
 
 ### Changed

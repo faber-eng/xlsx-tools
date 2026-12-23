@@ -1,4 +1,5 @@
 import { Writable } from 'stream'
+import { absolutePath } from './absolute-path'
 import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
 import { Budget, limitMessage } from './limits'
 import { XlsxReadError } from './xlsx-read-error'
@@ -13,8 +14,11 @@ export const TEXT_FLUSH_CHARS = 65536
 export class TextOutput {
     private sink: ByteSink | undefined
     private pending = ''
+    private readonly destination: string | Writable
 
-    constructor(private readonly destination: string | Writable, private readonly budget?: Budget) {}
+    constructor(destination: string | Writable, private readonly budget?: Budget) {
+        this.destination = typeof destination === 'string' ? absolutePath(destination) : destination
+    }
 
     write(text: string): void {
         this.pending += text

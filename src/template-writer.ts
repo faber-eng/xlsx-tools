@@ -17,6 +17,8 @@ import { RowTagParts, SheetFill, SheetFillArea, SheetFillOptions, SheetRun } fro
 import { CellInput, RowInput, TableLayout } from './table-layout'
 import { WorkbookLimitError } from './workbook-limits'
 import { CellTags, EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellTags, cellXml, prefixedCellXml } from './workbook-writer'
+import { absolutePath } from './absolute-path'
+import { isSameFile } from './same-file'
 import { OpenedSource, openSource } from './workbook-source'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
@@ -700,6 +702,7 @@ class FillWriter implements TemplateWriter {
         const plan = await this.planPromise
         if (this.state !== 'open') throw this.closedError()
         this.plan = plan
+        this.template.assertNotTemplateFile(this.target)
         const sink = typeof this.target === 'string' ? new FileStreamSink(this.target) : new WritableSink(this.target)
         this.startedOutput = new TemplateOutput(sink, this.options.backgroundCompression === true)
         this.styles = new StyleDeriver(plan)
@@ -980,6 +983,8 @@ export class XlsxTemplate {
         const maxRows = options.maxRows
         if (maxRows !== undefined && (!Number.isInteger(maxRows) || maxRows < 1)) throw new TypeError('maxRows must be a whole number of 1 or more')
         const htmlBudget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
+        const target = typeof output === 'string' ? absolutePath(output) : output
+        this.assertNotTemplateFile(target)
         const values = options.values ?? {}
         const choices = deriveAreas(this.base, values)
         const singles = singleMarkers(this.base, choices)
@@ -991,9 +996,14 @@ export class XlsxTemplate {
             }
         }
         const planPromise = this.planFor(choices)
-        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), output, options, this.resolved.get(areaSignature(choices)), htmlBudget)
+        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), target, options, this.resolved.get(areaSignature(choices)), htmlBudget)
         this.writers.add(writer)
         return writer
+    }
+
+    assertNotTemplateFile(output: string | Writable): void {
+        if (typeof output !== 'string' || this.opened.path === undefined || !isSameFile(this.opened.path, output)) return
+        throw new XlsxReadError('IO', `The output is the template file: ${output}. Use another output file.`)
     }
 
     release(writer: FillWriter): void {

@@ -1,4 +1,5 @@
 import { Readable } from 'stream'
+import { absolutePath } from './absolute-path'
 
 /** The bytes of a PNG, JPEG or GIF image, a file path, a `data:image/...;base64,` string, or a stream of bytes. */
 export type ImageSource = Uint8Array | string | Readable | AsyncIterable<Uint8Array>
@@ -108,7 +109,7 @@ export function resolveImageOptions(options: ImageOptions): ResolvedImageOptions
     if (options.tempDir !== undefined && (typeof options.tempDir !== 'string' || options.tempDir === '')) throw new Error('tempDir must be a folder path')
     if (options.resolveImage !== undefined && typeof options.resolveImage !== 'function') throw new Error('resolveImage must be a function')
     return {
-        tempDir: options.tempDir,
+        tempDir: options.tempDir === undefined ? undefined : absolutePath(options.tempDir),
         maxImageBytes: limitOption('maxImageBytes', options.maxImageBytes, MAX_IMAGE_TOTAL_BYTES) ?? DEFAULT_MAX_IMAGE_BYTES,
         maxImages: limitOption('maxImages', options.maxImages, Number.MAX_SAFE_INTEGER) ?? DEFAULT_MAX_IMAGES,
         maxImageFiles: limitOption('maxImageFiles', options.maxImageFiles, 60000) ?? DEFAULT_MAX_IMAGE_FILES,

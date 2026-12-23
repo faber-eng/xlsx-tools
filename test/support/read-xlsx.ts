@@ -1,5 +1,5 @@
-import * as cheerio from 'cheerio'
 import { unzipSync, strFromU8 } from 'fflate'
+import { XmlElement, parseXmlTree } from './xml-tree'
 
 export interface CellStyleModel {
     font: { bold: boolean, size: number | null, color: string | null }
@@ -20,74 +20,74 @@ export interface SheetModel {
     merges: string[]
 }
 
-type XmlNode = ReturnType<cheerio.CheerioAPI>
-
-function loadXml(files: Record<string, Uint8Array>, path: string): cheerio.CheerioAPI | null {
+function loadXml(files: Record<string, Uint8Array>, path: string): XmlElement | null {
     const file = files[path]
-    return file ? cheerio.load(strFromU8(file), { xml: true }) : null
+    return file ? parseXmlTree(strFromU8(file)) : null
 }
 
-function rgbOf(node: XmlNode): string | null {
-    const rgb = node.attr('rgb')
+function rgbOf(node: XmlElement | undefined): string | null {
+    const rgb = node?.attribute('rgb')
     if (!rgb) return null
     return rgb.length === 8 ? rgb.slice(2).toUpperCase() : rgb.toUpperCase()
 }
 
-function readStyles($: cheerio.CheerioAPI | null): CellStyleModel[] {
-    if (!$) return []
+function items(root: XmlElement, list: string, item: string): XmlElement[] {
+    return root.child(list)?.childrenNamed(item) ?? []
+}
 
-    const fonts = $('fonts > font').toArray().map(font => {
-        const $font = $(font)
-        const size = $font.children('sz').attr('val')
-        const bold = $font.children('b')
+function readStyles(root: XmlElement | null): CellStyleModel[] {
+    if (!root) return []
+
+    const fonts = items(root, 'fonts', 'font').map(font => {
+        const size = font.child('sz')?.attribute('val')
+        const bold = font.child('b')
         return {
-            bold: bold.length > 0 && bold.attr('val') !== '0',
+            bold: bold !== undefined && bold.attribute('val') !== '0',
             size: size ? Number(size) : null,
-            color: rgbOf($font.children('color'))
+            color: rgbOf(font.child('color'))
         }
     })
 
-    const fills = $('fills > fill').toArray().map(fill => {
-        const pattern = $(fill).children('patternFill')
-        if (!pattern.length || pattern.attr('patternType') === 'none') return null
-        return rgbOf(pattern.children('fgColor'))
+    const fills = items(root, 'fills', 'fill').map(fill => {
+        const pattern = fill.child('patternFill')
+        if (!pattern || pattern.attribute('patternType') === 'none') return null
+        return rgbOf(pattern.child('fgColor'))
     })
 
     const sides = ['left', 'right', 'top', 'bottom'] as const
-    const borders = $('borders > border').toArray().map(border => {
+    const borders = items(root, 'borders', 'border').map(border => {
         const result = {} as CellStyleModel['border']
         for (const side of sides) {
-            const edge = $(border).children(side)
-            result[side] = { style: edge.attr('style') ?? null, color: rgbOf(edge.children('color')) }
+            const edge = border.child(side)
+            result[side] = { style: edge?.attribute('style') ?? null, color: rgbOf(edge?.child('color')) }
         }
         return result
     })
 
-    return $('cellXfs > xf').toArray().map(xf => {
-        const $xf = $(xf)
-        const alignment = $xf.children('alignment')
+    return items(root, 'cellXfs', 'xf').map(xf => {
+        const alignment = xf.child('alignment')
+        const wrapText = alignment?.attribute('wrapText')
         return {
-            font: fonts[Number($xf.attr('fontId') ?? 0)],
-            fill: fills[Number($xf.attr('fillId') ?? 0)],
+            font: fonts[Number(xf.attribute('fontId') ?? 0)],
+            fill: fills[Number(xf.attribute('fillId') ?? 0)],
             alignment: {
-                horizontal: alignment.attr('horizontal') ?? null,
-                vertical: alignment.attr('vertical') ?? null,
-                wrapText: alignment.attr('wrapText') === '1' || alignment.attr('wrapText') === 'true'
+                horizontal: alignment?.attribute('horizontal') ?? null,
+                vertical: alignment?.attribute('vertical') ?? null,
+                wrapText: wrapText === '1' || wrapText === 'true'
             },
-            border: borders[Number($xf.attr('borderId') ?? 0)]
+            border: borders[Number(xf.attribute('borderId') ?? 0)]
         }
     })
 }
 
-function readSharedStrings($: cheerio.CheerioAPI | null): string[] {
-    if (!$) return []
-    return $('sst > si').toArray().map(si => $(si).find('t').toArray().map(t => $(t).text()).join(''))
+function joinedText(element: XmlElement | undefined): string {
+    return element?.descendants('t').map(text => text.text).join('') ?? ''
 }
 
-function cellValue($: cheerio.CheerioAPI, cell: XmlNode, sharedStrings: string[]): string {
-    const type = cell.attr('t')
-    if (type === 'inlineStr') return cell.find('is t').toArray().map(t => $(t).text()).join('')
-    const raw = cell.children('v').text()
+function cellValue(cell: XmlElement, sharedStrings: string[]): string {
+    const type = cell.attribute('t')
+    if (type === 'inlineStr') return joinedText(cell.child('is'))
+    const raw = cell.child('v')?.text ?? ''
     if (type === 's') return sharedStrings[Number(raw)] ?? ''
     return raw
 }
@@ -95,37 +95,33 @@ function cellValue($: cheerio.CheerioAPI, cell: XmlNode, sharedStrings: string[]
 export function readXlsx(data: Uint8Array, sheetPath = 'xl/worksheets/sheet1.xml'): SheetModel {
     const files = unzipSync(data)
     const styles = readStyles(loadXml(files, 'xl/styles.xml'))
-    const sharedStrings = readSharedStrings(loadXml(files, 'xl/sharedStrings.xml'))
-    const $ = loadXml(files, sheetPath)
-    if (!$) throw new Error(`Sheet ${sheetPath} is not in the file`)
+    const sharedStrings = loadXml(files, 'xl/sharedStrings.xml')?.childrenNamed('si').map(joinedText) ?? []
+    const sheet = loadXml(files, sheetPath)
+    if (!sheet) throw new Error(`Sheet ${sheetPath} is not in the file`)
 
     const columnWidths: number[] = []
-    $('cols > col').each((_, col) => {
-        const $col = $(col)
-        const min = Number($col.attr('min'))
-        const max = Number($col.attr('max'))
-        for (let index = min; index <= max; index++) columnWidths[index - 1] = Number($col.attr('width'))
-    })
+    for (const column of items(sheet, 'cols', 'col')) {
+        const max = Number(column.attribute('max'))
+        for (let index = Number(column.attribute('min')); index <= max; index++) columnWidths[index - 1] = Number(column.attribute('width'))
+    }
 
-    const rows = $('sheetData > row').toArray().map(row => {
-        const $row = $(row)
-        const height = $row.attr('ht')
+    const rows = items(sheet, 'sheetData', 'row').map(row => {
+        const height = row.attribute('ht')
         return {
-            index: Number($row.attr('r')),
+            index: Number(row.attribute('r')),
             height: height ? Number(height) : null,
-            cells: $row.children('c').toArray().map(cell => {
-                const $cell = $(cell)
-                const styleIndex = $cell.attr('s')
+            cells: row.childrenNamed('c').map(cell => {
+                const styleIndex = cell.attribute('s')
                 return {
-                    ref: $cell.attr('r') ?? '',
-                    value: cellValue($, $cell, sharedStrings),
+                    ref: cell.attribute('r') ?? '',
+                    value: cellValue(cell, sharedStrings),
                     style: styleIndex === undefined ? null : styles[Number(styleIndex)] ?? null
                 }
             })
         }
     })
 
-    const merges = $('mergeCells > mergeCell').toArray().map(merge => $(merge).attr('ref') ?? '')
+    const merges = items(sheet, 'mergeCells', 'mergeCell').map(merge => merge.attribute('ref') ?? '')
 
     return { columnWidths, rows, merges }
 }

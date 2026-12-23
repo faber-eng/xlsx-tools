@@ -96,7 +96,7 @@ async function runConversion(
  * A number is written as `String(number)`. A boolean is `TRUE` or `FALSE`. A date is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`.
  * With `dates: false`, a date cell gives its serial number.
  * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
- * @param destination A file path or a `Writable`. On an error, the function removes the file or destroys the stream with the error.
+ * @param destination A file path or a `Writable`. On an error, an old file at the path does not change, and a stream gets the error.
  */
 export async function xlsxToCsv(source: XlsxSource, destination: string | Writable, options: XlsxToCsvOptions = {}): Promise<ConvertSummary> {
     const format = csvFormat(options)

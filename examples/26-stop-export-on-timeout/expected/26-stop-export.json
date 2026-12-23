@@ -1,13 +1,11 @@
 {
   "complete": {
     "stopped": false,
-    "rows": 46,
-    "partialFileExists": false
+    "rows": 46
   },
   "stopped": {
     "stopped": true,
-    "message": "stopped after 2 pages",
-    "partialFileExists": false
+    "message": "stopped after 2 pages"
   },
   "rowsInFileAfterComplete": 46,
   "rowsInFileAfterStop": 46

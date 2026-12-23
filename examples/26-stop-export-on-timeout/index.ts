@@ -46,25 +46,22 @@ interface ExportOutcome {
     stopped: boolean
     rows?: number
     message?: string
-    partialFileExists: boolean
 }
 
 async function exportToFile(file: string, stopAfterPages: number | undefined): Promise<ExportOutcome> {
     const stop = new AbortController()
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(TIMEOUT_MS)])
-    const partialFile = `${file}.part`
-    const writer = createXlsxWriter(partialFile, { sheetName: 'Orders', freezeRows: 1 })
+    const writer = createXlsxWriter(file, { sheetName: 'Orders', freezeRows: 1 })
     try {
         await writePages(writer, signal, pageNumber => {
             if (pageNumber === stopAfterPages) stop.abort(new Error(`stopped after ${pageNumber} pages`))
         })
         const result = await writer.end()
-        fs.renameSync(partialFile, file)
-        return { stopped: false, rows: result.rows, partialFileExists: fs.existsSync(partialFile) }
+        return { stopped: false, rows: result.rows }
     } catch (error) {
         const reason = signal.aborted ? signal.reason : error
         await writer.abort(reason)
-        return { stopped: true, message: (reason as Error).message, partialFileExists: fs.existsSync(partialFile) }
+        return { stopped: true, message: (reason as Error).message }
     }
 }
 

@@ -1357,7 +1357,7 @@ The writer opens the output at once. Always call `end()` or `abort()`. An old fi
 | `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. The writer also stops holding rows at the cell and character limits of the sample. See [Limits](#limits). |
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
-| `maxHtmlCells` | `500000000` | The limit for the cells that the writer makes from HTML input (`writeHeader` with HTML and `writeChunk`), over all sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT` and removes the output. `Infinity` sets no limit. |
+| `maxHtmlCells` | `500000000` | The limit for the cells that the writer makes from HTML input (`writeHeader` with HTML and `writeChunk`), over all sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT`, and an old file at the path does not change. `Infinity` sets no limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
 | `backgroundCompression` | `false` | `true`: compress in a zlib stream in the thread pool, so the event loop stays free. See [Compression and the event loop](#compression-and-the-event-loop). |
 | `detectNumbers` | `false` | Converts plain number text such as `1234.5` in body cells to numbers. Text with a leading zero (`007`) or more than 11 digits, for example a phone number, stays text. See [Numbers and dates](#numbers-and-dates). |
@@ -1467,13 +1467,13 @@ await processor.finalize()
 - The write methods do not return promises.
 - With a file path, the processor writes each batch to the file at once. Memory use stays low.
 - Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
-- If your data source fails, call `await processor.abort(error)`. It closes the file and removes it.
+- If your data source fails, call `await processor.abort(error)`. An old file at the path does not change.
 
 Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells`.
 
 The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth` and `maxHtmlCells`.
 
-`maxHtmlCells` (default 500,000,000) is the limit for the cells of the sheet, with the cells of `colspan`, `rowspan` and padding. `convert`, `convertToFile` and `convertToBuffer` then throw an `Error` with the code `LIMIT`. Its `cause` is a `WorkbookLimitError`. They stop before they open the output file. `createStreamProcessor` throws the `WorkbookLimitError` itself and removes the output file.
+`maxHtmlCells` (default 500,000,000) is the limit for the cells of the sheet, with the cells of `colspan`, `rowspan` and padding. `convert`, `convertToFile` and `convertToBuffer` then throw an `Error` with the code `LIMIT`. Its `cause` is a `WorkbookLimitError`. They stop before they open the output file. `createStreamProcessor` throws the `WorkbookLimitError` itself, and an old file at the path does not change.
 
 #### Other ways to import
 

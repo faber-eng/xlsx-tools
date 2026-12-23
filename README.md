@@ -1217,6 +1217,8 @@ xlsToXlsx(source: XlsxSource, destination: string | Writable, options?: XlsToXls
 
 `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. `destination` is a file path or a `Writable`. With a `Writable`, the functions wait for `drain` and then end the stream. On an error, they remove the partial file or destroy the stream with the error. The output opens at the first row. A missing or bad input does not replace an existing output file.
 
+**The output cannot be the input file.** When both paths are the same file, the function throws `ConvertError` with the code `BAD_OPTION` and does not change the file. It also finds a link to the file and a different spelling of the path. Write to a new file. When the new file is complete, rename it to the old name if necessary. The function also does this check for an input from `fs.createReadStream` and for a file on standard input. It cannot do it for a `Writable` output or for another `Readable`. For these, make sure that the files are different.
+
 The option tables are in [Conversion options](#conversion-options).
 
 #### From .xlsx to CSV
@@ -1547,6 +1549,8 @@ The options of `createWriter` are `values` (the single values, by key), `maxRows
 | `abort(error?)` | Stops the fill, and removes the output file. |
 | `rowCount`, `remainingRows` | The rows of the sheet up to the last row that you wrote, and the rows that the sheet can still hold. Before the first write, they use the template when the library already knows the areas (`openTemplate` finds them when the markers decide). Else `remainingRows` is `maxRows`, and it is exact after the first write. |
 
+The output cannot be the template file. `createWriter` then throws `XlsxReadError` with the code `IO` and does not change the template.
+
 If a call fails, the writer aborts and removes the output file. After `end()` or `abort()`, the write methods and `end()` fail with `CLOSED`. `abort()` after `end()` does nothing, and `area(name)` still gives an area writer, but its write methods fail with `CLOSED`.
 
 **`TemplateError`** is a class with a `code`. See [Errors](#errors).
@@ -1689,7 +1693,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | `TypeError` | | The reader option `encoding` is not a label that the reader knows (`encoding must be a supported text encoding label`). The reader throws it before it opens the file. | Use a label of the [Text encodings](#text-encodings) table. |
 | | `IO` | The reader cannot read the file, or cannot copy the stream to a temporary file. | Check the path and the disk. |
 | **Convert** (`ConvertError`) | | `error.record` is the number of the CSV record or JSON object. Reading an `.xlsx` file can also throw `XlsxReadError`. | |
-| | `BAD_OPTION` | A bad option value. A CSV `encoding` that the function does not know is one case. The message lists the names. | Fix the option. |
+| | `BAD_OPTION` | A bad option value. A CSV `encoding` that the function does not know is one case. The message lists the names. Also an output that is the input file. | Fix the option, or use another output file. |
 | | `BAD_CSV` | The CSV text is not valid. | Check the file. |
 | | `BAD_JSON` | The JSON text is not valid. | Check the file. |
 | | `BAD_VALUE` | A value that the conversion cannot use. | Check the file. |

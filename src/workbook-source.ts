@@ -5,6 +5,7 @@ import { Readable, Transform, pipeline } from 'stream'
 import type { XlsxSource } from './xlsx-reader'
 import { decodeUtf16, encodingError, isValidUtf8Prefix, labelEncoding, TextEncoding, utf32Error } from './text-encoding'
 import { XlsxReadError } from './xlsx-read-error'
+import { absolutePath } from './absolute-path'
 
 export const TEMP_PREFIX = 'xlsx-tools-read-'
 export const DETECT_BYTES = 512
@@ -112,7 +113,8 @@ async function readHead(file: string, length: number): Promise<Buffer> {
     }
 }
 
-function fileSource(file: string, size: number, temporaryDirectory: string | undefined): OpenedSource {
+function fileSource(source: string, size: number, temporaryDirectory: string | undefined): OpenedSource {
+    const file = absolutePath(source)
     return {
         path: file,
         buffer: undefined,

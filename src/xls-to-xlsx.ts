@@ -3,6 +3,7 @@ import { CellValue, dateToSerial } from './cell-values'
 import { assertDestination } from './text-output'
 import { CellInput, EXCEL_MAX_COLUMNS, PACKED_ROW, PackedRowInput, RowInput } from './table-layout'
 import { dateText } from './value-text'
+import { assertOtherFile } from './same-file'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { OpenWorkbookOptions, ReadOptions, openWorkbook, resolveSheetIndex } from './xlsx-reader'
 import { XlsxSource } from './xlsx-reader'
@@ -69,6 +70,7 @@ function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: 
  */
 export async function xlsToXlsx(source: XlsxSource, destination: string | Writable, options: XlsToXlsxOptions = {}): Promise<XlsxWriteResult> {
     assertDestination(destination)
+    assertOtherFile(source, destination)
     const overflow = assertSheetOverflow(options.sheetOverflow)
     const hasHeader = options.header !== false
     const timeZone = options.dateTimeZone ?? 'local'

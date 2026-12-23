@@ -4,6 +4,7 @@ import { JSON_MAX_RECORD_BYTES, JsonFormat, JsonRecordScanner } from './json-sca
 import { EXCEL_MAX_COLUMNS, RowInput } from './table-layout'
 import { assertDestination } from './text-output'
 import { budgetOf } from './limits'
+import { assertOtherFile } from './same-file'
 import { byteChunks } from './text-source'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { XlsxSource } from './xlsx-reader'
@@ -91,6 +92,7 @@ export async function jsonToXlsx(source: XlsxSource, destination: string | Writa
     const overflow = assertSheetOverflow(options.sheetOverflow)
     const types = options.types === true
     budgetOf(options.maxCells, 'maxCells')
+    assertOtherFile(source, destination)
     const writerOptions = { ...options, [COUNT_ALL_CELLS]: true, detectNumbers: types, freezeRows: options.freezeRows ?? 1 }
     const target = new XlsxTarget(destination, writerOptions, overflow)
 

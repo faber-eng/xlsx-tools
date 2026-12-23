@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import { Writable, finished } from 'stream'
+import { absolutePath } from './absolute-path'
 
 function removeFileIfPresent(path: string): void {
     try {
@@ -104,8 +105,12 @@ export class WritableSink implements ByteSink {
 }
 
 export class FileStreamSink extends WritableSink {
-    constructor(private readonly path: string) {
-        super(fs.createWriteStream(path))
+    private readonly path: string
+
+    constructor(path: string) {
+        const file = absolutePath(path)
+        super(fs.createWriteStream(file))
+        this.path = file
     }
 
     async abort(error?: Error): Promise<void> {
@@ -115,10 +120,12 @@ export class FileStreamSink extends WritableSink {
 }
 
 export class SyncFileSink implements ByteSink {
+    private readonly path: string
     private descriptor: number | undefined
 
-    constructor(private readonly path: string) {
-        this.descriptor = fs.openSync(path, 'w')
+    constructor(path: string) {
+        this.path = absolutePath(path)
+        this.descriptor = fs.openSync(this.path, 'w')
     }
 
     write(chunk: Uint8Array): void {

@@ -289,7 +289,7 @@ export class XlsSheetRows implements BiffRecordHandler {
             const budget = this.conversion.text
             if (budget !== undefined) {
                 budget.used += value.length
-                if (budget.used > budget.limit) throw textLimitError(budget.limit)
+                if (budget.used > budget.limit) throw textLimitError(budget)
             }
         }
         this.markPresent(row)

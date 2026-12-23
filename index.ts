@@ -1,6 +1,8 @@
 import { BufferSink, FileStreamSink, SyncFileSink } from './src/byte-sink'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'
 import { HtmlInput } from './src/html-template'
+import { Budget, budgetOf, cellLimitError } from './src/limits'
+import { WorkbookLimitError } from './src/workbook-limits'
 import { CellStyle } from './src/style-registry'
 import { LayoutTarget, RowInput, TableLayout, asHeaderRows } from './src/table-layout'
 import { CellTypingOptions } from './src/cell-values'
@@ -76,6 +78,13 @@ export interface HtmlConvertOptions extends CellTypingOptions {
     maxColumnWidth?: number
     /** Compress in a zlib stream in the thread pool, so the event loop stays free. The default is `false`. Only `convert` and `convertToFile` with a file path use it. It uses more CPU time when the process has 2 or more CPUs. */
     backgroundCompression?: boolean
+    /**
+     * A limit for the cells of the sheet, with the cells that `colspan`, `rowspan` and the padding add.
+     * Past the limit, the function stops with a `WorkbookLimitError` with the code `LIMIT`. `convert`, `convertToFile`, `convertToBuffer`
+     * and `convertStream` stop before they open the output file. The default is 500,000,000. `Infinity` sets no limit.
+     * The default is a last stop: a server that reads HTML from users sets a lower value.
+     */
+    maxHtmlCells?: number
 }
 
 export interface StreamOptions extends HtmlConvertOptions {
@@ -100,9 +109,12 @@ export interface TableStreamProcessor {
 
 const measuringTarget: LayoutTarget = { writeRow: () => {}, skipRows: () => {}, addMerge: () => {} }
 
-function tableWidth(rows: RowInput[]): number {
+/** The sheet gets the width of its widest row in each row, so this finds the number of cells before the output opens. */
+function tableWidth(rows: RowInput[], budget: Budget | undefined): number {
     const layout = new TableLayout(measuringTarget)
-    for (const row of rows) layout.addRow(row)
+    const measured = budget === undefined ? undefined : { ...budget }
+    for (const row of rows) layout.addRow(row, measured)
+    if (budget !== undefined && layout.rowCount * layout.columnCount > budget.limit) throw cellLimitError(budget)
     return layout.columnCount
 }
 
@@ -110,11 +122,13 @@ async function writeTable(
     rows: RowInput[],
     outputPath: string | undefined,
     typingOptions: HtmlConvertOptions,
+    budget: Budget | undefined,
     onRow?: (rowCount: number) => void
 ): Promise<string | Buffer> {
+    const minimumColumnCount = tableWidth(rows, budget)
     const bufferSink = outputPath ? undefined : new BufferSink()
     const writer = new WorkbookStreamWriter(bufferSink ?? new FileStreamSink(outputPath as string), { ...widthOptions(typingOptions), backgroundDeflate: bufferSink === undefined && typingOptions.backgroundCompression === true })
-    const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount: tableWidth(rows) })
+    const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount })
     try {
         for (const row of rows) {
             if (row.skipRows !== undefined) await layout.addRowPaced(row, () => writer.queueFull ? writer.flushed() : undefined)
@@ -148,16 +162,23 @@ function readTableRows(html: HtmlInput): RowInput[] {
     return rows
 }
 
+/** `code` lets a caller of the convert functions find a limit without a look at `cause`. */
+function conversionError(prefix: string, error: unknown): Error {
+    const wrapped = new Error(`${prefix}: ${error}`, { cause: error })
+    return error instanceof WorkbookLimitError ? Object.assign(wrapped, { code: error.code }) : wrapped
+}
+
 export default class XlsxTools {
     /**
      * Converts the tables in an HTML string to an .xlsx file.
      * Without `outputPath`, the function returns a buffer that contains the file.
      */
     static async convert(html: HtmlInput, outputPath?: string, options: HtmlConvertOptions = {}): Promise<string | Buffer> {
+        const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         try {
-            return await writeTable(readTableRows(html), outputPath, options)
+            return await writeTable(readTableRows(html), outputPath, options, budget)
         } catch (error) {
-            throw new Error(`Failed to convert HTML to Excel: ${error}`, { cause: error })
+            throw conversionError('Failed to convert HTML to Excel', error)
         }
     }
 
@@ -181,10 +202,11 @@ export default class XlsxTools {
      */
     static async convertStream(html: HtmlInput, outputPath?: string, options: StreamOptions = {}): Promise<string | Buffer> {
         const chunkSize = chunkSizeOf(options)
+        const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         let chunkNumber = 0
         let totalRows = 0
         try {
-            const result = await writeTable(readTableRows(html), outputPath, options, rowCount => {
+            const result = await writeTable(readTableRows(html), outputPath, options, budget, rowCount => {
                 totalRows = rowCount
                 if (rowCount % chunkSize === 0) options.onChunk?.(++chunkNumber, rowCount)
             })
@@ -192,7 +214,7 @@ export default class XlsxTools {
             return result
         } catch (error) {
             options.onError?.(error as Error)
-            throw new Error(`Failed to convert HTML to Excel with streaming: ${error}`, { cause: error })
+            throw conversionError('Failed to convert HTML to Excel with streaming', error)
         }
     }
 
@@ -205,6 +227,7 @@ export default class XlsxTools {
     static createStreamProcessor(outputPath?: string, options: StreamOptions = {}): TableStreamProcessor {
         const chunkSize = chunkSizeOf(options)
         const log = options.logger ?? (() => {})
+        const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         let session: { writer: WorkbookStreamWriter, layout: TableLayout, bufferSink?: BufferSink } | undefined
         let dataRows = 0
         let chunkNumber = 0
@@ -223,7 +246,7 @@ export default class XlsxTools {
         const addRows = (html: HtmlInput): number => {
             const { layout } = activeSession()
             const rows = parseHtmlRows(html)
-            for (const row of rows) layout.addRow(row)
+            for (const row of rows) layout.addRow(row, budget)
             dataRows += rows.length
             return rows.length
         }
@@ -236,7 +259,7 @@ export default class XlsxTools {
                     const writer = new WorkbookStreamWriter(bufferSink ?? new SyncFileSink(outputPath as string), widthOptions(options))
                     session = { writer, layout: new TableLayout(writer, options), bufferSink }
                     const rows = asHeaderRows(parseHtmlRows(headerHtml))
-                    for (const row of rows) session.layout.addRow(row)
+                    for (const row of rows) session.layout.addRow(row, budget)
                     log(`Header rows: ${rows.length}`)
                 } catch (error) {
                     fail(error)

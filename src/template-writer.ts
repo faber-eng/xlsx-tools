@@ -4,6 +4,7 @@ import { CellTypingOptions } from './cell-values'
 import { CompiledFormula, compileFormula, shiftFormula } from './formula-references'
 import { parseHtmlRows } from './html-rows'
 import { HtmlInput } from './html-template'
+import { Budget, budgetOf } from './limits'
 import { MergeList, MAX_MERGES_PER_SHEET } from './merge-list'
 import { ImageValue } from './object-values'
 import { TemplateError } from './template-error'
@@ -41,6 +42,12 @@ export interface TemplateWriterOptions extends CellTypingOptions {
     backgroundCompression?: boolean
     /** The most rows in the target sheet. The default and the maximum is 1,048,576. */
     maxRows?: number
+    /**
+     * A limit for the cells that the writer makes from HTML input (`writeChunk`), with the cells that `colspan`, `rowspan` and the
+     * padding add, over all areas and sheets. It does not count the rows of `writeRows` and `writeObjects`.
+     * Past the limit, the writer throws a `WorkbookLimitError` with the code `LIMIT` and removes the output. The default is 500,000,000. `Infinity` sets no limit.
+     */
+    maxHtmlCells?: number
     /** A function that receives progress messages. */
     logger?: (message: string) => void
 }
@@ -342,11 +349,11 @@ class AreaFill {
         return copy === undefined ? row : { ...row, cells: copy }
     }
 
-    async addRows(rows: readonly RowInput[]): Promise<void> {
+    async addRows(rows: readonly RowInput[], budget?: Budget): Promise<void> {
         const owner = this.owner
         let sinceFlush = 0
         for (let index = 0; index < rows.length; index++) {
-            this.layout.addRow(this.prepare(rows[index]))
+            this.layout.addRow(this.prepare(rows[index]), budget)
             if (++sinceFlush === ROWS_BETWEEN_FLUSHES || owner.pendingLength >= BATCH_CELLS) {
                 sinceFlush = 0
                 await owner.flushRows()
@@ -416,7 +423,7 @@ class AreaHandle implements TemplateAreaWriter {
     }
 
     writeChunk(html: HtmlInput): Promise<void> {
-        return this.owner.writeToArea(this.index, fill => fill.addRows(parseHtmlRows(html)))
+        return this.owner.writeToArea(this.index, fill => fill.addRows(parseHtmlRows(html), this.owner.htmlBudget))
     }
 }
 
@@ -447,7 +454,7 @@ class FillWriter implements TemplateWriter {
 
     constructor(
         private readonly template: XlsxTemplate, private readonly planPromise: Promise<TemplatePlan>, private readonly names: string[], private readonly target: string | Writable,
-        private readonly options: TemplateWriterOptions, resolvedPlan: TemplatePlan | undefined
+        private readonly options: TemplateWriterOptions, resolvedPlan: TemplatePlan | undefined, readonly htmlBudget: Budget | undefined
     ) {
         this.knownPlan = resolvedPlan
         this.typing = { detectNumbers: options.detectNumbers, dateTimeZone: options.dateTimeZone }
@@ -588,7 +595,7 @@ class FillWriter implements TemplateWriter {
             await this.ensureStarted()
             const index = this.requireSingleArea()
             await this.activate(index)
-            await (this.fills[index] as AreaFill).addRows(parseHtmlRows(html))
+            await (this.fills[index] as AreaFill).addRows(parseHtmlRows(html), this.htmlBudget)
         })
     }
 
@@ -972,6 +979,7 @@ export class XlsxTemplate {
         if (this.closed) throw new XlsxReadError('CLOSED', 'The template is closed')
         const maxRows = options.maxRows
         if (maxRows !== undefined && (!Number.isInteger(maxRows) || maxRows < 1)) throw new TypeError('maxRows must be a whole number of 1 or more')
+        const htmlBudget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         const values = options.values ?? {}
         const choices = deriveAreas(this.base, values)
         const singles = singleMarkers(this.base, choices)
@@ -983,7 +991,7 @@ export class XlsxTemplate {
             }
         }
         const planPromise = this.planFor(choices)
-        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), output, options, this.resolved.get(areaSignature(choices)))
+        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), output, options, this.resolved.get(areaSignature(choices)), htmlBudget)
         this.writers.add(writer)
         return writer
     }

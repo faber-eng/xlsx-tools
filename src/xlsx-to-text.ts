@@ -1,11 +1,21 @@
 import { Writable } from 'stream'
 import { CellValue } from './cell-values'
 import { ConvertError } from './convert-error'
+import { budgetOf } from './limits'
 import { TextOutput, assertDestination } from './text-output'
 import { CsvFieldWriter, checkedDelimiter, jsonValueText } from './value-text'
 import { KeyedRow, OpenWorkbookOptions, ReadOptions, XlsxSource, XlsxWorkbook, keyedRows, openWorkbook, resolveSheetIndex } from './xlsx-reader'
 
-export interface XlsxToCsvOptions extends ReadOptions, OpenWorkbookOptions {
+export interface OutputLimitOptions {
+    /**
+     * A limit for the bytes that the function writes. It counts the bytes before they go to the destination, so the destination never gets more.
+     * Past the limit, the function throws an `XlsxReadError` with the code `LIMIT`. The default is 4,294,967,296 (4 GiB). `Infinity` sets no limit.
+     * The default is a last stop: a server that reads files from users sets a lower value.
+     */
+    maxOutputBytes?: number
+}
+
+export interface XlsxToCsvOptions extends ReadOptions, OpenWorkbookOptions, OutputLimitOptions {
     /** The sheet name or the zero-based sheet index. The default is the first sheet. */
     sheet?: string | number
     /** One character that separates the fields. It cannot be a quote, CR or LF. The default is a comma. */
@@ -22,7 +32,7 @@ export interface XlsxToCsvOptions extends ReadOptions, OpenWorkbookOptions {
     escapeFormulas?: boolean
 }
 
-export interface XlsxToJsonOptions extends ReadOptions, OpenWorkbookOptions {
+export interface XlsxToJsonOptions extends ReadOptions, OpenWorkbookOptions, OutputLimitOptions {
     /** The sheet name or the zero-based sheet index. The default is the first sheet. */
     sheet?: string | number
     /** `'json'` writes one array of objects. `'ndjson'` writes one object on each line. The default is `'json'`. */
@@ -55,12 +65,13 @@ async function runConversion(
     source: XlsxSource,
     destination: string | Writable,
     sheet: string | number | undefined,
-    openOptions: OpenWorkbookOptions,
+    openOptions: OpenWorkbookOptions & OutputLimitOptions,
     write: (workbook: XlsxWorkbook, output: TextOutput) => Promise<number>
 ): Promise<ConvertSummary> {
     assertDestination(destination)
+    const budget = budgetOf(openOptions.maxOutputBytes, 'maxOutputBytes')
     const workbook = await openWorkbook(source, openOptions)
-    const output = new TextOutput(destination)
+    const output = new TextOutput(destination, budget)
     try {
         const rows = await write(workbook, output)
         await output.close()

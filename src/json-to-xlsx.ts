@@ -3,13 +3,14 @@ import { ConvertError } from './convert-error'
 import { JSON_MAX_RECORD_BYTES, JsonFormat, JsonRecordScanner } from './json-scanner'
 import { EXCEL_MAX_COLUMNS, RowInput } from './table-layout'
 import { assertDestination } from './text-output'
+import { budgetOf } from './limits'
 import { byteChunks } from './text-source'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { XlsxSource } from './xlsx-reader'
 import { BATCH_CELLS, BATCH_CHARS, BATCH_VALUES } from './workbook-writer'
-import { ObjectColumn, XlsxWriteResult, XlsxWriterOptions, objectHeaderRow } from './xlsx-writer'
+import { COUNT_ALL_CELLS, ObjectColumn, XlsxWriteResult, XlsxWriterOptions, objectHeaderRow } from './xlsx-writer'
 
-export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState'> {
+export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells'> {
     /** `'array'` is one JSON array of objects. `'ndjson'` is one object on each line. `'auto'` reads the first byte that is not a space: `[` means an array. The default is `'auto'`. */
     format?: 'auto' | 'array' | 'ndjson'
     /**
@@ -31,6 +32,12 @@ export interface JsonToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumber
     maxRecordBytes?: number
     /** `'error'` throws `SheetRowLimitError` when a sheet is full. `'newSheet'` continues on `Sheet1 (2)`, `Sheet1 (3)` and so on, and repeats the header row. The default is `'error'`. */
     sheetOverflow?: SheetOverflow
+    /**
+     * A limit for the cells that the function writes, with the header rows and the empty cells of a missing key, over all sheets.
+     * Past the limit, the function throws a `WorkbookLimitError` with the code `LIMIT`. The default is 500,000,000. `Infinity` sets no limit.
+     * The default is a last stop: a server that reads files from users sets a lower value.
+     */
+    maxCells?: number
 }
 
 const ROWS_PER_BATCH = 256
@@ -83,7 +90,9 @@ export async function jsonToXlsx(source: XlsxSource, destination: string | Writa
     const scanner = new JsonRecordScanner(checkFormat(options.format), checkMaxRecordBytes(options.maxRecordBytes))
     const overflow = assertSheetOverflow(options.sheetOverflow)
     const types = options.types === true
-    const target = new XlsxTarget(destination, { ...options, detectNumbers: types, freezeRows: options.freezeRows ?? 1 }, overflow)
+    budgetOf(options.maxCells, 'maxCells')
+    const writerOptions = { ...options, [COUNT_ALL_CELLS]: true, detectNumbers: types, freezeRows: options.freezeRows ?? 1 }
+    const target = new XlsxTarget(destination, writerOptions, overflow)
 
     let columns: readonly ObjectColumn[] | undefined
     let knownKeys: Set<string> | undefined

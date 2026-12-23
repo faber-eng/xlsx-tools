@@ -2,6 +2,7 @@ import { StringDecoder } from 'string_decoder'
 import { CellValue } from './cell-values'
 import { ConvertError } from './convert-error'
 import { CsvParser } from './csv-parser'
+import { Budget, spendSlots } from './limits'
 import { MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
 import { typedTextCell, TextTyping } from './text-cell-typing'
 import { createLegacyDecoder, LegacyDecoder, LegacyEncoding, maxDecodedBytes, Utf8Sink } from './legacy-decoders'
@@ -68,6 +69,7 @@ class BlockDecoder {
 
 /** Reads tab-separated text, for example Excel "Unicode Text" or an SAP export, with the name .xls. There is one sheet. */
 export class TsvWorkbookReader implements RawWorkbook {
+    cellBudget: Budget | undefined
     readonly format = 'tsv' as const
     readonly sheets: readonly SheetInfo[] = [{ name: 'Sheet1', index: 0, state: 'visible', type: 'worksheet' }]
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
@@ -150,7 +152,7 @@ export class TsvWorkbookReader implements RawWorkbook {
                 const budget = this.text
                 if (budget !== undefined) {
                     budget.used += value.length
-                    if (budget.used > budget.limit) throw textLimitError(budget.limit)
+                    if (budget.used > budget.limit) throw textLimitError(budget)
                 }
                 rowTextChars += value.length
                 if (rowTextChars > MAX_ROW_TEXT_CHARS) {
@@ -159,6 +161,7 @@ export class TsvWorkbookReader implements RawWorkbook {
             }
             values[index] = value
         }
+        if (this.cellBudget !== undefined) spendSlots(this.cellBudget, length)
         return { number, values }
     }
 

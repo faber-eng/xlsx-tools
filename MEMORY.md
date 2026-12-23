@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [Default limits against small files with much output](memory/2026-12-23-default-limits.md) - `maxTextChars` 1 GiB, `maxCells` and `maxHtmlCells` 500,000,000 and `maxOutputBytes` 4 GiB are on by default. `Infinity` turns one off. The writers count cells for CSV and JSON (`maxCells`) and HTML input (`maxHtmlCells`) only, not for `writeRows`. A packed row has values only.
 - [Strict template XML and damaged entries](memory/2026-12-22-strict-template-xml.md) - The template open refuses what a namespace-aware XML 1.0 parser refuses. The first problem in byte order wins, except the two prefix checks at the end of a start tag. A damaged zip entry gives `BAD_ZIP`, whatever else is wrong in its data.
 - [Fill templates](memory/2026-12-20-templates.md) - Rule T for rows below an area. Areas from the markers and `values`, no heuristic. Several areas in sheet order (`AREA_ORDER`). Hidden names `_fill_<n>` for totals above the data. `ACTIVE_CONTENT` and `allowActiveContent`. Known limit of the sheet name fold. Memory numbers.
 - [Background deflate](memory/2026-12-18-background-deflate.md) - `backgroundCompression: true` (off by default) compresses each sheet in one zlib stream, off the main thread. The default is the sync compression of 0.26.0. With 2 CPUs the stream costs 33% to 42% more CPU time. `createStreamProcessor` stays sync. The `WritableSink.flushed()` drain race. The queue of uncompressed XML has a 128 KiB limit.
@@ -32,4 +33,4 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [Roadmap order: reader before more formats](memory/2026-12-14-roadmap-order.md) — Export gaps, then a streaming reader, conversion and an `.xls` reader. No `.xls` writer and no MCP server.
 - [Merged cells have a packed list and a limit](memory/2026-12-14-packed-merges.md) — 12 bytes per merged cell, 1,048,576 per sheet, error past the limit.
 - [One inflate limit and dropdown lists from a formula](memory/2026-12-14-inflate-budget-list-formula.md) — `maxUncompressedBytes` counts real bytes for all entries, default no limit. `listFormula` keeps the formula as it is.
-- [Sheet type and real-file tests](memory/2026-12-17-sheet-type-and-real-file-tests.md) — `sheets` items have a `type`; the reader reads the first worksheet by default; results of the test with 850 real files.
+- [Sheet type and real-file tests](memory/2026-12-17-sheet-type-and-real-file-tests.md) — `sheets` items have a `type`. The reader reads the first worksheet by default. Results of the test with 850 real files.

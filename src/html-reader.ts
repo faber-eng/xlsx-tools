@@ -4,6 +4,7 @@ import { HtmlTableListener, HtmlTableTracker } from './html-table-tracker'
 import { HtmlAttributes, HtmlTokenHandler, HtmlTokenizer } from './html-tokenizer'
 import { yieldQueued } from './row-queue'
 import { MAX_SHEETS } from './xlsx-reader'
+import { Budget } from './limits'
 import { TextBudget } from './sheet-rows'
 import { eightBit, openTextFile, TextFile } from './text-file'
 import { rangeChunks, TextReadBudget } from './text-range'
@@ -80,6 +81,7 @@ function grown(source: Float64Array): Float64Array {
 
 /** Reads the `<table>` elements of an HTML file. Each table is one sheet. A pre-pass finds the byte range of each table. */
 export class HtmlWorkbookReader implements RawWorkbook {
+    cellBudget: Budget | undefined
     readonly format = 'html' as const
     readonly sheets: readonly SheetInfo[]
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
@@ -140,7 +142,7 @@ export class HtmlWorkbookReader implements RawWorkbook {
             for await (const block of chunks) {
                 tokenizer.write(block.toString('latin1'))
                 for (;;) {
-                    yield* yieldQueued(handler.queue)
+                    yield* yieldQueued(handler.queue, this.cellBudget)
                     handler.queue.drain()
                     if (!tokenizer.paused) break
                     tokenizer.resume()
@@ -148,7 +150,7 @@ export class HtmlWorkbookReader implements RawWorkbook {
             }
             tokenizer.end()
             handler.finish(end)
-            yield* yieldQueued(handler.queue)
+            yield* yieldQueued(handler.queue, this.cellBudget)
             handler.queue.drain()
         } finally {
             await chunks.return(undefined)

@@ -4,6 +4,7 @@ import { CellInput, RowInput } from './table-layout'
 import { ConvertError } from './convert-error'
 import { CsvParser } from './csv-parser'
 import { assertDestination } from './text-output'
+import { budgetOf } from './limits'
 import { createLegacyDecoder, LegacyDecoder, LegacyEncoding, maxDecodedBytes, Utf8Sink } from './legacy-decoders'
 import { READ_BLOCK_BYTES } from './random-access'
 import {
@@ -14,9 +15,9 @@ import { byteChunks } from './text-source'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { XlsxSource } from './xlsx-reader'
 import { BATCH_CELLS, BATCH_CHARS } from './workbook-writer'
-import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
+import { COUNT_ALL_CELLS, XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
 
-export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState'> {
+export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells'> {
     /** One character, or `'auto'`. `'auto'` counts `,`, `;`, tab and `|` outside quotes in the first line (64 KiB at most) and takes the most frequent. The default is `'auto'`. */
     delimiter?: string
     /**
@@ -40,6 +41,12 @@ export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers
     sheetOverflow?: SheetOverflow
     /** Skips lines without any character. A record with one empty quoted field (`""`) is not an empty line. The default is true. */
     skipEmptyLines?: boolean
+    /**
+     * A limit for the cells that the function writes, with the header rows and the cells that fill a short record, over all sheets.
+     * Past the limit, the function throws a `WorkbookLimitError` with the code `LIMIT`. The default is 500,000,000. `Infinity` sets no limit.
+     * The default is a last stop: a server that reads files from users sets a lower value.
+     */
+    maxCells?: number
 }
 
 const ROWS_PER_BATCH = 256
@@ -267,13 +274,16 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
     const delimiter = checkDelimiter(options.delimiter)
     const encoding = checkEncoding(options.encoding)
     const overflow = assertSheetOverflow(options.sheetOverflow)
+    budgetOf(options.maxCells, 'maxCells')
     const hasHeader = options.header !== false
     const types = options.types !== false
-    const target = new XlsxTarget(destination, {
+    const writerOptions = {
         ...options,
+        [COUNT_ALL_CELLS]: true,
         detectNumbers: types,
         freezeRows: options.freezeRows ?? (hasHeader ? 1 : undefined)
-    }, overflow)
+    }
+    const target = new XlsxTarget(destination, writerOptions, overflow)
 
     let batch: RowInput[] = []
     let batchCells = 0

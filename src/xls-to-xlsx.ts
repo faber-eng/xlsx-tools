@@ -1,7 +1,7 @@
 import { Writable } from 'stream'
 import { CellValue, dateToSerial } from './cell-values'
 import { assertDestination } from './text-output'
-import { CellInput, RowInput } from './table-layout'
+import { CellInput, EXCEL_MAX_COLUMNS, PACKED_ROW, PackedRowInput, RowInput } from './table-layout'
 import { dateText } from './value-text'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'
 import { OpenWorkbookOptions, ReadOptions, openWorkbook, resolveSheetIndex } from './xlsx-reader'
@@ -10,7 +10,7 @@ import { XlsxReadError } from './xlsx-read-error'
 import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
 import { BATCH_CELLS, BATCH_CHARS, assertSheetName } from './workbook-writer'
 
-export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState'>, Omit<ReadOptions, 'blankRows'>, OpenWorkbookOptions {
+export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells'>, Omit<ReadOptions, 'blankRows'>, OpenWorkbookOptions {
     /** The sheet to read: its name or its zero-based index. The default is the first sheet. */
     sheet?: string | number
     /** The first row is the header row. It is bold and it stays on the screen when you scroll, unless you set `freezeRows`. The default is true. */
@@ -21,9 +21,8 @@ export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers
 
 const ROWS_PER_BATCH = 256
 
-function cellOf(value: CellValue, timeZone: 'local' | 'utc'): CellInput {
-    if (value instanceof Date && dateToSerial(value, timeZone) === undefined) return { value: dateText(value, timeZone) }
-    return { value }
+function writableValue(value: CellValue, timeZone: 'local' | 'utc'): CellValue {
+    return value instanceof Date && dateToSerial(value, timeZone) === undefined ? dateText(value, timeZone) : value
 }
 
 function textCharacters(values: readonly CellValue[]): number {
@@ -35,11 +34,24 @@ function textCharacters(values: readonly CellValue[]): number {
     return characters
 }
 
+function packedRowOf(values: readonly CellValue[], timeZone: 'local' | 'utc'): PackedRowInput {
+    const present: CellValue[] = []
+    const columns: number[] = []
+    for (let index = 0; index < values.length; index++) {
+        const value = values[index]
+        if (value === null) continue
+        present.push(writableValue(value, timeZone))
+        columns.push(index)
+    }
+    return { cells: [], sparse: true, [PACKED_ROW]: { values: present, columns, width: values.length } }
+}
+
 function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: boolean): RowInput {
+    if (!header && values.length <= EXCEL_MAX_COLUMNS && values.includes(null)) return packedRowOf(values, timeZone)
     if (values.length === 0) return { cells: [{ value: null }], sparse: true }
     const cells: CellInput[] = new Array(values.length)
     for (let index = 0; index < values.length; index++) {
-        const cell = cellOf(values[index], timeZone)
+        const cell: CellInput = { value: writableValue(values[index], timeZone) }
         if (header && cell.value !== null) cell.style = BOLD_HEADER
         cells[index] = cell
     }

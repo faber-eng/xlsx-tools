@@ -2,6 +2,16 @@
 
 This file tells you what to change when you upgrade. The newest version is first. The full list of changes is in [CHANGELOG.md](https://github.com/faber-eng/xlsx-tools/blob/main/CHANGELOG.md).
 
+## Upgrade from 0.28
+
+Three limits now have a default, so a very large file that worked before can stop with the code `LIMIT`:
+
+- `maxTextChars`: 1,073,741,824 characters. One example that goes above it is a full sheet (1,048,576 rows) with 20 text columns of 52 characters.
+- `maxCells`: 500,000,000 cells. `csvToXlsx` and `jsonToXlsx` have this limit too. The functions that take HTML and the `writeChunk` of a template writer have the same limit with the name `maxHtmlCells`. One example that goes above it is a CSV file with more than 5,000,000 rows and 100 columns.
+- `maxOutputBytes`: 4,294,967,296 bytes of CSV or JSON.
+
+If you trust the file, set a higher value, or `Infinity` for no limit. On the command line, use `none`. The text limit and the cell limit count all reads of one open workbook. If you read the same large sheet two times, open the workbook again for the second read. A server that reads files from users sets lower values.
+
 ## Upgrade from 0.24
 
 `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` now give a `ReadStream`, which has the new method `toArray({ maxRows })`. A `ReadStream` is an `AsyncGenerator`, so your loops do not change. If you implement `XlsxWorkbook` yourself, return a `ReadStream` from `rows()` and `objects()`. To wrap a generator, add a `toArray` method to it.

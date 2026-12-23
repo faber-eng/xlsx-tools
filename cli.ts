@@ -68,12 +68,19 @@ From a workbook file:
   --header-row <number>      JSON output: the row number of the header row.
   --utc                      Write and read dates in UTC. The default is the local time zone.
   --serial-dates             Write the serial number of a date cell, not a date text.
+
+Limits. Each option takes a number or none, for no limit:
   --max-uncompressed-bytes <number>
-                             The most bytes that the reader takes from the file. Stops a zip bomb.
+                             The most bytes that the reader takes from the file. Stops a zip bomb. The default is none.
   --max-source-bytes <number>
-                             The largest input in bytes. Stops a huge file or a huge stream on standard input.
+                             The largest input in bytes. Stops a huge file or a huge stream on standard input. The default is none.
   --max-text-chars <number>  The most text that the reader gives out, in UTF-16 characters. Stops a file that repeats one long string.
-  --max-cells <number>       The most cell slots that the reader gives out. A row has one slot for each column up to its last cell. Stops a file of far-right cells.
+                             The default is 1073741824 (1 GiB).
+  --max-cells <number>       From a workbook file: the most cell slots that the reader gives out. A row has one slot for each column up to its last cell.
+                             From CSV or JSON: the most cells that the tool writes, with the cells that fill a short row.
+                             The default is 500000000.
+  --max-output-bytes <number>
+                             CSV or JSON output: the most bytes that the tool writes. The default is 4294967296 (4 GiB).
 
 To .xlsx:
   --no-header                The first CSV record is data, not a header.
@@ -118,6 +125,7 @@ const OPTIONS = {
     'max-source-bytes': { type: 'string' },
     'max-text-chars': { type: 'string' },
     'max-cells': { type: 'string' },
+    'max-output-bytes': { type: 'string' },
     'sheet-overflow': { type: 'string' },
     'extra-keys': { type: 'string' },
     encoding: { type: 'string' },
@@ -183,10 +191,18 @@ function headerRowOf(value: string | undefined): number | undefined {
     return Number(value)
 }
 
-function bytesOf(option: string, value: string | undefined): number | undefined {
+/** `none` gives `Infinity`. */
+function limitOf(option: string, value: string | undefined): number | undefined {
     if (value === undefined) return undefined
-    if (!/^\d+$/.test(value)) fail(`${option} must be a number of bytes, 0 or more`)
+    if (value === 'none') return Infinity
+    if (!/^\d+$/.test(value)) fail(`${option} must be a number, 0 or more, or none`)
     return Number(value)
+}
+
+/** For the two limits that are off by default: the library takes no `Infinity` for them. */
+function finiteLimitOf(option: string, value: string | undefined): number | undefined {
+    const limit = limitOf(option, value)
+    return limit === Infinity ? undefined : limit
 }
 
 function columnWidthOf(value: string | undefined): number | undefined {
@@ -247,10 +263,10 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     if (from === 'workbook' && to === 'xlsx') {
         const options: XlsToXlsxOptions = {
             sheet: await sheetOf(input, values.sheet, encoding),
-            maxUncompressedBytes: bytesOf('--max-uncompressed-bytes', values['max-uncompressed-bytes']),
-            maxSourceBytes: bytesOf('--max-source-bytes', values['max-source-bytes']),
-            maxTextChars: bytesOf('--max-text-chars', values['max-text-chars']),
-            maxCells: bytesOf('--max-cells', values['max-cells']),
+            maxUncompressedBytes: finiteLimitOf('--max-uncompressed-bytes', values['max-uncompressed-bytes']),
+            maxSourceBytes: finiteLimitOf('--max-source-bytes', values['max-source-bytes']),
+            maxTextChars: limitOf('--max-text-chars', values['max-text-chars']),
+            maxCells: limitOf('--max-cells', values['max-cells']),
             header: values['no-header'] === true ? false : undefined,
             types: values['no-types'] === true ? false : undefined,
             sheetOverflow,
@@ -265,21 +281,22 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     }
 
     if (readsWorkbook) {
-        const maxUncompressedBytes = bytesOf('--max-uncompressed-bytes', values['max-uncompressed-bytes'])
-        const maxSourceBytes = bytesOf('--max-source-bytes', values['max-source-bytes'])
-        const maxTextChars = bytesOf('--max-text-chars', values['max-text-chars'])
-        const maxCells = bytesOf('--max-cells', values['max-cells'])
+        const maxUncompressedBytes = finiteLimitOf('--max-uncompressed-bytes', values['max-uncompressed-bytes'])
+        const maxSourceBytes = finiteLimitOf('--max-source-bytes', values['max-source-bytes'])
+        const maxTextChars = limitOf('--max-text-chars', values['max-text-chars'])
+        const maxCells = limitOf('--max-cells', values['max-cells'])
+        const maxOutputBytes = limitOf('--max-output-bytes', values['max-output-bytes'])
         const sheet = await sheetOf(input, values.sheet, encoding)
         if (to === 'csv' || to === 'tsv') {
             const types = values['no-types'] === true ? false : undefined
-            const options: XlsxToCsvOptions = { sheet, types, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, encoding, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
+            const options: XlsxToCsvOptions = { sheet, types, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, maxOutputBytes, encoding, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
             const eol = choice(values.eol, ['lf', 'crlf'] as const, '--eol')
             if (eol !== undefined) options.eol = eol === 'lf' ? '\n' : '\r\n'
             if (values['serial-dates']) options.dates = false
             await xlsxToCsv(source as string, destination, options)
         } else {
             const format = choice(values.format, ['json', 'ndjson'] as const, '--format') ?? (to === 'ndjson' ? 'ndjson' : 'json')
-            const options: XlsxToJsonOptions = { sheet, types: values['no-types'] === true ? false : undefined, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, encoding, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
+            const options: XlsxToJsonOptions = { sheet, types: values['no-types'] === true ? false : undefined, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, maxOutputBytes, encoding, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
             if (values['serial-dates']) options.dates = false
             await xlsxToJson(source as string, destination, options)
         }
@@ -296,6 +313,7 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
             dateTimeZone: timeZone,
             autoWidth,
             maxColumnWidth,
+            maxCells: limitOf('--max-cells', values['max-cells']),
             encoding: encoding as CsvToXlsxOptions['encoding']
         }
         await csvToXlsx(source as string, destination, options)
@@ -308,7 +326,8 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
             sheetName: values.sheet,
             dateTimeZone: timeZone,
             autoWidth,
-            maxColumnWidth
+            maxColumnWidth,
+            maxCells: limitOf('--max-cells', values['max-cells'])
         }
         await jsonToXlsx(source as string, destination, options)
     }

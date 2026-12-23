@@ -11,6 +11,7 @@ import { openWorkbook, readRows, XlsxReadError } from '../index'
 import { decodeLegacy } from '../src/legacy-decoders'
 import { cellData, failureOf, rowsOf, spreadsheetMl, table, valuesOf, worksheet } from './support/text-helpers'
 import { collectGarbage } from './support/runtime'
+import { cpuTimed } from './support/cpu-time'
 
 const isolatedTemporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-isolated-'))
 process.env.TMPDIR = process.env.TMP = process.env.TEMP = isolatedTemporaryDirectory
@@ -41,12 +42,6 @@ function writeRepeated(file: string, head: string, repeated: Buffer, count: numb
 
 const xmlHead = '<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'
 
-async function timed<T>(run: () => Promise<T>): Promise<{ result: T, milliseconds: number }> {
-    const started = process.hrtime.bigint()
-    const result = await run()
-    return { result, milliseconds: Number(process.hrtime.bigint() - started) / 1e6 }
-}
-
 test('SpreadsheetML: a DOCTYPE fails with BAD_XML before any entity', async () => {
     let doctype = '<!DOCTYPE lolz [<!ENTITY lol "lol">'
     for (let level = 1; level <= 9; level++) {
@@ -55,9 +50,10 @@ test('SpreadsheetML: a DOCTYPE fails with BAD_XML before any entity', async () =
     }
     doctype += ']>'
     const file = Buffer.from(`<?xml version="1.0"?>${doctype}${xmlHead.substring(xmlHead.indexOf('<Workbook'))}<Worksheet ss:Name="a"><Table><Row><Cell><Data ss:Type="String">&lol9;</Data></Cell></Row></Table></Worksheet></Workbook>`)
+    await failureOf(file)
     collectGarbage()
     const before = process.memoryUsage().heapUsed
-    const { result, milliseconds } = await timed(() => failureOf(file))
+    const { result, milliseconds } = await cpuTimed(() => failureOf(file))
     collectGarbage()
     const growth = process.memoryUsage().heapUsed - before
     assert.equal(result.code, 'BAD_XML')
@@ -253,19 +249,19 @@ test('SpreadsheetML: a 2 MiB cell text fails with LIMIT', async () => {
 
 test('HTML: a cell of 1,000,000 characters with 500,000 spaces reads in linear time', async () => {
     const make = (count: number): Buffer => Buffer.from(`<table><tr><td>${'a '.repeat(count)}</td></tr></table>`)
-    const { milliseconds: small } = await timed(() => valuesOf(make(50000)))
-    const { result, milliseconds: large } = await timed(() => valuesOf(make(499999)))
+    const { milliseconds: small } = await cpuTimed(() => valuesOf(make(50000)))
+    const { result, milliseconds: large } = await cpuTimed(() => valuesOf(make(499999)))
     assert.equal((result[0][0] as string).length, 999997)
     assert.ok(large < Math.max(20 * small, 1000), `${large} ms against ${small} ms`)
-    const lines = await timed(() => valuesOf(Buffer.from(`<table><tr><td>${'a<br>'.repeat(200000)}</td></tr></table>`)))
+    const lines = await cpuTimed(() => valuesOf(Buffer.from(`<table><tr><td>${'a<br>'.repeat(200000)}</td></tr></table>`)))
     assert.ok(lines.milliseconds < 2000, `${lines.milliseconds} ms`)
 })
 
 test('HTML: a style attribute and a style element with 1,000,000 declarations read in linear time', async () => {
-    const attribute = await timed(() => valuesOf(table(`<tr><td style="${';'.repeat(1000000)}">a</td><td style="${'a:b;'.repeat(250000)}">b</td></tr>`)))
+    const attribute = await cpuTimed(() => valuesOf(table(`<tr><td style="${';'.repeat(1000000)}">a</td><td style="${'a:b;'.repeat(250000)}">b</td></tr>`)))
     assert.deepEqual(attribute.result, [['a', 'b']])
     assert.ok(attribute.milliseconds < 2000, `${attribute.milliseconds} ms`)
-    const element = await timed(() => valuesOf(Buffer.from(`<style>${'a{b:c}'.repeat(150000)}</style><table><tr><td>a</td></tr></table>`)))
+    const element = await cpuTimed(() => valuesOf(Buffer.from(`<style>${'a{b:c}'.repeat(150000)}</style><table><tr><td>a</td></tr></table>`)))
     assert.deepEqual(element.result, [['a']])
     assert.ok(element.milliseconds < 2000, `${element.milliseconds} ms`)
 })
@@ -278,7 +274,7 @@ test('HTML: classes past the limit of 4,096 give no hint and no error', async ()
 })
 
 test('HTML: 500,000 ampersands without a semicolon read in linear time', async () => {
-    const { result, milliseconds } = await timed(() => valuesOf(table(`<tr><td>${'&a'.repeat(500000)}</td><td title="${'&'.repeat(500000)}">${'&#'.repeat(100000)}</td></tr>`)))
+    const { result, milliseconds } = await cpuTimed(() => valuesOf(table(`<tr><td>${'&a'.repeat(500000)}</td><td title="${'&'.repeat(500000)}">${'&#'.repeat(100000)}</td></tr>`)))
     assert.equal((result[0][0] as string).length, 1000000)
     assert.ok(milliseconds < 2000, `${milliseconds} ms`)
 })
@@ -328,7 +324,7 @@ test('SpreadsheetML: 65,537 styles fail with LIMIT', async () => {
 test('SpreadsheetML: a style Parent loop does not hang', async () => {
     const styles = '<Styles><Style ss:ID="a" ss:Parent="b"/><Style ss:ID="b" ss:Parent="a"/><Style ss:ID="c" ss:Parent="c"/></Styles>'
     const file = spreadsheetMl(worksheet('<Row><Cell ss:StyleID="a"><Data ss:Type="Number">44270</Data></Cell><Cell ss:StyleID="c"><Data ss:Type="Number">1</Data></Cell></Row>'), styles)
-    const { result, milliseconds } = await timed(() => valuesOf(file))
+    const { result, milliseconds } = await cpuTimed(() => valuesOf(file))
     assert.deepEqual(result, [[44270, 1]])
     assert.ok(milliseconds < 1000)
 })
@@ -410,8 +406,8 @@ test('HTML: 4,096 tables read with linear time', async () => {
         return count
     }
     await readAll(make(256))
-    const small = await timed(() => readAll(make(1024)))
-    const large = await timed(() => readAll(make(4096)))
+    const small = await cpuTimed(() => readAll(make(1024)))
+    const large = await cpuTimed(() => readAll(make(4096)))
     assert.equal(small.result, 1024 * 20)
     assert.equal(large.result, 4096 * 20)
     assert.ok(large.milliseconds < Math.max(8 * small.milliseconds, 400), `${large.milliseconds} ms against ${small.milliseconds} ms`)

@@ -17,6 +17,7 @@ import type { SheetState } from './xlsx-reader'
 import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
+import type { PackedColumns } from './table-layout'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VERTICAL_ALIGNS, VerticalAlign } from './style-registry'
 import { cellValueWidth } from './column-width'
 import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './xml'
@@ -241,6 +242,7 @@ interface OpenSheet {
     merges: MergeList
     sampleRows: GridCell[][] | undefined
     sampleRowIndexes: number[]
+    samplePacked: (PackedColumns | undefined)[]
     sampleCells: number
     sampleChars: number
     pending: string
@@ -509,11 +511,13 @@ export function rowHeightForWidths(
     cells: GridCell[],
     widths: readonly (number | undefined)[],
     columns: readonly (ColumnOptions | undefined)[],
-    maxRowHeight = MAX_ROW_HEIGHT
+    maxRowHeight = MAX_ROW_HEIGHT,
+    packedColumns?: readonly number[]
 ): number {
     let height = MIN_ROW_HEIGHT
-    for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
-        const cell = cells[columnIndex]
+    for (let index = 0; index < cells.length; index++) {
+        const cell = cells[index]
+        const columnIndex = packedColumns === undefined ? index : packedColumns[index]
         if (displayLength(cell) === 0) continue
         const lineHeight = (cell.style?.fontSize ?? DEFAULT_FONT_SIZE) * LINE_HEIGHT_FACTOR
         const wrap = cell.style?.wrapText ?? columns[columnIndex]?.wrap ?? true
@@ -528,11 +532,17 @@ export function rowHeightForWidths(
     return Math.min(height, maxRowHeight)
 }
 
-export function columnWidths(rows: GridCell[][], maxCharacters = MAX_COLUMN_CHARACTERS): number[] {
+export function columnWidths(rows: GridCell[][], maxCharacters = MAX_COLUMN_CHARACTERS, packedRows?: readonly (PackedColumns | undefined)[]): number[] {
     const longest: number[] = []
-    for (const row of rows) {
-        for (let columnIndex = 0; columnIndex < row.length; columnIndex++) {
-            const cell = row[columnIndex]
+    for (let rowNumber = 0; rowNumber < rows.length; rowNumber++) {
+        const row = rows[rowNumber]
+        const packed = packedRows?.[rowNumber]
+        if (packed !== undefined) {
+            while (longest.length < packed.width) longest.push(0)
+        }
+        for (let index = 0; index < row.length; index++) {
+            const cell = row[index]
+            const columnIndex = packed === undefined ? index : packed.columns[index]
             if (cell.spanColumns !== undefined) continue
             let length = cellValueWidth(cell.value, cell.style?.numberFormat, cell.style?.fontSize)
             const image = cell.image
@@ -686,6 +696,7 @@ export class WorkbookStreamWriter {
             merges: new MergeList(),
             sampleRows: [],
             sampleRowIndexes: [],
+            samplePacked: [],
             sampleCells: 0,
             sampleChars: 0,
             pending: '',
@@ -723,25 +734,37 @@ export class WorkbookStreamWriter {
     }
 
     writeRow(cells: GridCell[]): void {
+        const sheet = this.startRow(cells.length)
+        if (sheet.sampleRows) this.sampleRow(sheet, sheet.sampleRows, cells, undefined)
+        else this.appendRow(cells, sheet.record.rows - 1)
+    }
+
+    writePackedRow(cells: GridCell[], packed: PackedColumns): void {
+        const sheet = this.startRow(packed.width)
+        if (sheet.sampleRows) this.sampleRow(sheet, sheet.sampleRows, cells, packed)
+        else this.appendPackedRow(cells, sheet.record.rows - 1, packed)
+    }
+
+    private startRow(width: number): OpenSheet {
         const sheet = this.openSheet()
-        this.emittedCellCount += cells.length
+        this.emittedCellCount += width
         this.assertCanWrite(1)
         sheet.record.rows++
         this.totalRows++
+        return sheet
+    }
 
-        if (sheet.sampleRows) {
-            sheet.sampleRows.push(cells)
-            sheet.sampleRowIndexes.push(sheet.record.rows - 1)
-            sheet.sampleCells += cells.length
-            sheet.sampleChars += sampleCharacters(cells)
-            if (
-                sheet.sampleRows.length >= this.widthSampleRows ||
-                sheet.sampleCells >= WIDTH_SAMPLE_CELLS ||
-                sheet.sampleChars >= WIDTH_SAMPLE_CHARS
-            ) this.startSheetData(sheet)
-            return
-        }
-        this.appendRow(cells, sheet.record.rows - 1)
+    private sampleRow(sheet: OpenSheet, rows: GridCell[][], cells: GridCell[], packed: PackedColumns | undefined): void {
+        rows.push(cells)
+        sheet.sampleRowIndexes.push(sheet.record.rows - 1)
+        sheet.samplePacked.push(packed)
+        sheet.sampleCells += packed === undefined ? cells.length : packed.width
+        sheet.sampleChars += sampleCharacters(cells)
+        if (
+            rows.length >= this.widthSampleRows ||
+            sheet.sampleCells >= WIDTH_SAMPLE_CELLS ||
+            sheet.sampleChars >= WIDTH_SAMPLE_CHARS
+        ) this.startSheetData(sheet)
     }
 
     skipRows(count: number): void {
@@ -1134,7 +1157,7 @@ export class WorkbookStreamWriter {
         const rows = sheet.sampleRows ?? []
         sheet.sampleRows = undefined
 
-        const widths: (number | undefined)[] = sheet.fixedWidths ?? mergedWidths(columnWidths(rows, sheet.maxColumnCharacters), sheet.fixedOverrides)
+        const widths: (number | undefined)[] = sheet.fixedWidths ?? mergedWidths(columnWidths(rows, sheet.maxColumnCharacters, sheet.samplePacked), sheet.fixedOverrides)
         if (sheet.rowWidths) sheet.rowWidths = widths
         sheet.widths = widths
         let hasWidth = false
@@ -1152,7 +1175,33 @@ export class WorkbookStreamWriter {
         this.append('<sheetData>')
         const rowIndexes = sheet.sampleRowIndexes
         sheet.sampleRowIndexes = []
-        for (let index = 0; index < rows.length; index++) this.appendRow(rows[index], rowIndexes[index])
+        const packedRows = sheet.samplePacked
+        sheet.samplePacked = []
+        for (let index = 0; index < rows.length; index++) {
+            const packed = packedRows[index]
+            if (packed === undefined) this.appendRow(rows[index], rowIndexes[index])
+            else this.appendPackedRow(rows[index], rowIndexes[index], packed)
+        }
+    }
+
+    /** A packed row has only values, so it needs no code for pictures, formulas or lists. */
+    private appendPackedRow(cells: GridCell[], rowIndex: number, packed: PackedColumns): void {
+        const sheet = this.currentSheet()
+        const columns = packed.columns
+        if (packed.width > sheet.columnCount) sheet.columnCount = packed.width
+        const height = sheet.rowWidths
+            ? rowHeightForWidths(cells, sheet.rowWidths, sheet.columnOverrides, sheet.maxRowHeight, columns)
+            : rowHeight(cells, sheet.maxRowHeight)
+        let xml = `<row r="${rowIndex + 1}" ht="${height}" customHeight="1">`
+        for (let index = 0; index < cells.length; index++) {
+            const cell = cells[index]
+            xml += cellXml(cellReference(rowIndex, columns[index]), this.cellStyleIndex(sheet, cell.style, columns[index]), cell)
+            if (xml.length >= ROW_PIECE_LENGTH) {
+                this.append(xml)
+                xml = ''
+            }
+        }
+        this.append(xml + '</row>')
     }
 
     private appendRow(cells: GridCell[], rowIndex: number): void {

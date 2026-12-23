@@ -3,6 +3,7 @@ import { ArrayAreas, ArrayBounds, parseArrayBounds } from './array-areas'
 import { isErrorResult, linkFormula, linkStyle, listFormula, normalizeArrayRange, normalizeFormula, safeLink } from './cell-features'
 import { ResolvedImageCell } from './image-cells'
 import { CellImage } from './image-types'
+import { Budget, cellLimitError } from './limits'
 import { FormulaValue } from './object-values'
 import { CellStyle } from './style-registry'
 import { EXCEL_MAX_ROWS, GridCell } from './workbook-writer'
@@ -39,12 +40,34 @@ export interface RowInput {
     sparse?: boolean
 }
 
+export const PACKED_ROW = Symbol('packedRow')
+
+export interface PackedColumns {
+    columns: number[]
+    width: number
+}
+
+export interface PackedRow extends PackedColumns {
+    values: CellValue[]
+}
+
+/**
+ * A sparse body row that holds only the values of its cells. The types keep spans, formulas, links, images, styles and header rows out of it:
+ * it has no `CellInput`.
+ */
+export interface PackedRowInput extends RowInput {
+    cells: never[]
+    header?: never
+    [PACKED_ROW]?: PackedRow
+}
+
 export interface TableLayoutOptions extends CellTypingOptions {
     minimumColumnCount?: number
 }
 
 export interface LayoutTarget {
     writeRow(cells: GridCell[]): void
+    writePackedRow?(cells: GridCell[], packed: PackedColumns): void
     skipRows(count: number): void
     addMerge(firstRow: number, firstColumn: number, lastRow: number, lastColumn: number): void
 }
@@ -69,12 +92,19 @@ export function asHeaderRows(rows: RowInput[]): RowInput[] {
     return headerRows
 }
 
+function assertRoom(budget: Budget, cells: number): void {
+    if (budget.used + cells > budget.limit) throw cellLimitError(budget)
+}
+
+function isEmptyCell(cell: GridCell): boolean {
+    return (cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined && cell.image === undefined
+}
+
 function sparseCells(cells: (GridCell | undefined)[]): GridCell[] {
     const result: GridCell[] = new Array(cells.length)
     for (let index = 0; index < cells.length; index++) {
         const cell = cells[index]
-        const empty = cell === undefined || ((cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined && cell.image === undefined)
-        result[index] = empty ? { value: null, omitted: true } : cell
+        result[index] = cell === undefined || isEmptyCell(cell) ? { value: null, omitted: true } : cell
     }
     return result
 }
@@ -103,9 +133,18 @@ export class TableLayout {
         return this.openRowspans.length > 0
     }
 
-    addRow(row: RowInput): void {
-        if (row.skipRows !== undefined && row.skipRows > 0) this.skipRows(row.skipRows)
-        if (row.cells.length === 0 && !this.hasOpenRowspans) return
+    /** With a `budget`, the layout counts the cells of each row and stops before it builds cells past the limit. */
+    addRow(row: RowInput, budget?: Budget): void {
+        if (row.skipRows !== undefined && row.skipRows > 0) this.skipRows(row.skipRows, budget)
+        if (row.cells.length === 0) {
+            const packed = (row as PackedRowInput)[PACKED_ROW]
+            if (packed !== undefined) {
+                this.addPackedRow(packed)
+                return
+            }
+            if (!this.hasOpenRowspans) return
+        }
+        if (budget !== undefined) assertRoom(budget, this.width)
         if (row.header && this.bodyRowWritten) this.columnFormats = []
         this.bodyRowWritten = row.header !== true
         const rowIndex = this.nextRow
@@ -127,6 +166,7 @@ export class TableLayout {
             let columnSpan = 1
             const requestedColumns = Math.min(spanSize(input.colspan), EXCEL_MAX_COLUMNS - column)
             while (columnSpan < requestedColumns && cells[column + columnSpan] === undefined) columnSpan++
+            if (columnSpan > 1 && budget !== undefined) assertRoom(budget, column + columnSpan)
 
             const formulaValue = input.value instanceof FormulaValue ? input.value : undefined
             const resolved = formulaValue === undefined ? input : this.unpackFormula(input, formulaValue, rowIndex)
@@ -166,34 +206,54 @@ export class TableLayout {
         }
 
         this.width = Math.max(this.width, cells.length)
+        if (budget !== undefined) assertRoom(budget, this.width)
         const filledCells = row.sparse === true ? sparseCells(cells) : Array.from({ length: this.width }, (_, index) => cells[index] ?? { value: '' })
 
+        if (budget !== undefined) budget.used += this.width
         this.target.writeRow(filledCells)
         this.nextRow++
         this.closeFinishedRowspans()
+    }
+
+    private addPackedRow(packed: PackedRow): void {
+        if (this.hasOpenRowspans) throw new Error('A packed row cannot be inside a rowspan')
+        if (this.target.writePackedRow === undefined) throw new Error('This target takes no packed row')
+        this.bodyRowWritten = true
+        const cells: GridCell[] = []
+        const columns: number[] = []
+        for (let index = 0; index < packed.values.length; index++) {
+            const column = packed.columns[index]
+            const cell = toGridCell(packed.values[index], undefined, undefined, this.columnFormats[column], this.options)
+            if (isEmptyCell(cell)) continue
+            cells.push(cell)
+            columns.push(column)
+        }
+        this.width = Math.max(this.width, packed.width)
+        this.target.writePackedRow(cells, { columns, width: packed.width })
+        this.nextRow++
     }
 
     /**
      * Same output as `addRow`. While rowspans are open, a skip writes one row for each skipped row, so this waits for
      * `pace` after each of them. `pace` returns a promise when the writer must wait.
      */
-    async addRowPaced(row: RowInput, pace: () => Promise<void> | undefined): Promise<void> {
+    async addRowPaced(row: RowInput, pace: () => Promise<void> | undefined, budget?: Budget): Promise<void> {
         const count = row.skipRows
         if (count === undefined || count <= 0 || !this.hasOpenRowspans) {
-            this.addRow(row)
+            this.addRow(row, budget)
             return
         }
         for (let index = 0; index < count; index++) {
-            this.addRow({ cells: [] })
+            this.addRow({ cells: [] }, budget)
             const wait = pace()
             if (wait !== undefined) await wait
         }
-        this.addRow({ ...row, skipRows: undefined })
+        this.addRow({ ...row, skipRows: undefined }, budget)
     }
 
-    private skipRows(count: number): void {
+    private skipRows(count: number, budget: Budget | undefined): void {
         if (this.hasOpenRowspans) {
-            for (let index = 0; index < count; index++) this.addRow({ cells: [] })
+            for (let index = 0; index < count; index++) this.addRow({ cells: [] }, budget)
             return
         }
         this.target.skipRows(count)

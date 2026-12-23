@@ -101,7 +101,7 @@ test('files under the limit read the same with and without maxCells', async () =
 })
 
 test('maxCells must be a number of 0 or more', async () => {
-    for (const bad of [-1, NaN, Infinity]) {
+    for (const bad of [-1, NaN, -Infinity]) {
         await assert.rejects(openWorkbook(Buffer.from('<table><tr><td>a</table>'), { maxCells: bad }), TypeError)
     }
 })

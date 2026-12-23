@@ -240,7 +240,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         const budget = this.conversion.text
         if (budget !== undefined) {
             budget.used += length
-            if (budget.used > budget.limit) throw textLimitError(budget.limit)
+            if (budget.used > budget.limit) throw textLimitError(budget)
         }
         this.rowTextChars += length
         if (this.rowTextChars > MAX_ROW_TEXT_CHARS) {

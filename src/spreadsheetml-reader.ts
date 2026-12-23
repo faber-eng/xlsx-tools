@@ -2,6 +2,7 @@ import { ReadCellValue } from './object-values'
 import { RowQueue, yieldQueued } from './row-queue'
 import { SpreadsheetMlIndexHandler } from './spreadsheetml-index'
 import { SpreadsheetMlConversion, SpreadsheetMlRowsHandler } from './spreadsheetml-rows'
+import { Budget } from './limits'
 import { TextBudget } from './sheet-rows'
 import { eightBit, openTextFile, TextFile } from './text-file'
 import { decodeLatin1View } from './text-encoding'
@@ -20,9 +21,9 @@ export function assertNoNul(view: string): void {
     if (view.indexOf('\u0000') !== -1) throw new XlsxReadError('BAD_XML', `${PART_NAME} is not valid XML: it has a NUL character.`)
 }
 
-export async function* settleQueue(scanner: XmlScanner, queue: RowQueue<ReadCellValue>): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
+export async function* settleQueue(scanner: XmlScanner, queue: RowQueue<ReadCellValue>, cellBudget: Budget | undefined): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
     for (;;) {
-        yield* yieldQueued(queue)
+        yield* yieldQueued(queue, cellBudget)
         queue.drain()
         if (!scanner.paused) return
         scanner.resume()
@@ -31,6 +32,7 @@ export async function* settleQueue(scanner: XmlScanner, queue: RowQueue<ReadCell
 
 /** Reads a SpreadsheetML 2003 file (Excel "XML Spreadsheet 2003"). It never loads the file: a pre-pass finds the byte range of each sheet. */
 export class SpreadsheetMlWorkbookReader implements RawWorkbook {
+    cellBudget: Budget | undefined
     readonly format = 'spreadsheetml' as const
     readonly sheets: readonly SheetInfo[]
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
@@ -99,7 +101,7 @@ export class SpreadsheetMlWorkbookReader implements RawWorkbook {
                 const view = block.toString('latin1')
                 assertNoNul(view)
                 scanner.write(view)
-                yield* settleQueue(scanner, handler.queue)
+                yield* settleQueue(scanner, handler.queue, this.cellBudget)
                 if (handler.finished) return
             }
             scanner.end()

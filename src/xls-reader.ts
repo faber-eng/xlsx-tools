@@ -2,6 +2,7 @@ import { BiffRecordReader } from './biff-records'
 import { CompoundFile, ReadBudget, budgetError } from './cfb-reader'
 import { CellValue } from './cell-values'
 import { BufferRandomAccess, FileRandomAccess, RandomAccess } from './random-access'
+import { Budget, spendSlots } from './limits'
 import { RowConversion, TextBudget } from './sheet-rows'
 import { OpenedSource } from './workbook-source'
 import {
@@ -21,6 +22,7 @@ async function openAccess(opened: OpenedSource): Promise<RandomAccess> {
 
 /** Reads an Excel 97-2003 .xls file (BIFF8) with random access to the compound file. It never loads the file. */
 export class XlsWorkbookReader implements RawWorkbook {
+    cellBudget: Budget | undefined
     readonly format = 'xls' as const
     private data: Promise<XlsGlobalsData> | undefined
     private closing: Promise<void> | undefined
@@ -97,9 +99,14 @@ export class XlsWorkbookReader implements RawWorkbook {
                         const number = handler.queueNumbers[position]
                         const gap = handler.queueGaps[position]
                         if (gap > 0) {
-                            for (let missing = previous + 1; missing < number; missing++) yield { number: missing, values: [] as CellValue[] }
+                            for (let missing = previous + 1; missing < number; missing++) {
+                                if (this.cellBudget !== undefined) spendSlots(this.cellBudget, 0)
+                                yield { number: missing, values: [] as CellValue[] }
+                            }
                         }
-                        yield { number, values: handler.queueValues[position] }
+                        const values = handler.queueValues[position]
+                        if (this.cellBudget !== undefined) spendSlots(this.cellBudget, values.length)
+                        yield { number, values }
                         previous = number
                     }
                     handler.drain()

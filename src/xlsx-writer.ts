@@ -8,6 +8,7 @@ import { requestedSize } from './drawing-part'
 import { imageSide, resolveMedia, resolveRowImages, rowHasImage } from './image-cells'
 import { ImageOptions, ImageSource, resolveImageOptions } from './image-types'
 import { parseCellReference } from './image-anchor'
+import { Budget, budgetOf } from './limits'
 import { AddChartOptions, ChartError, resolveChart } from './chart-types'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
@@ -42,6 +43,9 @@ export interface SheetLayout {
     maxColumnWidth?: number
 }
 
+/** Set by `csvToXlsx` and `jsonToXlsx`: the writer then counts the cells of all rows against `maxCells`, not the HTML cells against `maxHtmlCells`. */
+export const COUNT_ALL_CELLS = Symbol('countAllCells')
+
 export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, ImageOptions {
     /** The name of the sheet. The default is "Sheet1". */
     sheetName?: string
@@ -57,6 +61,12 @@ export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, Image
     expectedRows?: number
     /** The maximum number of rows in each sheet. The default and the maximum is 1,048,576. Use a smaller value to test the limit. */
     maxRows?: number
+    /**
+     * A limit for the cells that the writer makes from HTML input (`writeHeader` with HTML and `writeChunk`), with the cells that
+     * `colspan`, `rowspan` and the padding add, over all sheets. It does not count the rows of `writeRows` and `writeObjects`.
+     * Past the limit, the writer throws a `WorkbookLimitError` with the code `LIMIT` and removes the file. The default is 500,000,000. `Infinity` sets no limit.
+     */
+    maxHtmlCells?: number
     /** A function that receives progress messages. The writer does not write to the console. */
     logger?: (message: string) => void
     /** Compress the sheets in a zlib stream in the thread pool, so the event loop stays free. The default is `false`: the writer compresses on the main thread. It uses more CPU time when the process has 2 or more CPUs. */
@@ -273,8 +283,12 @@ class StreamingXlsxWriter implements XlsxWriter {
     private recordedColumns: readonly ObjectColumn[] | undefined
     private readonly closedKeys = new Map<string, SheetKeys>()
     private storedKeyUnits = 0
+    private readonly htmlBudget: Budget | undefined
+    private readonly rowBudget: Budget | undefined
 
-    constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number) {
+    constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number, budget: Budget | undefined) {
+        this.htmlBudget = budget
+        if (budget?.name === 'maxCells') this.rowBudget = budget
         this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows, backgroundDeflate: options.backgroundCompression === true })
         this.layout = new TableLayout(this.writer, options)
         this.log = options.logger ?? (() => {})
@@ -294,9 +308,10 @@ class StreamingXlsxWriter implements XlsxWriter {
         if (this.dataWritten) throw new Error('Write the header before the data rows')
         this.headerWritten = true
         await this.guard(async () => {
-            const rows = asHeaderRows(typeof header === 'string' || header instanceof HtmlFragment ? parseHtmlRows(header) : header)
+            const isHtml = typeof header === 'string' || header instanceof HtmlFragment
+            const rows = asHeaderRows(isHtml ? parseHtmlRows(header) : header)
             assertExpectedRows(this.expectedRows === undefined ? undefined : this.expectedRows + rows.length, this.maxRows)
-            await this.addRows(rows)
+            await this.addRows(rows, isHtml ? this.htmlBudget : this.rowBudget)
             this.writer.markHeaderRows()
         })
     }
@@ -340,7 +355,7 @@ class StreamingXlsxWriter implements XlsxWriter {
 
     async writeChunk(html: HtmlInput): Promise<void> {
         this.dataWritten = true
-        await this.guard(() => this.addRows(parseHtmlRows(html)))
+        await this.guard(() => this.addRows(parseHtmlRows(html), this.htmlBudget))
     }
 
     async addImage(source: ImageSource, options: AddImageOptions): Promise<void> {
@@ -446,18 +461,18 @@ class StreamingXlsxWriter implements XlsxWriter {
         await this.writer.abort(error)
     }
 
-    private async addRows(rows: RowInput[]): Promise<void> {
+    private async addRows(rows: RowInput[], budget = this.rowBudget): Promise<void> {
         if (this.closed) throw new Error('The writer is closed')
         let rowsSinceFlush = 0
         let cellsAtFlush = this.writer.emittedCells
         for (const row of rows) {
             if (rowHasImage(row)) {
                 if (this.closed) throw new Error('The writer is closed')
-                await this.addPaced(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1))
+                await this.addPaced(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1), budget)
             } else if (row.skipRows !== undefined) {
-                await this.addPaced(row)
+                await this.addPaced(row, budget)
             } else {
-                this.layout.addRow(row)
+                this.layout.addRow(row, budget)
             }
             if (++rowsSinceFlush === ROWS_BETWEEN_FLUSHES || this.writer.emittedCells - cellsAtFlush >= BATCH_CELLS || this.writer.queueFull) {
                 rowsSinceFlush = 0
@@ -472,8 +487,8 @@ class StreamingXlsxWriter implements XlsxWriter {
         await this.writer.flushed(0)
     }
 
-    private addPaced(row: RowInput): Promise<void> {
-        return this.layout.addRowPaced(row, () => this.writer.queueFull ? this.writer.flushed() : undefined)
+    private addPaced(row: RowInput, budget: Budget | undefined): Promise<void> {
+        return this.layout.addRowPaced(row, () => this.writer.queueFull ? this.writer.flushed() : undefined, budget)
     }
 
     private guard<T>(operation: () => Promise<T>): Promise<T> {
@@ -512,6 +527,8 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     assertSheetState(options.sheetState)
     assertSheetLayout(options)
     resolveImageOptions(options)
+    const { [COUNT_ALL_CELLS]: countAll, maxCells } = options as { [COUNT_ALL_CELLS]?: boolean, maxCells?: number }
+    const budget = countAll ? budgetOf(maxCells, 'maxCells') : budgetOf(options.maxHtmlCells, 'maxHtmlCells')
     const sink = typeof output === 'string' ? new FileStreamSink(output) : new WritableSink(output)
-    return new StreamingXlsxWriter(sink, options, maxRows)
+    return new StreamingXlsxWriter(sink, options, maxRows, budget)
 }

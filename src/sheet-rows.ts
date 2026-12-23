@@ -7,6 +7,7 @@ import { DateStyleFlags } from './read-styles'
 import { decodeEscapes, parseIsoDate, serialToDate } from './read-values'
 import { SharedStringTable } from './shared-strings'
 import { XlsxReadError } from './xlsx-read-error'
+import { Budget, limitMessage } from './limits'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
 import { columnName } from './xml'
 
@@ -16,19 +17,20 @@ export const MAX_ROW_TEXT_CHARS = 32 * 1024 * 1024
 export const MAX_SHARED_FORMULAS = 65536
 export const MAX_SHARED_FORMULA_BYTES = 33554432
 
+const BULK_PADDING_SLOTS = 64
+const EMPTY_SLOTS: null[] = []
+for (let slot = 0; slot < MAX_ROW_CELLS; slot++) EMPTY_SLOTS.push(null)
+
 const FORMULA_NONE = 0
 const FORMULA_PLAIN = 1
 const FORMULA_SHARED = 2
 const FORMULA_ARRAY = 3
 const MAX_SHARED_INDEX = 2147483647
 
-export interface TextBudget {
-    limit: number
-    used: number
-}
+export type TextBudget = Budget
 
-export function textLimitError(limit: number): XlsxReadError {
-    return new XlsxReadError('LIMIT', `The workbook gave more than ${limit} characters of cell text. This is the maxTextChars limit.`)
+export function textLimitError(budget: TextBudget): XlsxReadError {
+    return new XlsxReadError('LIMIT', limitMessage(`The workbook gave more than ${budget.limit} characters of cell text.`, 'maxTextChars', budget))
 }
 
 export interface RowConversion {
@@ -290,7 +292,7 @@ export class SheetRowsHandler implements XmlHandler {
         const budget = this.conversion.text
         if (budget !== undefined) {
             budget.used += length
-            if (budget.used > budget.limit) throw textLimitError(budget.limit)
+            if (budget.used > budget.limit) throw textLimitError(budget)
         }
         this.rowTextChars += length
         if (this.rowTextChars > MAX_ROW_TEXT_CHARS) {
@@ -299,8 +301,11 @@ export class SheetRowsHandler implements XmlHandler {
     }
 
     private store(value: ReadCellValue): void {
-        const values = this.values
+        let values = this.values
         const column = this.cellColumn
+        const gap = column - values.length
+        // `concat` copies the whole row. Without the second condition, many gaps in one row cost quadratic time.
+        if (gap >= BULK_PADDING_SLOTS && gap >= values.length) values = this.values = values.concat(EMPTY_SLOTS.slice(0, gap))
         while (values.length < column) values.push(null)
         if (column === values.length) values.push(value)
         else values[column] = value

@@ -318,3 +318,40 @@ test('--encoding applies to tab-separated workbook input', async () => {
     assert.match(fs.readFileSync(json, 'utf8'), /日本語/)
     assert.equal(run(['convert', tsv, csv, '--from', 'xls', '--encoding', 'klingon']).status, 2)
 })
+
+test('--max-output-bytes stops a CSV or JSON conversion and none removes the limit', () => {
+    for (const extension of ['csv', 'json']) {
+        const output = temporaryPath(`limit.${extension}`)
+        const stopped = run(['convert', large, output, '--max-output-bytes', '1000'])
+        assert.equal(stopped.status, 1)
+        assert.match(stopped.stderr.toString(), /more than 1000 bytes\. This is the maxOutputBytes limit\. \[LIMIT\]/)
+        assert.equal(fs.existsSync(output), false)
+        assert.equal(run(['convert', large, output, '--max-output-bytes', 'none']).status, 0)
+    }
+})
+
+test('each --max- limit option accepts none', () => {
+    const options = ['--max-uncompressed-bytes', '--max-source-bytes', '--max-text-chars', '--max-cells', '--max-output-bytes']
+    const args = options.flatMap(option => [option, 'none'])
+    for (const extension of ['csv', 'json', 'xlsx']) {
+        const source = extension === 'xlsx' ? path.join(__dirname, 'fixtures', 'read', 'sheetjs.xls') : sample
+        const result = run(['convert', source, temporaryPath(`none.${extension}`), ...args])
+        assert.equal(result.status, 0, result.stderr.toString())
+    }
+    const bad = run(['convert', sample, temporaryPath('bad.csv'), '--max-cells', 'all'])
+    assert.equal(bad.status, 2)
+    assert.match(bad.stderr.toString(), /--max-cells must be a number, 0 or more, or none/)
+})
+
+test('--max-cells limits the cells that a conversion from CSV or JSON writes', () => {
+    for (const [name, text] of [['in.csv', 'a,b,c\n1\n'], ['in.ndjson', '{"a":1,"b":2,"c":3}\n{}\n']]) {
+        const input = temporaryPath(name)
+        fs.writeFileSync(input, text)
+        const output = temporaryPath('cells.xlsx')
+        const stopped = run(['convert', input, output, '--max-cells', '5'])
+        assert.equal(stopped.status, 1)
+        assert.match(stopped.stderr.toString(), /This is the maxCells limit\. \[LIMIT\]/)
+        assert.equal(fs.existsSync(output), false)
+        assert.equal(run(['convert', input, output, '--max-cells', '9']).status, 0)
+    }
+})

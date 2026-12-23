@@ -1,5 +1,7 @@
 import { Writable } from 'stream'
 import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
+import { Budget, limitMessage } from './limits'
+import { XlsxReadError } from './xlsx-read-error'
 
 export const TEXT_FLUSH_CHARS = 65536
 
@@ -12,7 +14,7 @@ export class TextOutput {
     private sink: ByteSink | undefined
     private pending = ''
 
-    constructor(private readonly destination: string | Writable) {}
+    constructor(private readonly destination: string | Writable, private readonly budget?: Budget) {}
 
     write(text: string): void {
         this.pending += text
@@ -35,11 +37,21 @@ export class TextOutput {
 
     async flush(): Promise<void> {
         if (this.pending.length === 0) return
-        const sink = this.open()
         const bytes = Buffer.from(this.pending, 'utf8')
         this.pending = ''
+        this.spend(bytes.length)
+        const sink = this.open()
         sink.write(bytes)
         await sink.flushed()
+    }
+
+    private spend(bytes: number): void {
+        const budget = this.budget
+        if (budget === undefined) return
+        budget.used += bytes
+        if (budget.used > budget.limit) {
+            throw new XlsxReadError('LIMIT', limitMessage(`The output would be more than ${budget.limit} bytes.`, 'maxOutputBytes', budget))
+        }
     }
 
     private open(): ByteSink {

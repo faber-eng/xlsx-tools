@@ -1,4 +1,5 @@
 import { CellValue } from './cell-values'
+import { Budget, spendSlots } from './limits'
 import type { ReadCellValue } from './object-values'
 import type { ReadRow } from './xlsx-reader'
 
@@ -38,16 +39,21 @@ export class RowQueue<V extends ReadCellValue = CellValue> {
     }
 }
 
-export async function* yieldQueued<V extends ReadCellValue = CellValue>(queue: RowQueue<V>): AsyncGenerator<ReadRow<V>, void, undefined> {
+export async function* yieldQueued<V extends ReadCellValue = CellValue>(queue: RowQueue<V>, cellBudget: Budget | undefined): AsyncGenerator<ReadRow<V>, void, undefined> {
     const count = queue.numbers.length
     if (count === 0) return
     let previous = queue.numbers[0] - queue.gaps[0] - 1
     for (let position = 0; position < count; position++) {
         const number = queue.numbers[position]
         if (queue.gaps[position] > 0) {
-            for (let missing = previous + 1; missing < number; missing++) yield { number: missing, values: [] }
+            for (let missing = previous + 1; missing < number; missing++) {
+                if (cellBudget !== undefined) spendSlots(cellBudget, 0)
+                yield { number: missing, values: [] }
+            }
         }
-        yield { number, values: queue.values[position] }
+        const values = queue.values[position]
+        if (cellBudget !== undefined) spendSlots(cellBudget, values.length)
+        yield { number, values }
         previous = number
     }
 }

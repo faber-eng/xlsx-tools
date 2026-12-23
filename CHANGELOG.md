@@ -9,6 +9,32 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.29.0 (unreleased)
+
+### Changed
+
+- **Three limits are now on by default.** A small file could make much work, because all limits were off. These limits now stop it with the code `LIMIT`:
+  - `maxTextChars`: 1,073,741,824 (1 GiB) in `openWorkbook`, `readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `xlsToXlsx`.
+  - `maxCells`: 500,000,000 in the same functions.
+  - `maxOutputBytes`, a new option: 4,294,967,296 (4 GiB) in `xlsxToCsv` and `xlsxToJson`.
+
+  If you read or convert trusted files that are larger, set a higher value, or `Infinity` for no limit. The text limit and the cell limit count all `rows()` calls of one open workbook. A server that reads files from users sets lower values. See "Read files from users" in the README.
+- **The writers that take data as text have a cell limit.** `csvToXlsx` and `jsonToXlsx` (`maxCells`) stop at 500,000,000 cells with a `WorkbookLimitError`. `convert`, `convertToFile`, `convertToBuffer`, `convertStream`, `createStreamProcessor` and the HTML input of `createXlsxWriter` and of a template writer (`maxHtmlCells`) do the same. `writeRows` and `writeObjects` do not change.
+- `maxCells` counts a row without a cell as one slot. Before, a blank row did not count, so nothing stopped a small file with many sheets of blank rows (`blankRows: true`).
+- The command line uses the same defaults. A large conversion that worked before can now stop. Give a higher value, or `none`.
+- `convert`, `convertToFile` and `convertStream` calculate the width of the table before they open the output file. After an error in that step, an old file at the path does not change. Before, the function left an empty file.
+
+### Added
+
+- `maxOutputBytes` for `xlsxToCsv` and `xlsxToJson`, and `--max-output-bytes`.
+- `maxCells` for `csvToXlsx` and `jsonToXlsx`.
+- `maxHtmlCells` for `createXlsxWriter`, the `createWriter` of a template and the functions that take HTML. It counts only the cells that HTML input makes.
+- `Infinity` sets no limit for `maxTextChars`, `maxCells`, `maxHtmlCells` and `maxOutputBytes`. Each `--max-...` limit option takes `none`.
+
+### Fixed
+
+- `xlsToXlsx` used much CPU time for a file with cells far to the right. It now makes a cell only for a value. The output does not change.
+
 ## 0.28.8 (2026-12-22)
 
 ### Changed

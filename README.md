@@ -2,7 +2,7 @@
 
 # @faber-eng/xlsx-tools
 
-Write, read and convert Excel files in Node.js and Bun, with flat memory for any number of rows.
+Write, read and convert Excel files in Node.js and Bun, with flat memory. The reader and the conversions have [default limits](#read-files-from-users) against hostile files.
 
 [Install](#install) · [Quick start](#quick-start) · [Guides](#guides) · [Reference](#reference) · [Limits](#limits) · [Performance](#performance) · [Docs](https://xlsx-tools.faberengineering.tech/docs/) · [Changelog](https://github.com/faber-eng/xlsx-tools/blob/main/CHANGELOG.md) · [Go version](https://github.com/faber-eng/xlsx-tools-go)
 
@@ -113,7 +113,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Objects | `writeObjects` | `readObjects` | The keys come from the header row. | [Write objects](#write-objects) |
 | Small sheet in an array | No | `readRows(...).toArray()`, `readObjects(...).toArray()` | The whole sheet stays in memory. 100,000 rows by default (`maxRows`). | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | Outputs | A file, any `Writable` (HTTP response, S3), a `Buffer` | | | [Write a large table](#write-a-large-table) |
-| Limits for files from users | | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells` | All limits are off by default. Set them on a server. | [Read files from users](#read-files-from-users) |
+| Limits for files from users | `maxCells` | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells`, `maxHtmlCells` (HTML input), `maxOutputBytes` (CSV and JSON) | The limits of text, cells and output have high defaults. Set low values on a server. | [Read files from users](#read-files-from-users) |
 
 Not supported: formula calculation, rich text, comments, protection, conditional formats (planned, step 9), pivot tables, the browser.
 
@@ -1128,30 +1128,58 @@ Before you write formulas from a file you do not trust, check each one. Read the
 
 ### Read files from users
 
-All reader limits are off by default. A server that reads files from users must set them. Set the four `max...` options together. Choose values for your largest valid file.
+A small file can make much work. It can repeat one long text in many cells, or make many cell slots. Three limits have a default:
+
+| Option | Default | What it counts |
+|---|---|---|
+| `maxTextChars` | 1,073,741,824 (1 GiB) | The text that the reader gives out, in UTF-16 code units. |
+| `maxCells` | 500,000,000 | The cell slots that the reader gives out, or the cells that `csvToXlsx` and `jsonToXlsx` make. |
+| `maxHtmlCells` | 500,000,000 | The cells that a writer makes from HTML input. |
+| `maxOutputBytes` | 4,294,967,296 (4 GiB) | The bytes that `xlsxToCsv` and `xlsxToJson` write. |
+
+`maxSourceBytes` and `maxUncompressedBytes` have no default. Each of the three limits with a default takes a higher or a lower value. `Infinity` sets no limit. Set a higher value when a trusted file is larger than a default.
+
+**The defaults are a last stop.** A server that reads files from users must set lower values. Choose values for your largest valid file. These values are a start:
 
 ```ts
 const limits = {
-    maxSourceBytes: 50_000_000,
-    maxUncompressedBytes: 500_000_000,
-    maxTextChars: 200_000_000,
-    maxCells: 200_000_000
+    maxSourceBytes: 50 * 1024 * 1024,
+    maxUncompressedBytes: 500 * 1024 * 1024,
+    maxTextChars: 200 * 1024 * 1024,
+    maxCells: 10_000_000
 }
 
 for await (const row of readRows(upload, limits)) {
     save(row)
 }
+
+await xlsxToCsv(upload, response, { ...limits, maxOutputBytes: 1024 * 1024 * 1024 })
 ```
 
-**Size of the JSON output.** `xlsxToJson` writes the column names again in each object. The four options do not limit this. A small file with long column names can thus make a very large JSON file. For files from users, use `rows: 'arrays'`. It writes the column names one time. The command option is `--arrays`.
+**Writers that take data from users.** `csvToXlsx`, `jsonToXlsx` and the functions that take HTML count the cells that they make. The option is `maxCells` for `csvToXlsx` and `jsonToXlsx`, and `maxHtmlCells` for HTML input. At the default of `maxCells`, `csvToXlsx` and `jsonToXlsx` can still use some minutes of CPU time before they stop. A read with `blankRows: true` can also use some minutes. Thus a server sets a lower value.
+
+What the output holds after a limit stops the work:
+
+| Function | File destination | Stream destination |
+|---|---|---|
+| `xlsxToCsv`, `xlsxToJson`, `xlsToXlsx` | The function removes the file. If the stop comes before the first write, an old file at the path does not change. | The function destroys the stream with the error. |
+| `csvToXlsx`, `jsonToXlsx` | The function removes the file, also an old file at the path. | The function destroys the stream with the error. |
+| `convert`, `convertToFile`, `convertStream` | The function stops before it opens the file. An old file at the path does not change. | |
+| `createXlsxWriter`, `createStreamProcessor` | The writer removes the file, also an old file at the path. | The writer destroys the stream with the error. |
+
+The bytes that already went to a stream stay there. The reader of the stream must treat the error as a failed result.
+
+**Size of the JSON output.** `xlsxToJson` writes the column names again in each object. A small file with long column names can thus make a very large JSON file. `maxOutputBytes` stops it. For files from users, also use `rows: 'arrays'`. It writes the column names one time. The command option is `--arrays`.
 
 ```ts
-await xlsxToJson(upload, response, { ...limits, rows: 'arrays' })
+await xlsxToJson(upload, response, { ...limits, maxOutputBytes: 1024 * 1024 * 1024, rows: 'arrays' })
 ```
 
 - A `Readable` goes to a temporary file in `os.tmpdir()`. The copy uses disk, not memory. `maxSourceBytes` stops the copy with `LIMIT`. The reader removes the file.
-- The four options stop a zip bomb, a file that repeats one long string in many cells, and a file that makes many cell slots. See [Read options](#read-options) for each one.
-- The command line has the options `--max-source-bytes`, `--max-uncompressed-bytes`, `--max-text-chars` and `--max-cells`. See [Command line options](#command-line-options).
+- The reader options stop a zip bomb, a file that repeats one long string in many cells, and a file that makes many cell slots. See [Read options](#read-options) for each one.
+- The text limit and the cell limit count all `rows()` calls of one open workbook. A program that reads one large workbook many times can reach a default.
+- `maxTextChars` counts each text one time for each cell. It does not count the keys that JSON output repeats in each object. `maxOutputBytes` stops that.
+- The command line uses the same defaults. It has the options `--max-source-bytes`, `--max-uncompressed-bytes`, `--max-text-chars`, `--max-cells` and `--max-output-bytes`. See [Command line options](#command-line-options).
 - **Safety of the text formats.** The reader never opens any other file and never opens a network connection. It has no DTD and no entity table. A billion laughs file and an XXE file with `file://` or `http://` end with `BAD_XML`. 100,000 nested `<div>` tags, a 50 MB `data:` URI and 1,000,000 tiny cells read with flat memory. The tests and the limits are in [Memory of the reader for text formats](#memory-of-the-reader-for-html-spreadsheetml-and-tab-separated-text). A fuzz test (`test/text-fuzz.test.ts`) mutates the fixtures with a fixed seed. Set `TEXT_FUZZ_ITERATIONS` for a longer run.
 - A formula that you read from a file and write again is a live formula. Check it first. See [Formulas from a file you do not trust](#formulas-from-a-file-you-do-not-trust).
 - **CSV injection.** Use `escapeFormulas` when people open the CSV in a spreadsheet program and the text comes from users. See [From .xlsx to CSV](#from-xlsx-to-csv).
@@ -1293,6 +1321,7 @@ The writer opens the output at once. Always call `end()` or `abort()`.
 | `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. The writer also stops holding rows at the cell and character limits of the sample. See [Limits](#limits). |
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
+| `maxHtmlCells` | `500000000` | The limit for the cells that the writer makes from HTML input (`writeHeader` with HTML and `writeChunk`), over all sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT` and removes the output. `Infinity` sets no limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
 | `backgroundCompression` | `false` | `true`: compress in a zlib stream in the thread pool, so the event loop stays free. See [Compression and the event loop](#compression-and-the-event-loop). |
 | `detectNumbers` | `false` | Converts plain number text such as `1234.5` in body cells to numbers. Text with a leading zero (`007`) or more than 11 digits, for example a phone number, stays text. See [Numbers and dates](#numbers-and-dates). |
@@ -1404,9 +1433,11 @@ await processor.finalize()
 - Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
 - If your data source fails, call `await processor.abort(error)`. It closes the file and removes it.
 
-Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`.
+Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells`.
 
-The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth` and `maxColumnWidth`.
+The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth` and `maxHtmlCells`.
+
+`maxHtmlCells` (default 500,000,000) is the limit for the cells of the sheet, with the cells of `colspan`, `rowspan` and padding. `convert`, `convertToFile` and `convertToBuffer` then throw an `Error` with the code `LIMIT`. Its `cause` is a `WorkbookLimitError`. They stop before they open the output file. `createStreamProcessor` throws the `WorkbookLimitError` itself and removes the output file.
 
 #### Other ways to import
 
@@ -1495,7 +1526,9 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. It throws `CLOSED` after `template.close()`, a `TypeError` for a `maxRows` that is not a whole number of 1 or more, and `LIMIT` for more than 64 areas. The library opens the output file at the first write, when the plan of the areas is ready. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis of the template) leaves an existing file untouched. An error after the output opened (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or any write error) removes the output file, also a file that existed before. |
 | `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED` and removes its output. After `close()`, `createWriter` throws `CLOSED`. |
 
-The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers` and `dateTimeZone` (`'local'` by default).
+The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers`, `dateTimeZone` (`'local'` by default) and `maxHtmlCells`.
+
+`maxHtmlCells` (default 500,000,000) is the limit for the cells that the writer makes from HTML input (`writeChunk`), over all areas and sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT` and removes the output. `Infinity` sets no limit.
 
 **`TemplateWriter`**
 
@@ -1525,8 +1558,8 @@ If a call fails, the writer aborts and removes the output file. After `end()` or
 | `types` | `true` | HTML tables and tab-separated text have no cell types. With `true`, the reader gives numbers, `TRUE` and `FALSE`, and ISO dates, and it uses the Excel hints. With `false`, each cell is text. Other formats ignore it. See [the typing rules](#typing-of-html-and-tab-separated-cells). |
 | `maxSharedStringBytes` | 268,435,456 | The limit for the shared string table. Give it to `readRows`, `readObjects` or `workbook.rows()`. `openWorkbook` does not use it. See [Limits](#limits). |
 | `maxSourceBytes` | no limit | The limit for the size of the source in bytes. A `Readable` goes to a temporary file, and the copy stops at the limit with an `XlsxReadError` with the code `LIMIT`. The reader removes the temporary file. A file path and a `Buffer` above the limit also cause `LIMIT`. Set it on a server that reads files from users. |
-| `maxTextChars` | no limit | The limit for the total text that the workbook gives out, in UTF-16 code units (the `length` of the strings). The reader adds the length of each text cell, from a shared string or from inline text, each time a row gives it out. It counts across all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxTextChars`. It stops a small file that repeats one long string in many cells. Set it on a server that reads files from users. |
-| `maxCells` | no limit | The limit for the cell slots that the workbook gives out. A row has one slot for each column up to its last cell, with the empty cells before it. A cell in column XFD is 16,384 slots. The reader adds the slots of each row each time a row gives it out. It counts across all `rows()` calls of one open workbook, for all formats. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxCells`. It stops a small file that makes many slots. One example is an HTML table with a `rowspan` of 65,534 on 16,384 columns, and then many short rows. Set it on a server that reads files from users. |
+| `maxTextChars` | 1,073,741,824 | The limit for the total text that the workbook gives out, in UTF-16 code units (the `length` of the strings). The reader adds the length of each text cell, from a shared string or from inline text, each time a row gives it out. It counts across all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxTextChars`. It stops a small file that repeats one long string in many cells. `Infinity` sets no limit. Set a lower value on a server that reads files from users. |
+| `maxCells` | 500,000,000 | The limit for the cell slots that the workbook gives out. A row has one slot for each column up to its last cell, with the empty cells before it. A cell in column XFD is 16,384 slots. A row without a cell counts as one slot, so blank rows count too. The reader adds the slots of each row each time a row gives it out. It counts across all `rows()` calls of one open workbook, for all formats. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxCells`. It stops a small file that makes many slots. One example is an HTML table with a `rowspan` of 65,534 on 16,384 columns, and then many short rows. `Infinity` sets no limit. Set a lower value on a server that reads files from users. |
 | `maxUncompressedBytes` | no limit | The limit for the bytes that the reader inflates from all zip entries together. The reader counts the real bytes, not the sizes in the zip headers. It also refuses at once an entry with a header size above the remaining limit. Set it for files from users, as a guard against zip bombs. For an `.xls` file, it limits the bytes that the reader takes from the file streams. It counts all passes and all sheets of one open workbook. For an HTML, SpreadsheetML or tab-separated file, it limits the bytes that the reader reads from the file. It counts all passes: the pre-pass, the conversion of UTF-16 or multi-byte text and each `rows()` call. The conversion counts the source bytes once. The pre-pass and each `rows()` call then count the UTF-8 bytes that they read from the temporary file. This is up to 3 times the source size for each pass. A tab-separated file has no temporary file, so each pass counts the source bytes. `openWorkbook(source, { maxUncompressedBytes })` also takes it. |
 | `encoding` | none | The text encoding of HTML, SpreadsheetML and tab-separated files. It takes the labels of the [Text encodings](#text-encodings) table, in any case. The order is: byte order mark, then `encoding`, then the `<meta charset>` or the XML declaration, then the sniff. The option has no effect on `.xlsx` and `.xls` files. A label that the reader does not know is a `TypeError`. `xlsxToCsv` and `xlsxToJson` take it too. |
 | `formulas` | `false` | With `true`, a formula cell is a `FormulaValue` with the formula text and the saved result. See [Read formulas](#read-formulas). |
@@ -1554,6 +1587,7 @@ Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, 
 
 | Option | Default | Meaning |
 |---|---|---|
+| `maxOutputBytes` | 4,294,967,296 | The most bytes that the function writes. It never writes more. Past the limit, it throws `XlsxReadError` with the code `LIMIT`. `Infinity` sets no limit. |
 | `delimiter` | `,` | One character. It cannot be `"`, CR or LF. |
 | `eol` | `'\r\n'` | `'\r\n'` (RFC 4180) or `'\n'`. |
 | `bom` | `false` | `true` writes the UTF-8 byte order mark, so that Excel opens the file as UTF-8. |
@@ -1565,13 +1599,14 @@ Options: all `readRows` options, and:
 
 | Option | Default | Meaning |
 |---|---|---|
+| `maxOutputBytes` | 4,294,967,296 | The same as for CSV. |
 | `format` | `'json'` | `'json'` is one array of objects, written as `[\n{...},\n{...}\n]`. `'ndjson'` is one object on each line. |
 | `rows` | `'objects'` | `'objects'` uses the header row for the keys. `'arrays'` writes the values of each row as an array. |
 | `headerRow` | the first row with a value | The row number of the header row. |
 
 #### csvToXlsx options
 
-Options: all writer options (`sheetName`, `columnWidths`, `freezeRows`, `maxRows`, and so on, but not `detectNumbers`) and these:
+Options: all writer options (`sheetName`, `columnWidths`, `freezeRows`, `maxRows`, and so on, but not `detectNumbers` and `maxHtmlCells`) and these:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -1581,10 +1616,11 @@ Options: all writer options (`sheetName`, `columnWidths`, `freezeRows`, `maxRows
 | `types` | `true` | Numbers, dates and `TRUE` and `FALSE` get types. With `false`, all cells are text. |
 | `sheetOverflow` | `'error'` | `'error'` throws `SheetRowLimitError` when a sheet is full. `'newSheet'` continues on `Sheet1 (2)`, `Sheet1 (3)` and so on, and repeats the header row. |
 | `skipEmptyLines` | `true` | Lines without any character are not rows. `""` is not an empty line. |
+| `maxCells` | 500,000,000 | The most cells that the function writes, with the header rows and the cells that fill a short record, over all sheets. Past the limit, it throws `WorkbookLimitError` with the code `LIMIT`. `Infinity` sets no limit. |
 
 #### jsonToXlsx options
 
-Options: all writer options (but not `detectNumbers`) and these:
+Options: all writer options (but not `detectNumbers` and `maxHtmlCells`) and these:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -1594,6 +1630,7 @@ Options: all writer options (but not `detectNumbers`) and these:
 | `maxRecordBytes` | 16,777,216 | The most bytes of one object. |
 | `extraKeys` | `'error'` | `'error'` or `'ignore'`. What to do with a key that the first object does not have. It has an effect only when you do not set `objectColumns`. |
 | `sheetOverflow` | `'error'` | The same as for CSV. |
+| `maxCells` | 500,000,000 | The same as for CSV. An empty cell of a missing key counts. |
 
 #### xlsToXlsx options
 
@@ -1618,8 +1655,11 @@ It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`,
 | `--sheet-overflow <error\|new-sheet>` | `.xlsx` output with a full sheet. |
 | `--max-uncompressed-bytes <number>` | The limit for the bytes that the reader inflates from an `.xlsx` file, or takes from an `.xls`, HTML, SpreadsheetML or tab-separated file. Use it for files from users. |
 | `--max-source-bytes <number>` | The limit for the size of the input, also for standard input. Use it for files from users. |
-| `--max-text-chars <number>` | The limit for the total text that the reader gives out, in UTF-16 characters. Use it for files from users. |
-| `--max-cells <number>` | The limit for the cell slots that the reader gives out. A row has one slot for each column up to its last cell. Use it for files from users. |
+| `--max-text-chars <number>` | The limit for the total text that the reader gives out, in UTF-16 characters. The default is 1073741824. |
+| `--max-cells <number>` | For a workbook input, the limit for the cell slots that the reader gives out. A row has one slot for each column up to its last cell. For CSV and JSON input, the limit for the cells that the tool writes. The default is 500000000. |
+| `--max-output-bytes <number>` | CSV and JSON output: the most bytes that the tool writes. The default is 4294967296. |
+
+Each `--max-...` limit also takes `none`, for no limit. `--max-column-width` is not a limit of this kind.
 
 Exit codes: 0 done, 1 conversion error, 2 usage error. The command prints the message and the code to standard error, for example `xlsx-tools: error: ... [BAD_CSV]`. It prints no stack trace. When the reader of standard output closes early (`| head`), the command stops and exits with 0.
 
@@ -1638,7 +1678,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `MISSING_PART` | A part that the format needs is not in the file. | Check the file. |
 | | `BAD_XML` | A bad XML or HTML file, a DOCTYPE, an entity declaration, a lone surrogate reference, or a NUL character in SpreadsheetML. Also a file that ends inside a comment, a declaration, a raw text element (`<script>`, `<style>`, `<textarea>`, `<title>`, `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>` or `<noscript>`), a `<plaintext>` element or a quoted attribute value. The HTML input of the writer fails in the same cases. | Check the file. |
 | | `BAD_VALUE` | A value that the format does not allow. Examples: a shared formula without a master before it, a bad `ref`, a bad array range. | Check the file. |
-| | `LIMIT` | A reader limit. See [Limits](#limits). | Set the limit higher, or reject the file. |
+| | `LIMIT` | A reader limit, or `maxOutputBytes` of `xlsxToCsv` and `xlsxToJson`. The message names the option and the value. See [Limits](#limits). | Set the limit higher, or reject the file. |
 | | `UNSUPPORTED` | The file is an XML file that is not SpreadsheetML. The file is only the workbook part (`xl/workbook.xml`) of an `.xlsx` file. The file is an HTML page with no table. The file is the main page of an Excel web page with frames. The file has UTF-32 text, or an encoding that the reader does not read. The message lists the encodings that the reader reads. The file has comma-separated text. The file is Excel 5.0 or 95 (BIFF5), or Excel 2.x to 4.x. `rows()` of a chart sheet or a macro sheet. A cell for a row that the reader already gave from an `.xls` file. | Open the file in Excel and save it as `.xlsx`. For CSV, use `csvToXlsx`. |
 | | `UNKNOWN_SHEET` | The sheet name or index does not exist. The message lists the names. | Use a name from `sheets`. |
 | | `CLOSED` | You used the workbook after `close()`. | Open the workbook again. |
@@ -1678,6 +1718,8 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Writer** | | | |
 | | `SheetRowLimitError` | More rows than the sheet holds. | Start a new sheet with `addSheet` before the limit. For the conversions, set `sheetOverflow: 'newSheet'`. |
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
+| | `WorkbookLimitError` (code `LIMIT`) | More cells than `maxCells`, in `csvToXlsx` or `jsonToXlsx`, or more cells than `maxHtmlCells` from HTML input. | Set the limit higher, or reject the input. |
+| | `TypeError` | `maxTextChars`, `maxCells`, `maxHtmlCells` or `maxOutputBytes` is not a number of 0 or more. | Give a number, or `Infinity`. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
 The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage error).
@@ -1707,6 +1749,10 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Sheet name | 1 to 31 characters, no `[ ] : * ? / \`, unique without regard to case | | `Error` |
 | Conversion row batch to the writer | 256 rows, 65,536 cells, 1,048,576 characters | fixed | |
 | Zip entries in the output | 20,000 | fixed | `ImageError` `TOO_MANY_ENTRIES`, `WorkbookLimitError` |
+| Cells that `csvToXlsx` and `jsonToXlsx` make | 500,000,000 | `maxCells` | `WorkbookLimitError` `LIMIT` |
+| Cells that HTML input makes, also in a template writer | 500,000,000 | `maxHtmlCells` | `WorkbookLimitError` `LIMIT` |
+| **Conversions to CSV and JSON** | | | |
+| Bytes written | 4,294,967,296 | `maxOutputBytes` | `LIMIT` |
 | **Pictures** | | | |
 | One picture | 16 MiB | `maxImageBytes` | Skip, or `IMAGE_TOO_LARGE` |
 | Pictures in a workbook (with skipped pictures) | 100,000 | `maxImages` | `TOO_MANY_IMAGES` |
@@ -1723,8 +1769,8 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Bytes inflated or read | no limit | `maxUncompressedBytes` | `LIMIT` |
 | Bytes of transcoded text (UTF-16 and multi-byte HTML and SpreadsheetML) | The conversion counts the source bytes one time. The pre-pass and each `rows()` call count the UTF-8 bytes that they read from the temporary file. For one open and one full read, the worst case is 7 times the source size. | `maxUncompressedBytes` | `LIMIT` |
 | Temporary UTF-8 file of transcoded text | 3 times the source size, plus 3 bytes. About 1.5 times for Japanese, Chinese and Korean text. | fixed | |
-| Text given out | no limit | `maxTextChars` | `LIMIT` |
-| Cell slots given out | no limit | `maxCells` | `LIMIT` |
+| Text given out | 1,073,741,824 | `maxTextChars` | `LIMIT` |
+| Cell slots given out | 500,000,000 | `maxCells` | `LIMIT` |
 | Rows that `toArray()` collects | 100,000 | `maxRows` of `toArray` (1 to 1,048,576) | `LIMIT`, and the reader closes the source |
 | Shared strings | 256 MiB | `maxSharedStringBytes` | `LIMIT` |
 | Cell styles, number formats | 1,000,000, 65,536 | fixed | `LIMIT` |
@@ -1780,6 +1826,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Table or extension range that lies below the last row after the rows move | 1,048,576 rows | fixed | `LIMIT` |
 | Merged cells in each sheet, with the repeated merges | 1,048,576 | fixed | `WorkbookLimitError` |
 | Rows in the sheet with the areas | 1,048,576 | `maxRows` | `SheetRowLimitError` |
+| Cells that `writeChunk` of a template writer makes | 500,000,000 | `maxHtmlCells` | `WorkbookLimitError` `LIMIT` |
 | **Conversions** | | | |
 | CSV field | 32,767 characters | fixed | `FIELD_TOO_LONG` (also for an unclosed quote) |
 | CSV record | 16,384 fields, 33,554,432 characters | fixed | `TOO_MANY_FIELDS`, `RECORD_TOO_LARGE` |

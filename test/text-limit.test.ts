@@ -38,7 +38,8 @@ for (const [name, build] of [['.xls', hostileXls], ['.xlsx', hostileXlsx]] as co
             return true
         })
         assert.ok(Date.now() - started < FAST_MS)
-        assert.equal(await drain(source, {}), HOSTILE_CELLS)
+        await assert.rejects(drain(source, {}), { code: 'LIMIT', message: /This is the default of maxTextChars/ })
+        assert.equal(await drain(source, { maxTextChars: Infinity }), HOSTILE_CELLS)
     })
 }
 

@@ -13,6 +13,7 @@ import { TsvWorkbookReader } from './tsv-reader'
 import { HtmlWorkbookReader } from './html-reader'
 import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
 import { XlsWorkbookReader } from './xls-reader'
+import { Budget, budgetOf } from './limits'
 import { XlsxReadError } from './xlsx-read-error'
 import { MAX_SHEETS } from './workbook-limits'
 import { ReadStream, readStream } from './read-stream'
@@ -73,14 +74,14 @@ export interface OpenWorkbookOptions {
      * A limit for the total text that the workbook gives out, counted in UTF-16 code units (the `length` of the JavaScript strings).
      * It counts each text cell, from a shared string or from inline text, each time a row gives it out, across all `rows()` calls of the workbook.
      * Text from a shared string that many cells use counts once for each cell. Past the limit, the reader throws an `XlsxReadError` with the code `LIMIT`.
-     * The default is no limit. Set it on a server that reads files from users.
+     * The default is 1,073,741,824 (1 GiB). `Infinity` sets no limit. The default is a last stop: a server that reads files from users sets a lower value.
      */
     maxTextChars?: number
     /**
      * A limit for the cell slots that the workbook gives out. A row hands out one slot for each column up to its last cell,
-     * including the empty cells before it, so one cell in column XFD is 16,384 slots. The reader counts the slots of each row each time
+     * including the empty cells before it, so one cell in column XFD is 16,384 slots. A row without a cell counts as one slot. The reader counts the slots of each row each time
      * a row gives it out, across all `rows()` calls of the workbook, for all formats. Past the limit, the reader throws an `XlsxReadError`
-     * with the code `LIMIT`. The default is no limit. Set it on a server that reads files from users.
+     * with the code `LIMIT`. The default is 500,000,000. `Infinity` sets no limit. The default is a last stop: a server that reads files from users sets a lower value.
      */
     maxCells?: number
     /**
@@ -126,6 +127,7 @@ export type XlsxSource = string | Buffer | Uint8Array | Readable
 
 /** The reader side of a workbook. The public `XlsxWorkbook` wraps it, so each stream has `toArray`. */
 export interface RawWorkbook {
+    cellBudget: Budget | undefined
     /** The file format that the reader found from the first bytes of the file. */
     readonly format: WorkbookFormat
     readonly sheets: readonly SheetInfo[]
@@ -277,6 +279,7 @@ export function validateReadOptions(options: ReadOptions): number {
 }
 
 class WorkbookReader implements RawWorkbook {
+    cellBudget: Budget | undefined
     readonly format = 'xlsx' as const
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
     private sharedStrings: Promise<SharedStringTable | undefined> | undefined
@@ -410,11 +413,11 @@ class WorkbookReader implements RawWorkbook {
                 if (next.done === true) break
                 if (handler.finished) continue
                 scanner.write(decoder.write(next.value))
-                yield* settle(scanner, handler.queue)
+                yield* settle(scanner, handler.queue, this.cellBudget)
             }
             if (handler.finished) return
             scanner.write(decoder.end())
-            yield* settle(scanner, handler.queue)
+            yield* settle(scanner, handler.queue, this.cellBudget)
             if (handler.finished) return
             scanner.end()
             if (!handler.finished) throw new XlsxReadError('BAD_XML', `${part} ends before the end of the sheet data`)
@@ -459,9 +462,9 @@ class WorkbookReader implements RawWorkbook {
     }
 }
 
-async function* settle(scanner: XmlScanner, queue: RowQueue<ReadCellValue>): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
+async function* settle(scanner: XmlScanner, queue: RowQueue<ReadCellValue>, cellBudget: Budget | undefined): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
     for (;;) {
-        yield* yieldQueued(queue)
+        yield* yieldQueued(queue, cellBudget)
         queue.drain()
         if (!scanner.paused) return
         scanner.resume()
@@ -587,20 +590,18 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
     const maxSourceBytes = options.maxSourceBytes
     if (maxSourceBytes !== undefined && (!Number.isFinite(maxSourceBytes) || maxSourceBytes < 0)) throw new TypeError('maxSourceBytes must be a number of bytes, 0 or more')
-    const maxTextChars = options.maxTextChars
-    if (maxTextChars !== undefined && (!Number.isFinite(maxTextChars) || maxTextChars < 0)) throw new TypeError('maxTextChars must be a number of characters, 0 or more')
-    const maxCells = options.maxCells
-    if (maxCells !== undefined && (!Number.isFinite(maxCells) || maxCells < 0)) throw new TypeError('maxCells must be a number of cells, 0 or more')
+    const text = budgetOf(options.maxTextChars, 'maxTextChars')
+    const cells = budgetOf(options.maxCells, 'maxCells')
     let requested: TextEncoding | undefined
     if (options.encoding !== undefined) {
         requested = typeof options.encoding === 'string' ? labelEncoding(options.encoding) : undefined
         if (requested === undefined) throw new TypeError('encoding must be a supported text encoding label')
     }
-    const text: TextBudget | undefined = maxTextChars === undefined ? undefined : { limit: maxTextChars, used: 0 }
     const opened = await openSource(source, maxSourceBytes)
     try {
         const workbook = await openFormat(opened, budget, text, requested)
-        return new StreamingWorkbook(maxCells === undefined ? workbook : new CellLimitedWorkbook(workbook, maxCells))
+        workbook.cellBudget = cells
+        return new StreamingWorkbook(workbook)
     } catch (error) {
         await opened.dispose()
         throw error
@@ -644,56 +645,6 @@ class StreamingWorkbook implements XlsxWorkbook {
     objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): ReadStream<ReadObject>
     objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number } & FormulaReadOptions): ReadStream<ReadObject<ReadCellValue>> {
         return readStream(this.inner.objects(sheet, options))
-    }
-
-    close(): Promise<void> {
-        return this.inner.close()
-    }
-}
-
-class CellLimitedWorkbook implements RawWorkbook {
-    private used = 0
-
-    constructor(private readonly inner: RawWorkbook, private readonly limit: number) {}
-
-    get format(): WorkbookFormat {
-        return this.inner.format
-    }
-
-    get sheets(): readonly SheetInfo[] {
-        return this.inner.sheets
-    }
-
-    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: true }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
-    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: false }): AsyncGenerator<ReadRow, void, undefined>
-    rows(sheet: string | number | undefined, options: ReadOptions & { formulas: boolean }): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined>
-    rows(sheet?: string | number, options?: ReadOptions): AsyncGenerator<ReadRow, void, undefined>
-    async *rows(sheet?: string | number, options?: ReadOptions & FormulaReadOptions): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
-        const rows = this.inner.rows(sheet, options)
-        try {
-            for await (const row of rows) {
-                this.used += row.values.length
-                if (this.used > this.limit) {
-                    throw new XlsxReadError('LIMIT', `The workbook gave more than ${this.limit} cell slots. This is the maxCells limit.`)
-                }
-                yield row
-            }
-        } finally {
-            await rows.return(undefined)
-        }
-    }
-
-    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: true }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
-    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: false }): AsyncGenerator<ReadObject, void, undefined>
-    objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined>
-    objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): AsyncGenerator<ReadObject, void, undefined>
-    async *objects(sheet?: string | number, options: ReadOptions & { headerRow?: number } & FormulaReadOptions = {}): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined> {
-        const keyed = keyedRows(this.rows(sheet, options), options.headerRow)
-        try {
-            for await (const row of keyed) yield objectOf(row.keys, row.values)
-        } finally {
-            await keyed.return(undefined)
-        }
     }
 
     close(): Promise<void> {

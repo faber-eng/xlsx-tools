@@ -10,5 +10,7 @@ Date: 2026-12-23. The owner approved it for all writers. The template writer has
 - **One mounted file.** The rename gives `EBUSY`, and the device number does not always show the mount. The code compares `mnt_id` in `/proc/self/fdinfo` for the old and the temporary file (measured on Linux).
 - **One commit point.** The state changes directly before the rename. An abort before it wins. An abort after it waits and changes nothing.
 - **Old temporary files stay.** The library cannot know if another process uses them.
-- `/proc/...`, `/dev/fd/...` and `/dev/stdout` name a file that is open already. A rename would put the new file beside the open one, so these paths get the bytes directly.
+- **Folders.** `path.join` removes `..` from the text, but the system follows a folder link first. The code puts the name behind the folder without a change.
+- **Links in `/tmp`.** The code walks links by itself, so it needs the rule of `fs.protected_symlinks`. It does not follow a link of a different user in a sticky folder.
+- `/proc/<pid>/fd/<n>`, `/dev/fd/<n>` and `/dev/stdout` name a file that is open already. A rename would put the new file beside the open one, so these paths get the bytes directly.
 - Bun does not let a test replace a function of `fs`. Those tests run on Node.js only.

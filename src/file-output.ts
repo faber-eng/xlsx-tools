@@ -7,11 +7,13 @@ import { ByteSink, WritableSink } from './byte-sink'
 const MAX_LINKS = 40
 const MAX_NAME_ATTEMPTS = 5
 const MAX_QUEUED_BYTES = 64 * 1024
+const MAX_BUFFERS_PER_WRITE = 1024
 const RETRY_MS = 2000
 const RETRY_DELAY_MS = 50
 const STICKY = 0o1000
+const OTHERS_CAN_WRITE = 0o002
 const PERMISSIONS = 0o777
-const OPEN_DESCRIPTOR_PATH = /^\/(?:proc\/|dev\/fd\/|dev\/std(?:in|out|err)$)/
+const OPEN_DESCRIPTOR_PATH = /^\/(?:proc\/(?:self|thread-self|\d+)\/(?:task\/\d+\/)?fd\/\d+|dev\/fd\/\d+|dev\/std(?:in|out|err))$/
 const SYNC_NOT_SUPPORTED = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'])
 const FILE_IN_USE = new Set(['EPERM', 'EACCES', 'EBUSY'])
 const STREAM_ADVICE = 'To write directly into the file, pass fs.createWriteStream(path) as the output. A failed export then destroys the old file.'
@@ -67,9 +69,27 @@ function statIfPresent(file: string): fs.Stats | undefined {
     }
 }
 
+/** `path.join` removes `..` from the text. The system follows a folder link first, so it can reach a different folder. */
+function inFolderOf(file: string, name: string): string {
+    const folder = path.dirname(file)
+    return folder.endsWith(path.sep) ? folder + name : folder + path.sep + name
+}
+
+/** Linux refuses such a link in its own walk (`fs.protected_symlinks`). This walk needs the same rule, or another user can send a root job to a different file. */
+function assertTrustedLink(link: string, owner: number): void {
+    const userId = process.geteuid?.()
+    if (userId === undefined || userId === owner) return
+    const folder = fs.statSync(path.dirname(link))
+    if ((folder.mode & STICKY) === 0 || (folder.mode & OTHERS_CAN_WRITE) === 0 || folder.uid === owner) return
+    throw outputError('EACCES', link, `The library does not follow the link ${link}. It belongs to a different user, and each user can make links in its folder.`)
+}
+
 function linkTarget(file: string): string | undefined {
     try {
-        return fs.lstatSync(file).isSymbolicLink() ? fs.readlinkSync(file) : undefined
+        const stat = fs.lstatSync(file)
+        if (!stat.isSymbolicLink()) return undefined
+        assertTrustedLink(file, stat.uid)
+        return fs.readlinkSync(file)
     } catch (error) {
         if (codeOf(error) === 'ENOENT') return undefined
         throw error
@@ -87,7 +107,7 @@ function findTarget(output: string): Target {
         if (OPEN_DESCRIPTOR_PATH.test(file)) return { file: output, old, direct: true }
         const link = linkTarget(file)
         if (link === undefined) return { file, old, direct: false }
-        file = path.isAbsolute(link) ? link : `${path.dirname(file)}${path.sep}${link}`
+        file = path.isAbsolute(link) ? link : inFolderOf(file, link)
     }
     throw outputError('ELOOP', output, `The output has too many symbolic links: ${output}`)
 }
@@ -115,9 +135,8 @@ function assertCanReplace(target: Target, output: string): void {
 }
 
 function createTemporaryFile(target: Target, output: string): { file: string, descriptor: number } {
-    const folder = path.dirname(target.file)
     for (let attempt = 1; ; attempt++) {
-        const file = path.join(folder, `.xlsx-tools-${randomBytes(8).toString('hex')}.tmp`)
+        const file = inFolderOf(target.file, `.xlsx-tools-${randomBytes(8).toString('hex')}.tmp`)
         try {
             return { file, descriptor: fs.openSync(file, 'wx', target.old === undefined ? 0o666 : 0o600) }
         } catch (error) {
@@ -264,8 +283,7 @@ class ReplacingFileSink implements ByteSink {
             for (const wake of waiters) wake()
             return
         }
-        const batch = this.queue
-        this.queue = []
+        const batch = this.queue.splice(0, MAX_BUFFERS_PER_WRITE)
         this.writing = true
         writeAll(this.descriptor as number, batch, error => {
             this.writing = false

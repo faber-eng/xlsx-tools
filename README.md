@@ -1564,15 +1564,19 @@ With a path, the writer makes a temporary file in the folder of the output. At t
 - **Windows.** When another program has the old file open, the writer tries for 2 seconds. Then `end()` fails, and the old file stays.
 - **Links.** A symbolic link stays, and the file behind it is new. The other name of a hard link keeps the old bytes.
 - **Files that stay.** When somebody stops the process (`process.exit()`, Ctrl+C, a kill), a temporary file stays in the folder. Its name is `.xlsx-tools-<16 hex characters>.tmp`. The library does not remove old ones, because another process can own them. Call `abort()` in your handler for Ctrl+C.
+- **Programs that watch the folder.** They see the temporary file and then a rename. They do not see a file that grows.
+- **Power failure.** After a power failure, the old file can still be at the path, also when `end()` reported success.
+- **Extended attributes.** The new file does not keep them.
 
-The first write fails, and changes nothing, in these cases. Use a stream as above, or use a different folder:
+The first write fails, and changes nothing, in these cases:
 
-| Case | Code |
-|---|---|
-| The user cannot make a file in the folder of the output | `EACCES` or `EPERM` |
-| The output is one file that a container mounts. Mount its folder. | `EBUSY` |
-| The folder has the sticky bit (such as `/tmp`), and the file belongs to a different user | `EPERM` |
-| The old file is read-only | `EACCES` or `EPERM` |
+| Case | Code | What to do |
+|---|---|---|
+| The user cannot make a file in the folder of the output | `EACCES` or `EPERM` | Use a different folder, or a stream. |
+| The output is one file that a container mounts | `EBUSY` | Mount its folder, or use a stream. |
+| The folder has the sticky bit (such as `/tmp`), and the file belongs to a different user | `EPERM` | Use a different folder, or a stream. |
+| The old file is read-only | `EACCES` or `EPERM` | Change its mode, or use a different file. |
+| The output is a link of a different user in a folder such as `/tmp` | `EACCES` | Use the path of the file. |
 
 A device or a pipe, such as `/dev/null`, gets the bytes directly.
 

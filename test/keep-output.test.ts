@@ -473,6 +473,115 @@ test('links: the link stays, and the file behind it is new', onPosix, async () =
     assert.throws(() => openFileOutput(path.join(outside, 'loop-a')), { code: 'ELOOP' })
 })
 
+test('a folder link with ".." after it: the temporary file is in the folder that the system uses', onPosix, async () => {
+    const root = newFolder()
+    fs.mkdirSync(path.join(root, 'releases', '5'), { recursive: true })
+    fs.mkdirSync(path.join(root, 'releases', 'shared'))
+    fs.symlinkSync('releases/5', path.join(root, 'current'))
+    fs.symlinkSync('../shared/report.xlsx', path.join(root, 'releases', '5', 'report.xlsx'))
+    const shared = path.join(root, 'releases', 'shared')
+    for (const output of [`${root}/current/report.xlsx`, `${root}/current/../shared/report.xlsx`]) {
+        for (const old of [true, false]) {
+            const target = path.join(shared, 'report.xlsx')
+            if (old) fs.writeFileSync(target, 'old')
+            else fs.rmSync(target, { force: true })
+            const sink = openFileOutput(output)
+            assert.equal(fs.readdirSync(shared).filter(name => TEMPORARY_NAME.test(name)).length, 1, output)
+            sink.write(Buffer.from('new'))
+            await sink.close()
+            assert.equal(fs.readFileSync(target, 'utf8'), 'new')
+            assert.deepEqual(fs.readdirSync(shared), ['report.xlsx'])
+        }
+    }
+    assert.deepEqual(fs.readdirSync(root).sort(), ['current', 'releases'])
+    assert.ok(fs.lstatSync(path.join(root, 'releases', '5', 'report.xlsx')).isSymbolicLink())
+})
+
+test('a link of a different user in a sticky folder is not followed', withPatchOnPosix, async () => {
+    const { folder, target } = oldReport()
+    const shared = newFolder()
+    const link = path.join(shared, 'link.xlsx')
+    fs.symlinkSync(target, link)
+    const lstatSync = realFs.lstatSync
+    const otherOwner: Patch = { on: realFs, name: 'lstatSync', value: (file: string) => Object.assign(lstatSync(file), { uid: 4242 }) }
+    fs.chmodSync(shared, 0o1777)
+    await patched([otherOwner], () => {
+        assert.throws(() => openFileOutput(link), (error: NodeJS.ErrnoException) => error.code === 'EACCES' && error.path === link)
+    })
+    assertOldFileAlone(folder, target)
+    fs.chmodSync(shared, 0o755)
+    await patched([otherOwner], () => writeAndClose(link, 'first'))
+    fs.chmodSync(shared, 0o1777)
+    await writeAndClose(link, 'second')
+    assert.equal(fs.readFileSync(target, 'utf8'), 'second')
+})
+
+test('a normal file behind /proc/self/cwd is not an open descriptor: a failure keeps the old file', { skip: process.platform === 'linux' ? false : 'Linux only' }, async () => {
+    const { folder, target } = oldReport()
+    const sink = openFileOutput(`/proc/self/cwd/${path.relative(process.cwd(), target)}`)
+    sink.write(Buffer.from('new'))
+    await sink.abort()
+    assertOldFileAlone(folder, target)
+})
+
+test('flushed() waits while more than 64 KB are in the queue, and reports a failed write', withPatch, async () => {
+    const { folder, target } = oldReport()
+    const writev = realFs.writev as (...values: unknown[]) => void
+    let release = () => {}
+    const held = (...values: unknown[]) => { release = () => writev(...values) }
+    await patched([{ on: realFs, name: 'writev', value: held }], async () => {
+        const sink = openFileOutput(target)
+        sink.write(Buffer.alloc(100 * 1024))
+        let settled = false
+        const waiting = sink.flushed().then(() => { settled = true })
+        await new Promise(resolve => setTimeout(resolve, 50))
+        assert.equal(settled, false)
+        release()
+        await waiting
+        await sink.abort()
+    })
+    await patched([{ on: realFs, name: 'writev', value: (...values: unknown[]) => setImmediate(values[2] as (error: Error) => void, failWith('ENOSPC')) }], async () => {
+        const sink = openFileOutput(target)
+        sink.write(Buffer.alloc(100 * 1024))
+        await assert.rejects(sink.flushed(), { code: 'ENOSPC' })
+        await sink.abort()
+    })
+    assertOldFileAlone(folder, target)
+})
+
+test('each descriptor is closed after the end, an abort and a failed start', withPatch, async () => {
+    const { target } = oldReport()
+    const openSync = realFs.openSync
+    const opened: number[] = []
+    const record: Patch = { on: realFs, name: 'openSync', value: (file: string, flags: string | number, mode?: number) => { const descriptor = openSync(file, flags, mode); opened.push(descriptor); return descriptor } }
+    const assertClosed = (count: number) => {
+        assert.equal(opened.length, count)
+        for (const descriptor of opened.splice(0)) assert.throws(() => fs.fstatSync(descriptor), { code: 'EBADF' })
+    }
+    await patched([record], () => writeAndClose(target))
+    assertClosed(2)
+    await patched([record], async () => { const sink = openFileOutput(target); sink.write(Buffer.from('x')); await sink.abort() })
+    assertClosed(2)
+    if (isWindows) return
+    const wide: Patch[] = [{ on: realFs, name: 'fchmodSync', value: throwing('EPERM') }, { on: realFs, name: 'fstatSync', value: (descriptor: number) => Object.assign(fstatSync(descriptor), { mode: 0o100777 }) }]
+    const fstatSync = realFs.fstatSync
+    await patched([record, ...wide], () => assert.throws(() => openFileOutput(target), { code: 'EPERM' }))
+    assertClosed(2)
+})
+
+test('many small chunks arrive complete', async () => {
+    const { target } = oldReport()
+    const sink = openFileOutput(target)
+    const expected: Buffer[] = []
+    for (let index = 0; index < 5000; index++) {
+        const chunk = Buffer.from(`${index},`)
+        expected.push(chunk)
+        sink.write(chunk)
+    }
+    await sink.close()
+    assert.ok(fs.readFileSync(target).equals(Buffer.concat(expected)))
+})
+
 test('a hard link: the other name keeps the old bytes', async () => {
     const { folder, target } = oldReport()
     const other = path.join(folder, 'other.xlsx')

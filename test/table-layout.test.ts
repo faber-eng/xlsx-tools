@@ -1,6 +1,5 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import * as cheerio from 'cheerio'
 import { BufferSink } from '../src/byte-sink'
 import { parseCellStyle, parseColor } from '../src/css-style'
 import { parseHtmlRows } from '../src/html-rows'
@@ -40,8 +39,7 @@ function layOut(rowBatches: RowInput[][]): RecordingTarget {
 }
 
 function rowHtmlList(html: string): string[] {
-    const $ = cheerio.load(html)
-    return $('tr').toArray().map(row => $.html(row))
+    return html.match(/<tr[\s>][\s\S]*?<\/tr>/g) ?? []
 }
 
 function chunk<T>(items: T[], sizes: () => number): T[][] {

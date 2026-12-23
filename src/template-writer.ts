@@ -1,5 +1,6 @@
 import { Writable } from 'stream'
-import { ByteSink, FileStreamSink, WritableSink } from './byte-sink'
+import { ByteSink, WritableSink } from './byte-sink'
+import { mentionLeftover, openFileOutput } from './file-output'
 import { CellTypingOptions } from './cell-values'
 import { CompiledFormula, compileFormula, shiftFormula } from './formula-references'
 import { parseHtmlRows } from './html-rows'
@@ -47,7 +48,7 @@ export interface TemplateWriterOptions extends CellTypingOptions {
     /**
      * A limit for the cells that the writer makes from HTML input (`writeChunk`), with the cells that `colspan`, `rowspan` and the
      * padding add, over all areas and sheets. It does not count the rows of `writeRows` and `writeObjects`.
-     * Past the limit, the writer throws a `WorkbookLimitError` with the code `LIMIT` and removes the output. The default is 500,000,000. `Infinity` sets no limit.
+     * Past the limit, the writer throws a `WorkbookLimitError` with the code `LIMIT`, and an existing output file does not change. The default is 500,000,000. `Infinity` sets no limit.
      */
     maxHtmlCells?: number
     /** A function that receives progress messages. */
@@ -668,7 +669,7 @@ class FillWriter implements TemplateWriter {
             try {
                 return await operation()
             } catch (error) {
-                await this.abort(error as Error).catch(() => {})
+                await this.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
                 throw error
             }
         })
@@ -703,7 +704,7 @@ class FillWriter implements TemplateWriter {
         if (this.state !== 'open') throw this.closedError()
         this.plan = plan
         this.template.assertNotTemplateFile(this.target)
-        const sink = typeof this.target === 'string' ? new FileStreamSink(this.target) : new WritableSink(this.target)
+        const sink = typeof this.target === 'string' ? openFileOutput(this.target) : new WritableSink(this.target)
         this.startedOutput = new TemplateOutput(sink, this.options.backgroundCompression === true)
         this.styles = new StyleDeriver(plan)
         this.archive = plan.archive.withInflateBudget(plan.maxUncompressedBytes)

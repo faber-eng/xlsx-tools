@@ -1529,12 +1529,12 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `areas` | The areas that the markers decide, as `{ name, sheet, row, firstColumn, lastColumn, keys }`. It is empty when the areas depend on `values`. |
 | `area` | The first item of `areas`, or `undefined`. |
 | `markers` | A copy of the list of the `{{key}}` cells, as `{ key, area, sheet, cell }`. |
-| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. It throws `CLOSED` after `template.close()`, a `TypeError` for a `maxRows` that is not a whole number of 1 or more, and `LIMIT` for more than 64 areas. The library opens the output file at the first write, when the plan of the areas is ready. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis of the template) leaves an existing file untouched. An error after the output opened (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or any write error) removes the output file, also a file that existed before. |
-| `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED` and removes its output. After `close()`, `createWriter` throws `CLOSED`. |
+| `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. It throws `CLOSED` after `template.close()`, a `TypeError` for a `maxRows` that is not a whole number of 1 or more, and `LIMIT` for more than 64 areas. The library opens the output file at the first write, when the plan of the areas is ready. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis of the template) leaves an existing file untouched. Each later error (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or any write error) also keeps an existing file. See [The output file of a template](#the-output-file-of-a-template). |
+| `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED`, and an existing output file does not change. After `close()`, `createWriter` throws `CLOSED`. |
 
 The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers`, `dateTimeZone` (`'local'` by default) and `maxHtmlCells`.
 
-`maxHtmlCells` (default 500,000,000) is the limit for the cells that the writer makes from HTML input (`writeChunk`), over all areas and sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT` and removes the output. `Infinity` sets no limit.
+`maxHtmlCells` (default 500,000,000) is the limit for the cells that the writer makes from HTML input (`writeChunk`), over all areas and sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT`, and an existing output file does not change. `Infinity` sets no limit.
 
 **`TemplateWriter`**
 
@@ -1546,12 +1546,35 @@ The options of `createWriter` are `values` (the single values, by key), `maxRows
 | `area(name)` | Gives an object with `writeRows`, `writeObjects` and `writeChunk` for one area. It throws `NO_AREA` for an unknown name. |
 | `areaNames` | The names of the areas, in the order of the sheets. |
 | `end()` | Completes the file. Gives `{ rows, sheet, firstRow, lastRow, movedRows, areas }`. The first four fields describe the first area. `areas` has `{ name, sheet, rows, firstRow, lastRow }` for each area. `movedRows` is the number of rows that moved down. |
-| `abort(error?)` | Stops the fill, and removes the output file. |
+| `abort(error?)` | Stops the fill. An existing output file does not change. When `end()` already replaces the file, `abort` waits for the result and does not change it. |
 | `rowCount`, `remainingRows` | The rows of the sheet up to the last row that you wrote, and the rows that the sheet can still hold. Before the first write, they use the template when the library already knows the areas (`openTemplate` finds them when the markers decide). Else `remainingRows` is `maxRows`, and it is exact after the first write. |
 
 The output cannot be the template file. `createWriter` then throws `XlsxReadError` with the code `IO` and does not change the template.
 
-If a call fails, the writer aborts and removes the output file. After `end()` or `abort()`, the write methods and `end()` fail with `CLOSED`. `abort()` after `end()` does nothing, and `area(name)` still gives an area writer, but its write methods fail with `CLOSED`.
+If a call fails, the writer aborts, and an existing output file does not change. After `end()` or `abort()`, the write methods and `end()` fail with `CLOSED`. `abort()` after `end()` does nothing, and `area(name)` still gives an area writer, but its write methods fail with `CLOSED`.
+
+#### The output file of a template
+
+**Private reports: read this first.** The new file can give more people access than the old file. Access lists are the cause. On Windows, the new file gets the access list of the folder, not the list of the old file. On Linux, the library does not see access lists. The new file gets the mode of the old file, and it can get the default list of the folder. If you limit who can read the report, limit the folder. Or write directly into the old file with a stream: `template.createWriter(fs.createWriteStream(path))`. A failed fill then destroys the old file.
+
+With a path, the writer makes a temporary file in the folder of the output. At the end it renames this file over the output. Thus a failed fill keeps the old file, and a half file is never at the path.
+
+- **Disk space.** The old and the new file exist at the same time.
+- **Mode and owner (Linux and macOS).** The new file gets the mode, the group and the owner of the old file. Only root can keep the owner of a different user. When the group or the owner cannot stay, the writer makes the mode smaller, so nobody gets more access from the mode.
+- **Windows.** When another program has the old file open, the writer tries for 2 seconds. Then `end()` fails, and the old file stays.
+- **Links.** A symbolic link stays, and the file behind it is new. The other name of a hard link keeps the old bytes.
+- **Files that stay.** When somebody stops the process (`process.exit()`, Ctrl+C, a kill), a temporary file stays in the folder. Its name is `.xlsx-tools-<16 hex characters>.tmp`. The library does not remove old ones, because another process can own them. Call `abort()` in your handler for Ctrl+C.
+
+The first write fails, and changes nothing, in these cases. Use a stream as above, or use a different folder:
+
+| Case | Code |
+|---|---|
+| The user cannot make a file in the folder of the output | `EACCES` or `EPERM` |
+| The output is one file that a container mounts. Mount its folder. | `EBUSY` |
+| The folder has the sticky bit (such as `/tmp`), and the file belongs to a different user | `EPERM` |
+| The old file is read-only | `EACCES` or `EPERM` |
+
+A device or a pipe, such as `/dev/null`, gets the bytes directly.
 
 **`TemplateError`** is a class with a `code`. See [Errors](#errors).
 

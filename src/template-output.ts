@@ -1,4 +1,5 @@
 import { ByteSink } from './byte-sink'
+import { mentionLeftover } from './file-output'
 import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
 import { MAX_ZIP32_BYTES } from './workbook-limits'
 import { RawZipEntry, ZipWriter, copyRawEntry, utf8Bytes } from './zip-writer'
@@ -128,7 +129,7 @@ export class TemplateOutput {
             await this.closeRawReader()
             await this.sink.close()
         } catch (error) {
-            await this.abort(error as Error).catch(() => {})
+            await this.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
             throw error
         }
         this.finished = true

@@ -7,6 +7,7 @@ import * as path from 'path'
 export function absolutePath(file: string): string {
     if (file === '') return file
     if (process.platform !== 'win32') return path.isAbsolute(file) ? file : `${process.cwd()}/${file}`
+    if (file.startsWith('\\\\.\\')) return file
     const resolved = path.resolve(file)
     return /[\\/]$/.test(file) && !/[\\/]$/.test(resolved) ? resolved + path.sep : resolved
 }

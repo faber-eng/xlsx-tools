@@ -83,11 +83,11 @@ test('maxHtmlCells of a template writer does not count writeRows and writeObject
     })
 })
 
-test('a template writer that stops at maxHtmlCells removes the output', async () => {
+test('a template writer that stops at maxHtmlCells keeps the old file and destroys the stream', async () => {
     const file = temporaryPath('filled.xlsx')
     fs.writeFileSync(file, 'old')
     await assert.rejects(fill({ maxHtmlCells: 1 }, file), { code: 'LIMIT' })
-    assert.equal(fs.existsSync(file), false)
+    assert.equal(fs.readFileSync(file, 'utf8'), 'old')
     const sink = new CollectingWritable()
     await assert.rejects(fill({ maxHtmlCells: 1 }, sink), { code: 'LIMIT' })
     assert.equal(sink.destroyed, true)

@@ -82,18 +82,23 @@ test('an abort during the raw copy of the parts destroys the output, closes the 
     assert.deepEqual(fs.readdirSync(temporaryFolder), [])
 })
 
-test('an abort during the raw copy with a template from a stream and an output file removes the file and every temporary file', async () => {
+test('an abort during the raw copy with a template from a stream and an output file keeps the old file and removes every temporary file', async () => {
     const source = hostileFile('parts', rawCopyParts)
     const template = await openTemplate(fs.createReadStream(source))
-    const target = path.join(workFolder, 'copy-abort.xlsx')
+    const folder = path.join(workFolder, 'copy-abort')
+    fs.mkdirSync(folder)
+    const target = path.join(folder, 'report.xlsx')
+    fs.writeFileSync(target, 'old')
+    const copiedBytes = () => fs.readdirSync(folder).filter(name => name.endsWith('.tmp')).reduce((total, name) => total + fs.statSync(path.join(folder, name)).size, 0)
     const writer = template.createWriter(target)
     const pending = writer.writeObjects(ROWS).then(() => 'finished', error => error as Error)
-    for (let attempt = 0; attempt < 2000 && !(fs.existsSync(target) && fs.statSync(target).size > 20000); attempt++) await new Promise(resolve => setImmediate(resolve))
-    assert.ok(fs.existsSync(target), 'the copy did not start')
+    for (let attempt = 0; attempt < 2000 && copiedBytes() <= 20000; attempt++) await new Promise(resolve => setImmediate(resolve))
+    assert.ok(copiedBytes() > 20000, 'the copy did not start')
     await writer.abort(new Error('stop the file'))
     const outcome = await pending
     assert.ok(outcome instanceof Error, 'the write finished before the abort')
-    assert.equal(fs.existsSync(target), false)
+    assert.deepEqual(fs.readdirSync(folder), ['report.xlsx'])
+    assert.equal(fs.readFileSync(target, 'utf8'), 'old')
     await settled(template)
     assert.equal(openStreams(template), 0)
     await assertUsable(template, ROWS)

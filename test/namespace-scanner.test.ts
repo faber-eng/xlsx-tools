@@ -255,3 +255,39 @@ test('the skip and the full parser find the same end of an element, for each blo
     }
     assert.ok(accepted > 3000, `only ${accepted} files are valid`)
 })
+
+test('pauses and names that are not ASCII give the same events in a latin1 view', () => {
+    const xml = `<größe:日本 xmlns:größe="${TABLE}" größe:ñ="é&amp;ü" n="日"><größe:x>skipped é</größe:x>text é<größe:y/></größe:日本>`
+    const view = Buffer.from(xml).toString('latin1')
+    const decode = (text: string): string => Buffer.from(text, 'latin1').toString('utf8')
+    const expected = scan(xml, new Recorder('x')).events
+    assert.equal(expected.length, 7)
+    for (const size of [1, 3, 11, view.length]) {
+        const recorder = new Recorder('x')
+        const handler: NamespaceHandler = {
+            wantsText: true,
+            pauseRequested: false,
+            open(name, attributes) {
+                for (let index = 0; index < attributes.count; index++) attributes.names[index] = decode(attributes.names[index])
+                recorder.open(decode(name), attributes)
+                handler.pauseRequested = true
+            },
+            text(text) { recorder.text(text); handler.pauseRequested = true },
+            close(name) { recorder.close(decode(name)); handler.pauseRequested = true }
+        }
+        const scanner = new NamespaceScanner(handler, 'content.xml', { namespaces: NAMESPACES, rawDecoder: decode })
+        recorder.scanner = scanner
+        let pauses = 0
+        for (let index = 0; index < view.length; index += size) {
+            scanner.write(view.substring(index, index + size))
+            while (scanner.paused) {
+                pauses++
+                handler.pauseRequested = false
+                scanner.resume()
+            }
+        }
+        scanner.end()
+        assert.ok(pauses >= 5)
+        assert.deepEqual(recorder.events, expected)
+    }
+})

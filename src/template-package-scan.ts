@@ -182,7 +182,7 @@ export class StylesScan implements XmlHandler {
             let element = `<${name}`
             for (let position = 0; position < attributes.count; position++) element += ` ${attributes.names[position]}="${escapeAttribute(attributes.values[position])}"`
             element += '/>'
-            this.current.children += element
+            this.current.children += ownText(element)
             this.rawChars += element.length
         }
         if (this.rawChars > MAX_RAW_XF_CHARS) throw new XlsxReadError('LIMIT', `The cell styles of the area row have more than ${MAX_RAW_XF_CHARS} characters`)

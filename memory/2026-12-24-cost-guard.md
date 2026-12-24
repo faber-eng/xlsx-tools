@@ -16,7 +16,7 @@ What to do with a result:
 
 Known limits:
 
-- In the proof, the added cost was in the interval in 39 of 48 cases (81%). This is below the target of 85%. The interval did not include the noise of the reference runs. Each round now has its own reference run.
+- In the proof, the added cost was in the interval in 39 of 48 cases (81%). This is below the target of 85%. The interval did not include the noise of the reference runs. The plan is one reference run in each round.
 - The interval can be wrong by approximately 0.7 points more than it says. The probable cause is that the added work also changes what V8 optimizes. This is not proved.
 
 Results of 0.30.1 against 0.29.1:

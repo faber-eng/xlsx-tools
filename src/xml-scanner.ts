@@ -4,6 +4,7 @@ import { XlsxReadError } from './xlsx-read-error'
 export const MAX_XML_TOKEN_CHARS = 1048576
 export const MAX_XML_DEPTH = 256
 const MAX_ATTRIBUTES = 1024
+const REUSED_ATTRIBUTE_SLOTS = 16
 /** The most namespace declarations that all open elements together can have. Excel files have fewer than 50. */
 export const MAX_NAMESPACE_BINDINGS = 1024
 /** The most characters of the prefixes and addresses of these declarations together. */
@@ -21,6 +22,16 @@ export class XmlAttributes {
     readonly values: string[] = []
     readonly prefixed: boolean[] = []
     count = 0
+
+    /** The slots of an element with many attributes would keep the text of that element while later elements have fewer attributes. */
+    reset(): void {
+        if (this.count > REUSED_ATTRIBUTE_SLOTS) {
+            this.names.length = REUSED_ATTRIBUTE_SLOTS
+            this.values.length = REUSED_ATTRIBUTE_SLOTS
+            this.prefixed.length = REUSED_ATTRIBUTE_SLOTS
+        }
+        this.count = 0
+    }
 
     /** Names are local names. An attribute without a prefix wins over a prefixed one with the same local name, as in `r:id` and `id`. */
     get(name: string): string | undefined {
@@ -517,7 +528,7 @@ export class XmlScanner {
             this.tag = qualified
         }
         const attributes = this.attributes
-        attributes.count = 0
+        attributes.reset()
         for (;;) {
             while (index < length && isSpace(buffer.charCodeAt(index))) index++
             if (index >= length) return -1

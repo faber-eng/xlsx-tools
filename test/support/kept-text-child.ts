@@ -1,4 +1,5 @@
 import * as zlib from 'zlib'
+import { Writable } from 'stream'
 import { openTemplate, openWorkbook } from '../../index'
 
 const ITEMS = 1200
@@ -120,7 +121,19 @@ const oneRow = '<Worksheet ss:Name="a"><Table><Row>'
 const oneRowEnd = '</Row></Table></Worksheet>'
 const numberCell = '<Cell><Data ss:Type="Number">1</Data></Cell>'
 
-type Kind = 'open' | 'row' | 'formulas' | 'objects' | 'template'
+/** Each element has one attribute less than the element before it, and its tag is close to the longest token. */
+function* fallingAttributes(): Iterable<string> {
+    const wide = ' '.repeat(900000)
+    yield `<worksheet xmlns="${MAIN}">`
+    for (let count = 120; count > 0; count--) {
+        let tag = '<ext'
+        for (let index = 0; index < count; index++) tag += ` a${index}="attribute value ${1000 + index}"`
+        yield tag + wide + '></ext>'
+    }
+    yield `<sheetData><row r="1">${inline('value')}</row></sheetData></worksheet>`
+}
+
+type Kind = 'open' | 'row' | 'formulas' | 'objects' | 'template' | 'fill'
 
 const cases: Record<string, [Kind, () => Promise<Buffer>]> = {
     'xlsx sheet names': ['open', () => workbook({
@@ -136,6 +149,7 @@ const cases: Record<string, [Kind, () => Promise<Buffer>]> = {
     'xlsx one inline string of many pieces': ['row', () => sheet('<c t="inlineStr"><is>', index => `<r><t>${text(index)}</t></r>`, '</is></c>')],
     'xlsx cells that later cells replace': ['row', () => sheet('', index => inline('a text that goes away', ' r="A1"').repeat(70) + inline(text(index), ` r="${columnOf(index + 1)}1"`))],
     'xlsx formulas': ['formulas', () => sheet('', index => `<c><f>SUM(Z100000:Z${200000 + index})</f><v>1</v></c>`)],
+    'xlsx elements with fewer and fewer attributes': ['row', () => workbook({ 'xl/worksheets/sheet1.xml': fallingAttributes() })],
     'xlsx object keys': ['objects', () => workbook({
         'xl/worksheets/sheet1.xml': spread(`${sheetStart}<row r="1">`, index => inline(text(index)), `</row><row r="2">${inline('value')}</row>${sheetEnd}`)
     })],
@@ -143,11 +157,20 @@ const cases: Record<string, [Kind, () => Promise<Buffer>]> = {
     'SpreadsheetML styles': ['open', () => excel2003('<Styles>', index => `<Style ss:ID="style-with-long-id-${index}" ss:Parent="parent-with-long-id-${index}"><NumberFormat ss:Format="Short Date"/></Style>`, `</Styles>${oneRow}${numberCell}${oneRowEnd}`)],
     'SpreadsheetML cells': ['row', () => excel2003(oneRow, index => `<Cell><Data ss:Type="String">${text(index)}</Data></Cell>`, oneRowEnd)],
     'SpreadsheetML one cell of many pieces': ['row', () => excel2003(`${oneRow}<Cell><Data ss:Type="String">`, text, `</Data></Cell>${oneRowEnd}`, `<!--${PADDING}-->`)],
+    'HTML style classes': ['row', () => plain(spread('<html><head>', index => `<style>.a-long-class-name-${index}{mso-number-format:"yyyy\\-mm\\-dd"}</style>`, '</head><body><table><tr><td>1</td></tr></table></body></html>'))],
     'HTML cells': ['row', () => plain(spread('<html><body><table><tr>', index => `<td>${text(index)}</td>`, '</tr></table></body></html>'))],
     'HTML one cell of many pieces': ['row', () => plain(spread('<html><body><table><tr><td>', index => `<b>a-long-word-without-spaces-${index}</b>`, '</td></tr></table></body></html>'))],
     'template content types': ['template', () => workbook({
         'xl/worksheets/sheet1.xml': `${sheetStart}<row r="1">${inline('{{key}}')}</row>${sheetEnd}`,
         '[Content_Types].xml': spread(typesStart, index => `<Override PartName="/xl/lowercase/part${index}.xml" ContentType="application/x-lowercase-type-${index}"/>`, '</Types>')
+    })],
+    'template cell styles': ['template', () => workbook({
+        'xl/worksheets/sheet1.xml': `${sheetStart}<row r="1">${inline('{{key}}')}</row>${sheetEnd}`,
+        'xl/styles.xml': spread(`<styleSheet xmlns="${MAIN}"><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0">`, index => `<alignment horizontal="a long value ${index}"/>`, '</xf></cellXfs></styleSheet>')
+    })],
+    'template shared formulas': ['template', () => sheet(inline('{{key}}'), index => `<c><f t="shared" si="${index}" ref="A1">SUM(1,2,3,4,${200000 + index})</f><v>1</v></c>`)],
+    'template fill that drops most of the text': ['fill', () => workbook({
+        'xl/worksheets/sheet1.xml': spread(`${sheetStart}<row r="1">${inline('{{key}}')}</row><row r="2">`, index => `<c t="str"><f>SUM(1,2,3,4,${200000 + index})</f><v>${PADDING}</v></c>`, `</row>${sheetEnd}`, '')
     })],
     'template markers': ['template', () => sheet('', index => inline(`{{a_long_key_name_${index}}}`))],
     'template cells': ['template', () => sheet(inline('{{key}}'), index => inline(text(index)))],
@@ -164,6 +187,13 @@ function keptMegabytes(): number {
 
 async function read(kind: Kind, file: Buffer): Promise<unknown> {
     if (kind === 'template') return openTemplate(file)
+    if (kind === 'fill') {
+        const template = await openTemplate(file, { maxUncompressedBytes: 1073741824 })
+        const writer = template.createWriter(new Writable({ write(_chunk, _encoding, done) { done() } }))
+        await writer.writeObjects([{ key: 'a' }, { key: 'b' }])
+        await writer.end()
+        return template
+    }
     const opened = await openWorkbook(file)
     if (kind === 'open') return opened
     const rows = kind === 'objects' ? opened.objects(0) : opened.rows(0, { formulas: kind === 'formulas' } as { formulas: false })

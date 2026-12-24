@@ -118,7 +118,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 5. **Fix wrong behavior.** Do not keep a bug to match an old version. Record the change in `test/support/golden.ts` (`fixedDefects`) and in `CHANGELOG.md`.
 6. **Keep the public API compatible.** Do not change the signature of an exported function in a minor version.
 7. **No runtime dependencies.** Do not add a package to `dependencies`. `fflate` is a `devDependency` for the tests only.
-8. **Small costs must not add up.** Before a release that changes code in `src/`, run the cost guard one time. It compares the release with 0.29.1. Find the cause of each FAIL before the release. Do not move the base. See `memory/2026-12-24-cost-guard.md`.
+8. **Small costs must not add up.** Before a release that changes code in `src/`, run the cost guard one time. A security fix can go first. Then run the guard directly after the release. It compares the release with 0.29.1. Find the cause of each FAIL before the release. Do not move the base. See `memory/2026-12-24-cost-guard.md`.
 
 ## Tests
 

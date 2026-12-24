@@ -2,7 +2,7 @@ import { StringDecoder } from 'string_decoder'
 import { StrictUtf8Decoder } from './strict-utf8'
 import { escapeXml } from './xml'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlScanner } from './xml-scanner'
-import { appendText } from './own-text'
+import { appendText, ownText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const XML_OUTPUT_BUFFER_CHARS = 65536
@@ -88,8 +88,8 @@ export class XmlTagEdit {
         const tag = this.rawTag()
         const { spans, closeAt } = attributeSpans(tag)
         const span = findSpan(spans, name, false)
-        if (span === undefined) return { prefix: `${tag.substring(0, closeAt)} ${name}="`, suffix: '"' + tag.substring(closeAt) }
-        return { prefix: tag.substring(0, span.valueStart), suffix: tag.substring(span.valueEnd) }
+        if (span === undefined) return { prefix: ownText(`${tag.substring(0, closeAt)} ${name}="`), suffix: ownText('"' + tag.substring(closeAt)) }
+        return { prefix: ownText(tag.substring(0, span.valueStart)), suffix: ownText(tag.substring(span.valueEnd)) }
     }
 
     /**
@@ -372,6 +372,8 @@ export class XmlRewriter {
         this.window += block
         this.scanner.write(block)
         this.settle()
+        // The output can wait for many blocks when the handler drops most of the text.
+        if (this.output.length < XML_OUTPUT_BUFFER_CHARS) this.output = ownText(this.output)
     }
 
     resume(): void {

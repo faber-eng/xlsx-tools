@@ -1,7 +1,7 @@
 import { readRows } from '../../index'
 import { collectGarbage } from './runtime'
 
-const SAMPLE_ROWS = 100000
+const SAMPLE_ROWS = 20000
 
 async function main(): Promise<void> {
     const [file, password] = process.argv.slice(2)

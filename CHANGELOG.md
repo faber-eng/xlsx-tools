@@ -9,7 +9,7 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
-## Unreleased
+## 0.30.0 (2026-12-24)
 
 ### Changed
 
@@ -21,6 +21,7 @@ Each version has these sections when they apply:
   - The output path has no file that grows. A program that watches the size of the file sees nothing until the end.
 - `createXlsxWriter` and `createCsvWriter` throw at once when they cannot open the output path, for example when the folder is missing. Before, the first write or `end()` failed. If the call is not in your `try` block, move it there.
 - An `abort()` during `end()` now has an effect: the export stops when the file is not complete yet. Else `abort()` waits for the end. Before, `createXlsxWriter` did not do this.
+- `createStreamProcessor` can use more processor time when a program writes large files one after the other and never waits between them. The largest difference in our measurements was 8%.
 
 ### Fixed
 

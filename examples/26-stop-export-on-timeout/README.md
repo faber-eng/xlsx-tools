@@ -13,9 +13,8 @@ Output: `examples/output/26-orders.xlsx` and `examples/output/26-stop-export.jso
 - **A signal.** The program combines two signals with `AbortSignal.any`: a timeout of 60 seconds and a signal that the program stops by itself.
 - **Check between pages.** The writer has no `signal` option. The program calls `signal.throwIfAborted()` before each page of rows.
 - **A deterministic stop.** The first export has no stop, and it writes 45 orders. The second export stops after page 2, so the result is always the same. In an application, the timeout or Ctrl+C stops the export.
-- **A partial file.** The writer writes to `26-orders.xlsx.part`. `abort(reason)` removes the partial file.
-- **A safe replace.** After `end()`, the program renames the `.part` file to the real name. A stopped export never touches the old file.
-- **The report.** `26-stop-export.json` has the stop message and tells that no partial file stays. It also tells that the old file still has 46 rows.
+- **The old file stays.** The writer puts the new file at the path only when `end()` completes. After `abort(reason)`, the old file is still there. The program does not need its own temporary file.
+- **The report.** `26-stop-export.json` has the stop message. It also tells that the old file still has 46 rows.
 
 ## Rules
 

@@ -9,7 +9,7 @@ Date: 2026-12-18. Version 0.26.0.
 - `bom` is on by default in the writer. The default of `lineEnding` is CRLF. `lineEnding` is the name of the writer. `xlsxToCsv` keeps its name `eol`.
 - `NaN` and `Infinity` are the text `NaN` and `Infinity`, as `String(number)` gives. The xlsx writer also writes them as text. An invalid `Date` is an empty field.
 - A row has 16,384 fields at most. A longer row is `ConvertError` `TOO_MANY_FIELDS`. A field has no length limit, because the writer never holds more than one row and 64 KiB of text.
-- An error stops the writer and removes the partial file. Each later call rejects with `The writer is closed`.
+- An error stops the writer. It removed the partial file until 0.30.0. Now an old file does not change: see [2026-12-23-keep-output.md](2026-12-23-keep-output.md). Each later call rejects with `The writer is closed`.
 - `parseIsoDate` of the reader gives no date for a year below 100, and none for an instant before 1900-01-01.
 
 ## Reason

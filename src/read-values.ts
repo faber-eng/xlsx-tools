@@ -95,7 +95,8 @@ export function excelSerialFromIsoText(text: string, date1904: boolean): number 
     const minutes = Number(match[5] ?? 0)
     const seconds = Number(match[6] ?? 0)
     const milliseconds = Number((match[7] ?? '0').padEnd(3, '0'))
-    if (month < 1 || month > 12 || day < 1 || hours > 23 || minutes > 59 || seconds > 59) return undefined
+    const clock = hours * 3600 + minutes * 60 + seconds + milliseconds / 1000
+    if (month < 1 || month > 12 || day < 1 || minutes > 59 || seconds > 59 || clock > 86400) return undefined
     let days: number
     if (!date1904 && year === 1900 && month === 2 && day === 29) {
         days = 60
@@ -109,5 +110,5 @@ export function excelSerialFromIsoText(text: string, date1904: boolean): number 
             if (days >= 60) days += 1
         }
     }
-    return days + (hours * 3600 + minutes * 60 + seconds + milliseconds / 1000) / 86400
+    return days + clock / 86400
 }

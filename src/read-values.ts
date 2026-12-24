@@ -71,11 +71,12 @@ export function parseIsoDate(text: string, timeZone: DateTimeZone): Date | undef
     const [, year, month, day, hours, minutes, seconds, milliseconds, offset] = match
     const offsetMinutes = offset ? isoOffsetMinutes(offset) : 0
     if (offsetMinutes === undefined) return undefined
+    const clock = Number(hours ?? 0) * 3600000 + Number(minutes ?? 0) * 60000 + Number(seconds ?? 0) * 1000 + Number((milliseconds ?? '0').padEnd(3, '0'))
+    if (Number(minutes ?? 0) > 59 || Number(seconds ?? 0) > 59 || clock > MILLISECONDS_PER_DAY) return undefined
     const wallClock = new Date(0)
     wallClock.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
-    wallClock.setUTCHours(Number(hours ?? 0), Number(minutes ?? 0), Number(seconds ?? 0), Number((milliseconds ?? '0').padEnd(3, '0')))
-    if (Number.isNaN(wallClock.getTime()) || wallClock.getUTCMonth() !== Number(month) - 1) return undefined
-    return fromUtcParts(new Date(wallClock.getTime() - offsetMinutes * 60000), timeZone)
+    if (wallClock.getUTCMonth() !== Number(month) - 1) return undefined
+    return fromUtcParts(new Date(wallClock.getTime() + clock - offsetMinutes * 60000), timeZone)
 }
 
 const excelIsoPattern = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?$/

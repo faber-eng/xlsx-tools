@@ -61,7 +61,7 @@ function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: 
 }
 
 /**
- * Converts one sheet of an .xls file (or any other file that `openWorkbook` reads: .xlsx, HTML tables, SpreadsheetML 2003, tab-separated text) to a new .xlsx file, row by row. Memory use does not increase with the number of rows.
+ * Converts one sheet of an .xls file (or any other file that `openWorkbook` reads: .xlsx, .ods, HTML tables, SpreadsheetML 2003, tab-separated text) to a new .xlsx file, row by row. Memory use does not increase with the number of rows.
  * The function copies values only: text, numbers, true/false and dates. It copies no formulas, styles, merged cells, charts or other sheets.
  * A formula gives its saved result. An error value such as `#DIV/0!` becomes text. A row that is missing in the source stays missing, so the row numbers
  * do not change. The new file has no XML for a missing row or for an empty cell, so its size follows the number of cells in the source. A date before 1900-03-01, and a time without a date, become text, because the writer cannot store them as a date.

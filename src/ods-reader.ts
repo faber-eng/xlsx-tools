@@ -8,11 +8,11 @@ import { OdsRowsHandler, yieldOdsRows } from './ods-rows'
 import type { TextBudget } from './sheet-rows'
 import { removeTemporaryDirectory } from './workbook-source'
 import { XlsxReadError } from './xlsx-read-error'
-import { FormulaReadOptions, keyedRows, objectOf, ReadObject, ReadOptions, ReadRow, resolveSheetIndex, SheetInfo, validateReadOptions } from './xlsx-reader'
+import { FormulaReadOptions, keyedRows, objectOf, RawWorkbook, ReadObject, ReadOptions, ReadRow, resolveSheetIndex, SheetInfo, validateReadOptions } from './xlsx-reader'
 import type { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 
 /** Reads an OpenDocument spreadsheet (`.ods`). It never loads the file: a pre-pass finds the byte range of each sheet in `content.xml`. */
-export class OdsWorkbookReader {
+export class OdsWorkbookReader implements RawWorkbook {
     cellBudget: Budget | undefined
     readonly format = 'ods' as const
     readonly sheets: readonly SheetInfo[]

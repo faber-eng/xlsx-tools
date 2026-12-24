@@ -13,6 +13,8 @@ import { detectSource, ENCODING_SNIFF_BYTES, OpenedSource, openSource, removeTem
 import { TsvWorkbookReader } from './tsv-reader'
 import { HtmlWorkbookReader } from './html-reader'
 import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
+import { findOdsContent } from './ods-package'
+import { OdsWorkbookReader } from './ods-reader'
 import { XlsWorkbookReader } from './xls-reader'
 import { Budget, budgetOf } from './limits'
 import { XlsxReadError } from './xlsx-read-error'
@@ -28,7 +30,7 @@ const MAX_LISTED_SHEET_NAMES = 50
 export const MAX_SHEET_NAME_CHARS = 1024
 export const MAX_RELATIONSHIP_ATTRIBUTE_CHARS = 4096
 
-export type WorkbookFormat = 'xlsx' | 'xls' | 'html' | 'spreadsheetml' | 'tsv'
+export type WorkbookFormat = 'xlsx' | 'xls' | 'ods' | 'html' | 'spreadsheetml' | 'tsv'
 
 export type SheetState = 'visible' | 'hidden' | 'veryHidden'
 
@@ -86,7 +88,7 @@ export interface OpenWorkbookOptions {
      */
     maxCells?: number
     /**
-     * The text encoding of an HTML, SpreadsheetML or tab-separated file. It has no effect on .xlsx and .xls files.
+     * The text encoding of an HTML, SpreadsheetML or tab-separated file. It has no effect on .xlsx, .xls and .ods files.
      * The reader accepts the WHATWG labels of UTF-8, UTF-16, all the single-byte encodings, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR
      * (for example `'shift_jis'`, `'sjis'`, `'gb2312'`, `'latin1'`, `'iso-8859-2'`, `'koi8-r'`), in any case. A byte order mark in the file wins over this option.
      * This option wins over the `<meta charset>` of an HTML file, the XML declaration of a SpreadsheetML file and the sniff of the bytes.
@@ -297,13 +299,7 @@ class WorkbookReader implements RawWorkbook {
         private readonly text: TextBudget | undefined
     ) {}
 
-    static async fromByteSource(byteSource: ByteSource, budget: number | undefined, temporaryDirectory: string | undefined, text: TextBudget | undefined): Promise<WorkbookReader> {
-        const archive = await ZipArchive.open(byteSource)
-        if (budget !== undefined) archive.limitInflatedBytes(budget)
-        return WorkbookReader.load(archive, temporaryDirectory, text)
-    }
-
-    private static async load(archive: ZipArchive, temporaryDirectory: string | undefined, text: TextBudget | undefined): Promise<WorkbookReader> {
+    static async load(archive: ZipArchive, temporaryDirectory: string | undefined, text: TextBudget | undefined): Promise<WorkbookReader> {
         const registry: StreamRegistry = { streams: new Set(), closed: false }
         const rootRelationships = await parseRelationships(archive, registry, '_rels/.rels', false)
         let workbookPart: string | undefined
@@ -582,9 +578,10 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
 }
 
 /**
- * Opens an .xlsx file, an Excel 97-2003 .xls file (BIFF8), an HTML table file, a SpreadsheetML 2003 file or a tab-separated text file.
+ * Opens an .xlsx file, an Excel 97-2003 .xls file (BIFF8), an OpenDocument spreadsheet (.ods), an HTML table file, a SpreadsheetML 2003 file
+ * or a tab-separated text file.
  * The reader finds the format from the first bytes, not from the file name. An HTML file has one sheet for each table.
- * Call `close()` when you finish. It removes the temporary file of a stream source.
+ * Call `close()` when you finish. It removes the temporary file of a stream source, and the temporary file that an .ods file with many sheets can need.
  */
 export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<XlsxWorkbook> {
     const budget = options.maxUncompressedBytes
@@ -618,7 +615,16 @@ async function openFormat(opened: OpenedSource, budget: number | undefined, text
         case 'tsv': return await TsvWorkbookReader.open(opened, detected, budget, text)
     }
     const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
-    return await WorkbookReader.fromByteSource(byteSource, budget, opened.temporaryDirectory, text)
+    return await openZip(byteSource, budget, opened.temporaryDirectory, text)
+}
+
+async function openZip(byteSource: ByteSource, budget: number | undefined, temporaryDirectory: string | undefined, text: TextBudget | undefined): Promise<RawWorkbook> {
+    const archive = await ZipArchive.open(byteSource)
+    if (budget !== undefined) archive.limitInflatedBytes(budget)
+    const registry: StreamRegistry = { streams: new Set(), closed: false }
+    const odsContent = await findOdsContent(archive, registry)
+    if (odsContent !== undefined) return await OdsWorkbookReader.open(archive, odsContent, registry, temporaryDirectory, text)
+    return await WorkbookReader.load(archive, temporaryDirectory, text)
 }
 
 class StreamingWorkbook implements XlsxWorkbook {

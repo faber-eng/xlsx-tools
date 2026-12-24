@@ -317,7 +317,7 @@ test(`mutated .ods files end in XlsxReadError or a clean read (${ITERATIONS} mut
             await exercise(file, rng)
             const used = process.cpuUsage(started)
             const milliseconds = Math.round((used.user + used.system) / 1000)
-            slowest = Math.max(slowest, elapsed)
+            slowest = Math.max(slowest, milliseconds)
             assert.ok(milliseconds < MUTANT_PROCESSOR_LIMIT_MS, `${milliseconds} ms of processor time`)
         } catch (error) {
             count++

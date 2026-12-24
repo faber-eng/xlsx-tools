@@ -1,3 +1,4 @@
+import { ownText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
 
 /** The longest formula in an `.xlsx` cell, as in Excel. */
@@ -832,14 +833,6 @@ function resolveRelative(kind: number, column: number, row: number, flags: numbe
     resolvedColumn = (flags & COLUMN_ABSOLUTE) !== 0 ? column : baseColumn + column
     resolvedRow = (flags & ROW_ABSOLUTE) !== 0 ? row : baseRow + row
     return (kind === KIND_ROW || (resolvedColumn >= 1 && resolvedColumn <= MAX_COLUMN)) && (kind === KIND_COLUMN || (resolvedRow >= 1 && resolvedRow <= MAX_ROW))
-}
-
-/**
- * Copies a string into its own flat memory. A string made with `+` is a tree of pieces that costs about 6 bytes for each
- * character, and a substring of a parser chunk keeps the whole chunk alive. The copy costs 1 byte for each Latin-1 character.
- */
-export function ownText(text: string): string {
-    return text.length < 13 ? text : (' ' + text).substring(1)
 }
 
 /**

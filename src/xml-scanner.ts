@@ -1,10 +1,16 @@
+import { ownText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const MAX_XML_TOKEN_CHARS = 1048576
 export const MAX_XML_DEPTH = 256
 const MAX_ATTRIBUTES = 1024
+const REUSED_ATTRIBUTE_SLOTS = 16
 /** The most namespace declarations that all open elements together can have. Excel files have fewer than 50. */
 export const MAX_NAMESPACE_BINDINGS = 1024
+/** The most characters of the prefixes and addresses of these declarations together. */
+export const MAX_NAMESPACE_CHARS = 1048576
+/** The longest name of an element in `strict` mode, with its prefix. */
+export const MAX_ELEMENT_NAME_CHARS = 1024
 const LINEAR_ATTRIBUTE_NAMES = 8
 const MAX_PREFIX_CHARS = 64
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace'
@@ -16,6 +22,16 @@ export class XmlAttributes {
     readonly values: string[] = []
     readonly prefixed: boolean[] = []
     count = 0
+
+    /** The slots of an element with many attributes would keep the text of that element while later elements have fewer attributes. */
+    reset(): void {
+        if (this.count > REUSED_ATTRIBUTE_SLOTS) {
+            this.names.length = REUSED_ATTRIBUTE_SLOTS
+            this.values.length = REUSED_ATTRIBUTE_SLOTS
+            this.prefixed.length = REUSED_ATTRIBUTE_SLOTS
+        }
+        this.count = 0
+    }
 
     /** Names are local names. An attribute without a prefix wins over a prefixed one with the same local name, as in `r:id` and `id`. */
     get(name: string): string | undefined {
@@ -48,6 +64,8 @@ export interface XmlHandler {
     open(name: string, attributes: XmlAttributes): void
     text(text: string): void
     close(name: string): void
+    /** The scanner calls this before each block of `chars` characters. */
+    startBlock?(chars: number): void
     /** The scanner calls this one time when it is made, so the handler can ask it for the namespace of the current element. */
     attach?(scanner: XmlScanner): void
 }
@@ -135,6 +153,7 @@ export class XmlScanner {
     private readonly openNames: string[] = []
     private rootSeen = false
     private readonly bindings: NamespaceBinding[] = []
+    private bindingChars = 0
     private readonly declared: NamespaceBinding[] = []
     private readonly bound = new Map<string, NamespaceBinding[]>()
     private readonly mainPrefixes = new Set<string>()
@@ -185,6 +204,10 @@ export class XmlScanner {
 
     private pushBinding(binding: NamespaceBinding): void {
         this.bindings.push(binding)
+        this.bindingChars += binding.prefix.length + binding.uri.length
+        if (this.bindingChars > MAX_NAMESPACE_CHARS) {
+            throw new XlsxReadError('LIMIT', `${this.partName} has more than ${MAX_NAMESPACE_CHARS} characters of namespace declarations in scope`)
+        }
         let stack = this.bound.get(binding.prefix)
         if (stack === undefined) {
             stack = []
@@ -198,7 +221,8 @@ export class XmlScanner {
     private dropBindings(depth: number): void {
         const bindings = this.bindings
         while (bindings.length > 0 && bindings[bindings.length - 1].depth >= depth) {
-            const prefix = (bindings.pop() as NamespaceBinding).prefix
+            const { prefix, uri } = bindings.pop() as NamespaceBinding
+            this.bindingChars -= prefix.length + uri.length
             const stack = this.bound.get(prefix) as NamespaceBinding[]
             stack.pop()
             if (stack.length === 0) {
@@ -281,6 +305,7 @@ export class XmlScanner {
             }
             this.documentStart = this.pendingOffset
         }
+        this.handler.startBlock?.(buffer.length)
         this.process(buffer)
     }
 
@@ -497,10 +522,13 @@ export class XmlScanner {
             this.attributePrefixes.length = 0
             this.prefixedAttributes.length = 0
             if (this.seenSet !== undefined && this.seenSet.size > 0) this.seenSet.clear()
+            if (qualified.length > MAX_ELEMENT_NAME_CHARS) {
+                throw new XlsxReadError('LIMIT', `${this.partName} has an element name longer than ${MAX_ELEMENT_NAME_CHARS} characters`)
+            }
             this.tag = qualified
         }
         const attributes = this.attributes
-        attributes.count = 0
+        attributes.reset()
         for (;;) {
             while (index < length && isSpace(buffer.charCodeAt(index))) index++
             if (index >= length) return -1
@@ -509,7 +537,7 @@ export class XmlScanner {
                 this.depth++
                 if (this.depth > MAX_XML_DEPTH) this.tooDeep()
                 if (this.strict) {
-                    this.openNames.push(qualified)
+                    this.openNames.push(ownText(qualified))
                     this.rootSeen = true
                     this.commitBindings(this.depth)
                     this.checkPrefixes(qualified)
@@ -569,7 +597,7 @@ export class XmlScanner {
                     const prefix = attributeName.length === 5 ? '' : attributeName.substring(6)
                     const uri = this.decode(this.raw(rawValue))
                     this.checkDeclaration(prefix, uri)
-                    this.declared.push({ depth: 0, prefix, uri, isMain: uri === SPREADSHEET_MAIN_NAMESPACE })
+                    this.declared.push({ depth: 0, prefix: ownText(prefix), uri: ownText(uri), isMain: uri === SPREADSHEET_MAIN_NAMESPACE })
                 } else {
                     const colon = attributeName.indexOf(':')
                     if (colon !== -1) {

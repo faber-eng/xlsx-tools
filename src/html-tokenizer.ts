@@ -52,6 +52,8 @@ export interface HtmlTokenHandler {
     text(text: string): void
     /** The text of one style element. The file total is at most `MAX_HTML_STYLE_CHARS`. */
     styleText(text: string): void
+    /** The tokenizer calls this before each block of `chars` characters. */
+    startBlock?(chars: number): void
 }
 
 function isSpace(code: number): boolean {
@@ -127,7 +129,9 @@ export class HtmlTokenizer {
 
     write(view: string): void {
         if (this.isPaused) throw new Error('The HTML tokenizer is paused. Call resume() before write().')
-        this.process(this.pending.length > 0 ? this.pending + view : view)
+        const buffer = this.pending.length > 0 ? this.pending + view : view
+        this.handler.startBlock?.(buffer.length)
+        this.process(buffer)
     }
 
     resume(): void {

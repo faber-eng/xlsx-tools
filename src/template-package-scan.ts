@@ -1,6 +1,7 @@
 import { preferDamage } from './entry-damage'
 import { StrictUtf8Decoder } from './strict-utf8'
 import { MAX_ROW } from './formula-references'
+import { appendText, ownText } from './own-text'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS } from './read-styles'
 import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
 import { MAX_NAME_FORMULA_CHARS, MAX_PLACEHOLDER_STRINGS, MAX_RAW_XF_CHARS, MAX_TEMPLATE_CELLXFS, PLACEHOLDER_PATTERN, RawXf } from './template-plan'
@@ -80,7 +81,7 @@ export class ContentTypesScan implements XmlHandler {
         if (this.overrides.size >= MAX_CONTENT_TYPE_OVERRIDES) throw new XlsxReadError('LIMIT', `[Content_Types].xml has more than ${MAX_CONTENT_TYPE_OVERRIDES} overrides`)
         const part = attributes.get('PartName') ?? ''
         const type = attributes.get('ContentType') ?? ''
-        this.overrides.set(part.startsWith('/') ? part.substring(1).toLowerCase() : part.toLowerCase(), type)
+        this.overrides.set(ownText((part.startsWith('/') ? part.substring(1) : part).toLowerCase()), ownText(type))
     }
 
     text(_text: string): void {}
@@ -113,7 +114,7 @@ export class PlaceholderScan implements XmlHandler {
 
     text(text: string): void {
         if (this.tooLong) return
-        this.buffer += text
+        this.buffer = appendText(this.buffer, text)
         if (this.buffer.length > MAX_SI_TEXT_CHARS) {
             this.tooLong = true
             this.buffer = ''
@@ -131,7 +132,7 @@ export class PlaceholderScan implements XmlHandler {
             const match = PLACEHOLDER_PATTERN.exec(this.buffer)
             if (match === null) return
             if (this.found.size >= MAX_PLACEHOLDER_STRINGS) throw new XlsxReadError('LIMIT', `The shared strings have more than ${MAX_PLACEHOLDER_STRINGS} {{key}} texts`)
-            this.found.set(this.index, match[1])
+            this.found.set(this.index, ownText(match[1]))
         }
     }
 }
@@ -170,7 +171,7 @@ export class StylesScan implements XmlHandler {
             this.dates.add(custom === undefined ? isBuiltinDateFormat(id) : custom)
             if (this.wanted.has(index)) {
                 const attributeList: [string, string][] = []
-                for (let position = 0; position < attributes.count; position++) attributeList.push([attributes.names[position], attributes.values[position]])
+                for (let position = 0; position < attributes.count; position++) attributeList.push([ownText(attributes.names[position]), ownText(attributes.values[position])])
                 this.current = { attributes: attributeList, children: '' }
                 this.rawChars += 64
                 this.rawXf.set(index, this.current)
@@ -181,7 +182,7 @@ export class StylesScan implements XmlHandler {
             let element = `<${name}`
             for (let position = 0; position < attributes.count; position++) element += ` ${attributes.names[position]}="${escapeAttribute(attributes.values[position])}"`
             element += '/>'
-            this.current.children += element
+            this.current.children += ownText(element)
             this.rawChars += element.length
         }
         if (this.rawChars > MAX_RAW_XF_CHARS) throw new XlsxReadError('LIMIT', `The cell styles of the area row have more than ${MAX_RAW_XF_CHARS} characters`)
@@ -218,16 +219,16 @@ export class TableScan implements XmlHandler {
 
     open(name: string, attributes: XmlAttributes): void {
         if (name === 'table') {
-            this.name = attributes.get('name') ?? ''
-            this.displayName = attributes.get('displayName') ?? this.name
-            this.ref = attributes.get('ref') ?? ''
+            this.name = ownText(attributes.get('name') ?? '')
+            this.displayName = ownText(attributes.get('displayName') ?? this.name)
+            this.ref = ownText(attributes.get('ref') ?? '')
             this.headerRowCount = tableRowCount(attributes.get('headerRowCount'), 1)
             this.totalsRowCount = tableRowCount(attributes.get('totalsRowCount'), 0)
             this.badRowCounts = this.headerRowCount < 0 || this.totalsRowCount < 0
-            this.tableType = attributes.get('tableType') ?? ''
+            this.tableType = ownText(attributes.get('tableType') ?? '')
         } else if (name === 'tableColumn') {
             if (this.columns.length >= 16384) throw new XlsxReadError('LIMIT', 'A table has more than 16384 columns')
-            this.columns.push(attributes.get('name') ?? '')
+            this.columns.push(ownText(attributes.get('name') ?? ''))
         }
     }
 
@@ -256,7 +257,7 @@ export class FormulaTextScan implements XmlHandler {
     }
 
     text(text: string): void {
-        this.buffer += text
+        this.buffer = appendText(this.buffer, text)
         if (this.buffer.length > MAX_XML_TOKEN_CHARS) throw new XlsxReadError('LIMIT', 'A formula text is too long')
     }
 

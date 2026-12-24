@@ -9,6 +9,16 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.30.2 (2026-12-25)
+
+Update to this version if you open files from users.
+
+### Fixed
+
+- **Security: a small bad file could use hundreds of megabytes of memory and stop the process.** A short text, for example a cell, a sheet name or a style ID, kept a large part of the file in memory. A normal file has many texts in each part, so it does not show this. The reader had this problem for `.xlsx`, SpreadsheetML and HTML files. It was also in the conversions that read these files, and in `openTemplate`. Files in the `.xls` binary format did not have it.
+- A template with an element name longer than 1,024 characters now fails with the code `LIMIT`. The same applies to more than 1,048,576 characters of namespace declarations in scope.
+- The reader gave a wrong date for a date text with a time that does not exist. For example, `2026-12-05T25:00:00` gave 01:00 on the next day. Such a text now stays text, as in the writer. `24:00:00` gives the start of the next day, now also in SpreadsheetML files.
+
 ## 0.30.1 (2026-12-24)
 
 ### Fixed
@@ -28,7 +38,7 @@ Each version has these sections when they apply:
   - A program that writes many small files is slower, because the library waits for the disk one time for each file. In our test, each file with 2,000 rows took approximately 61 ms, and 20 ms in 0.29.1. This line was not in the first text of this release. See "The output file" in the README.
 - `createXlsxWriter` and `createCsvWriter` throw at once when they cannot open the output path, for example when the folder is missing. Before, the first write or `end()` failed. If the call is not in your `try` block, move it there.
 - An `abort()` during `end()` now has an effect: the export stops when the file is not complete yet. Else `abort()` waits for the end. Before, `createXlsxWriter` did not do this.
-- `createStreamProcessor` can use more processor time when a program writes large files one after the other and never waits between them. The largest difference in our measurements was 8%.
+- `createStreamProcessor` can use more processor time when a program writes files one after the other and never waits between them. The largest difference in our measurements was 8%.
 
 ### Fixed
 

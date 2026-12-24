@@ -1,3 +1,4 @@
+import { ownText } from './own-text'
 import { isDateFormatName } from './spreadsheetml-index'
 
 export const MAX_HTML_STYLE_CLASSES = 4096
@@ -150,7 +151,7 @@ export class HtmlClassFormats {
                 if ((element !== '' && element !== 'td' && element !== 'th') || name.length === 0 || /[\s.#:>+~[]/.test(name)) continue
                 const key = `${element}.${name}`
                 if (!this.classes.has(key) && this.classes.size >= MAX_HTML_STYLE_CLASSES) continue
-                this.classes.set(key, kind)
+                this.classes.set(ownText(key), kind)
             }
         }
     }

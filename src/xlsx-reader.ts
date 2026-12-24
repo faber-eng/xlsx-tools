@@ -5,6 +5,7 @@ import { preferDamage } from './entry-damage'
 import { FormulaValue, ReadCellValue } from './object-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
+import { ownText } from './own-text'
 import { RowQueue, yieldQueued } from './row-queue'
 import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
 import { labelEncoding, TextEncoding } from './text-encoding'
@@ -175,9 +176,9 @@ export class WorkbookHandler implements XmlHandler {
             const name = attributes.get('name') ?? ''
             if (name.length > MAX_SHEET_NAME_CHARS) throw new XlsxReadError('LIMIT', `A sheet name is longer than ${MAX_SHEET_NAME_CHARS} characters`)
             this.sheets.push({
-                name,
+                name: ownText(name),
                 state: state === 'hidden' || state === 'veryHidden' ? state : 'visible',
-                relationshipId: attributes.getPrefixed('id') ?? ''
+                relationshipId: ownText(attributes.getPrefixed('id') ?? '')
             })
         } else if (name === 'workbookPr') {
             const value = attributes.get('date1904')
@@ -204,7 +205,7 @@ export class RelationshipsHandler implements XmlHandler {
         if (id.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS || type.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS || target.length > MAX_RELATIONSHIP_ATTRIBUTE_CHARS) {
             throw new XlsxReadError('LIMIT', `A relationship has an attribute longer than ${MAX_RELATIONSHIP_ATTRIBUTE_CHARS} characters`)
         }
-        this.relationships.set(id, { type, target, external: attributes.get('TargetMode') === 'External' })
+        this.relationships.set(ownText(id), { type: ownText(type), target: ownText(target), external: attributes.get('TargetMode') === 'External' })
     }
 
     text(_text: string): void {}
@@ -522,7 +523,7 @@ function headerKeys(values: ReadCellValue[]): string[] {
     const used = new Set<string>()
     const nextSuffix = new Map<string, number>()
     for (let index = 0; index < values.length; index++) {
-        let key = headerText(values[index])
+        let key = ownText(headerText(values[index]))
         if (key === '') key = columnName(index)
         if (used.has(key)) {
             const base = key

@@ -3,6 +3,7 @@ import { CellValue, DateTimeZone } from './cell-values'
 import { MAX_R1C1_FORMULA_CHARS, checkFormulaLength, formulaTooLong, r1c1RangeToA1, r1c1ToA1 } from './formula-references'
 import { FormulaValue, ReadCellValue } from './object-values'
 import { excelSerialFromIsoText, serialToDate } from './read-values'
+import { appendText, BlockTexts, ownText } from './own-text'
 import { RowQueue } from './row-queue'
 import { MAX_ROW_CELLS, MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
 import { XlsxReadError } from './xlsx-read-error'
@@ -36,6 +37,7 @@ function isIgnoredElement(name: string): boolean {
 export class SpreadsheetMlRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
+    private readonly blockTexts = new BlockTexts()
     readonly queue = new RowQueue<ReadCellValue>()
 
     private lastRow = 0
@@ -66,6 +68,10 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
 
     get pauseRequested(): boolean {
         return this.queue.pauseRequested
+    }
+
+    startBlock(chars: number): void {
+        this.blockTexts.startBlock(chars)
     }
 
     open(name: string, attributes: XmlAttributes): void {
@@ -99,7 +105,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
 
     text(text: string): void {
         if (this.finished || this.dataDepth === 0 || this.ignoreDepth > 0) return
-        this.dataText += text
+        this.dataText = appendText(this.dataText, text)
         if (this.dataText.length > MAX_XML_TOKEN_CHARS) {
             throw new XlsxReadError('LIMIT', `A cell text is longer than ${MAX_XML_TOKEN_CHARS} characters`)
         }
@@ -184,17 +190,22 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         if (this.formulas && this.cellFormula !== undefined) {
             const formula = this.formulaText()
             if (formula !== undefined) {
-                const result = this.hasData ? this.cellValue() : null
-                if (typeof result === 'string') this.chargeText(result.length)
+                const result = this.hasData ? this.keptValue() : null
                 this.chargeText(formula.length)
-                this.store(new FormulaValue(formula, result, this.arrayRange()))
+                const range = this.arrayRange()
+                this.store(new FormulaValue(this.keepText(formula), result, range === undefined ? undefined : this.keepText(range)))
                 return
             }
         }
         if (!this.hasData) return
+        this.store(this.keptValue())
+    }
+
+    private keptValue(): CellValue {
         const value = this.cellValue()
-        if (typeof value === 'string') this.chargeText(value.length)
-        this.store(value)
+        if (typeof value !== 'string') return value
+        this.chargeText(value.length)
+        return this.keepText(value)
     }
 
     private formulaText(): string | undefined {
@@ -234,6 +245,11 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
 
     private cellName(): string {
         return `Cell ${columnName(this.cellColumn)}${this.rowNumber}`
+    }
+
+    /** Only a value that makes the row longer counts for the block. A hostile file can write to one cell many times. */
+    private keepText(text: string): string {
+        return this.cellColumn < this.values.length ? ownText(text) : this.blockTexts.keep(text)
     }
 
     private chargeText(length: number): void {

@@ -4,7 +4,7 @@ import { spawnSync } from 'child_process'
 import * as path from 'path'
 import { csvToXlsx, readRows } from '../index'
 import { parseDateText } from '../src/cell-values'
-import { parseIsoDate } from '../src/read-values'
+import { excelSerialFromIsoText, parseIsoDate } from '../src/read-values'
 import { CollectingWritable } from './support/convert-helpers'
 
 const serialOf = (iso: string): number => Date.parse(iso) / 86400000 + 25569
@@ -33,6 +33,17 @@ test('parseIsoDate of the reader gives the same wall clock as the writer', () =>
     const local = parseIsoDate('2024-03-10T12:00:00Z', 'local') as Date
     assert.deepEqual([local.getFullYear(), local.getMonth(), local.getDate(), local.getHours(), local.getMinutes()], [2024, 2, 10, 12, 0])
     assert.equal(parseIsoDate('2024-03-10T12:00:00+25:00', 'utc'), undefined)
+})
+
+test('parseIsoDate of the reader refuses a time that does not exist', () => {
+    for (const time of ['24:00:01', '24:00:00.001', '24:01', '25:00', '99:00:00', '10:60:00', '10:00:60', '10:00:99.5']) {
+        assert.equal(parseIsoDate(`2024-03-10T${time}`, 'utc'), undefined, time)
+        assert.equal(parseDateText(`2024-03-10T${time}`), undefined, time)
+        assert.equal(excelSerialFromIsoText(`2024-03-10T${time}`, false), undefined, time)
+    }
+    assert.equal(parseIsoDate('2024-03-10T23:59:59.999', 'utc')?.toISOString(), '2024-03-10T23:59:59.999Z')
+    assert.equal(parseIsoDate('2024-12-31T24:00:00', 'utc')?.toISOString(), '2025-01-01T00:00:00.000Z')
+    assert.equal(excelSerialFromIsoText('2024-12-31T24:00:00', false), excelSerialFromIsoText('2025-01-01', false))
 })
 
 test('csvToXlsx: a date and time with Z or an offset becomes a date cell', async () => {
@@ -89,7 +100,6 @@ test('the reader keeps ISO years 0 to 99 and dates before 1900, and the writer k
     assert.equal(parseIsoDate('1899-12-31T23:00:00-01:00', 'utc')?.toISOString(), '1900-01-01T00:00:00.000Z')
     assert.equal(parseIsoDate('0004-02-29', 'utc')?.toISOString(), '0004-02-29T00:00:00.000Z')
     assert.equal(parseIsoDate('0003-02-29', 'utc'), undefined)
-    assert.equal(parseIsoDate('2026-12-05T25:00:00', 'utc')?.toISOString(), '2026-12-06T01:00:00.000Z')
     const local = parseIsoDate('0050-06-01T10:30:00', 'local') as Date
     assert.deepEqual([local.getFullYear(), local.getMonth(), local.getDate(), local.getHours(), local.getMinutes()], [50, 5, 1, 10, 30])
     for (const text of ['0050-06-01', '0099-12-31T10:00:00Z', '1899-12-31', '1900-01-01']) {

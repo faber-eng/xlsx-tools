@@ -19,7 +19,7 @@ Each version has these sections when they apply:
   - On Windows, the end fails when another program has the old file open. Before, the library could overwrite the file in some of these cases.
   - The old and the new file need disk space at the same time. A stopped process can leave a file with the name `.xlsx-tools-<16 hex characters>.tmp`.
   - The output path has no file that grows. A program that watches the size of the file sees nothing until the end.
-  - A program that writes many small files is slower, because the library waits for the disk one time for each file. In our test, each file with 2,000 rows took approximately 43 ms more. This line was not in the first text of this release. See "The output file" in the README.
+  - A program that writes many small files is slower, because the library waits for the disk one time for each file. In our test, each file with 2,000 rows took approximately 61 ms, and 20 ms in 0.29.1. This line was not in the first text of this release. See "The output file" in the README.
 - `createXlsxWriter` and `createCsvWriter` throw at once when they cannot open the output path, for example when the folder is missing. Before, the first write or `end()` failed. If the call is not in your `try` block, move it there.
 - An `abort()` during `end()` now has an effect: the export stops when the file is not complete yet. Else `abort()` waits for the end. Before, `createXlsxWriter` did not do this.
 - `createStreamProcessor` can use more processor time when a program writes large files one after the other and never waits between them. The largest difference in our measurements was 8%.

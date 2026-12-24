@@ -1,4 +1,5 @@
 import { CompiledFormula, MAX_FORMULA_CHARS, ReferenceNamer, RowInsertPlan, compileFormula, foldName, insertRows } from './formula-references'
+import { ownText } from './own-text'
 import { TemplateError } from './template-error'
 import { XlsxReadError } from './xlsx-read-error'
 
@@ -65,8 +66,9 @@ export class HiddenNames {
             throw new XlsxReadError('LIMIT', `The template has a name _fill_<n> with a number so large that the library cannot make a new hidden name (the limit is ${MAX_HIDDEN_NAME_NUMBER - 1})`)
         }
         const name = `_fill_${this.next++}`
-        this.known.set(reference, name)
-        this.definitions.push({ name, reference })
+        const kept = ownText(reference)
+        this.known.set(kept, name)
+        this.definitions.push({ name, reference: kept })
         return name
     }
 }

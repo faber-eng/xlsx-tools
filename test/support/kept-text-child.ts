@@ -1,6 +1,6 @@
 import * as zlib from 'zlib'
 import { Writable } from 'stream'
-import { openTemplate, openWorkbook } from '../../index'
+import { createXlsxWriter, openTemplate, openWorkbook } from '../../index'
 
 const ITEMS = 1200
 const PADDING = ' '.repeat(65536)
@@ -133,7 +133,7 @@ function* fallingAttributes(): Iterable<string> {
     yield `<sheetData><row r="1">${inline('value')}</row></sheetData></worksheet>`
 }
 
-type Kind = 'open' | 'row' | 'formulas' | 'objects' | 'template' | 'fill'
+type Kind = 'open' | 'row' | 'formulas' | 'objects' | 'template' | 'fill' | 'html-write'
 
 const cases: Record<string, [Kind, () => Promise<Buffer>]> = {
     'xlsx sheet names': ['open', () => workbook({
@@ -169,6 +169,11 @@ const cases: Record<string, [Kind, () => Promise<Buffer>]> = {
         'xl/styles.xml': spread(`<styleSheet xmlns="${MAIN}"><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0">`, index => `<alignment horizontal="a long value ${index}"/>`, '</xf></cellXfs></styleSheet>')
     })],
     'template shared formulas': ['template', () => sheet(inline('{{key}}'), index => `<c><f t="shared" si="${index}" ref="A1">SUM(1,2,3,4,${200000 + index})</f><v>1</v></c>`)],
+    'template formulas that need hidden names': ['fill', () => workbook({
+        'xl/worksheets/sheet1.xml': spread(sheetStart, index => `<row r="${index + 1}"><c r="A${index + 1}"><f>SUM(Data_with_a_long_name!$A$${2000 + index})</f><v>1</v></c></row>`, `<row r="1600">${inline('{{key}}')}</row>${sheetEnd}`),
+        'xl/workbook.xml': `<workbook xmlns="${MAIN}" xmlns:r="${REL}"><sheets><sheet name="Data_with_a_long_name" sheetId="1" r:id="rId1"/></sheets></workbook>`
+    })],
+    'writer HTML styles and links': ['html-write', async () => Buffer.alloc(0)],
     'template fill that drops most of the text': ['fill', () => workbook({
         'xl/worksheets/sheet1.xml': spread(`${sheetStart}<row r="1">${inline('{{key}}')}</row><row r="2">`, index => `<c t="str"><f>SUM(1,2,3,4,${200000 + index})</f><v>${PADDING}</v></c>`, `</row>${sheetEnd}`, '')
     })],
@@ -193,6 +198,13 @@ async function read(kind: Kind, file: Buffer): Promise<unknown> {
         await writer.writeObjects([{ key: 'a' }, { key: 'b' }])
         await writer.end()
         return template
+    }
+    if (kind === 'html-write') {
+        const writer = createXlsxWriter(new Writable({ write(_chunk, _encoding, done) { done() } }))
+        for (let index = 0; index < ITEMS; index++) {
+            await writer.writeChunk(`<tr><td style="font-family: A long font name ${index}"><a href="https://example.com/${index}">${text(index)}</a></td></tr>${PADDING}`)
+        }
+        return writer
     }
     const opened = await openWorkbook(file)
     if (kind === 'open') return opened

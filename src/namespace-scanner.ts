@@ -1,6 +1,6 @@
 import { ownText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
-import { MAX_ATTRIBUTES, MAX_ELEMENT_NAME_CHARS, MAX_NAMESPACE_BINDINGS, MAX_NAMESPACE_CHARS, MAX_XML_DEPTH, XmlAttributes, XmlHandler, XmlScanner, isSpace } from './xml-scanner'
+import { MAX_ATTRIBUTES, REUSED_ATTRIBUTE_SLOTS, MAX_ELEMENT_NAME_CHARS, MAX_NAMESPACE_BINDINGS, MAX_NAMESPACE_CHARS, MAX_XML_DEPTH, XmlAttributes, XmlHandler, XmlScanner, isSpace } from './xml-scanner'
 
 /** The number of an address that is not in the list, and of a name without a namespace. */
 export const NO_NAMESPACE = 0
@@ -49,7 +49,8 @@ export class NamespaceScanner extends XmlScanner {
     private readonly baseDepth: number
     private readonly namespaceAttributes = new NamespaceAttributes()
     private readonly attributePrefix: string[] = []
-    private readonly openQualified: string[] = []
+    /** One name for each level. It stays after the end tag, because the next element on the same level often has the same name. */
+    private readonly levelNames: string[] = []
     private readonly openSpaces: number[] = []
     private readonly scopePrefixes: string[] = []
     private readonly scopeSpaces: number[] = []
@@ -150,9 +151,8 @@ export class NamespaceScanner extends XmlScanner {
     private closeElement(buffer: string, nameStart: number, end: number): void {
         let nameEnd = end
         while (nameEnd > nameStart && isSpace(buffer.charCodeAt(nameEnd - 1))) nameEnd--
-        const qualified = this.openQualified[this.openQualified.length - 1]
+        const qualified = this.levelNames[this.openSpaces.length - 1]
         if (nameEnd - nameStart !== qualified.length || !buffer.startsWith(qualified, nameStart)) this.fail('an end tag does not name the open element')
-        this.openQualified.pop()
         this.elementSpace = this.openSpaces.pop() as number
         this.finish = this.pendingOffset + end + 1
         const closing = this.depth
@@ -183,10 +183,12 @@ export class NamespaceScanner extends XmlScanner {
         const qualified = buffer.substring(position + 1, index)
         const attributes = this.namespaceAttributes
         attributes.reset()
-        this.attributePrefix.length = 0
-        this.newPrefixes.length = 0
-        this.newSpaces.length = 0
-        this.clearSeenNames()
+        if (this.attributePrefix.length > REUSED_ATTRIBUTE_SLOTS) this.attributePrefix.length = REUSED_ATTRIBUTE_SLOTS
+        if (this.newPrefixes.length > 0) {
+            this.newPrefixes.length = 0
+            this.newSpaces.length = 0
+            this.clearSeenNames()
+        }
         for (;;) {
             while (index < length && isSpace(buffer.charCodeAt(index))) index++
             if (index >= length) return -1
@@ -230,8 +232,8 @@ export class NamespaceScanner extends XmlScanner {
 
     /** XML changes a raw line end or tab of an attribute value to one space. A reference such as `&#10;` stays, so this runs before `decode`. */
     private attributeText(raw: string): string {
-        const text = raw.search(/[\t\n\r]/) === -1 ? raw : raw.replace(/\r\n|[\t\n\r]/g, ' ')
-        return this.decode(this.raw(text))
+        const isPlain = raw.indexOf('\n') === -1 && raw.indexOf('\r') === -1 && raw.indexOf('\t') === -1
+        return this.decode(this.raw(isPlain ? raw : raw.replace(/\r\n|[\t\n\r]/g, ' ')))
     }
 
     private addAttribute(qualified: string, name: string, value: string): void {
@@ -240,7 +242,7 @@ export class NamespaceScanner extends XmlScanner {
         if (count >= MAX_ATTRIBUTES) this.fail(`the element ${qualified} has more than ${MAX_ATTRIBUTES} attributes`)
         const colon = name.indexOf(':')
         if (colon === 0) this.unbound()
-        this.attributePrefix.push(colon === -1 ? '' : name.substring(0, colon))
+        this.attributePrefix[count] = colon === -1 ? '' : name.substring(0, colon)
         attributes.names[count] = colon === -1 ? name : name.substring(colon + 1)
         attributes.prefixed[count] = colon !== -1
         attributes.values[count] = value
@@ -276,7 +278,8 @@ export class NamespaceScanner extends XmlScanner {
         const name = colon === -1 ? qualified : qualified.substring(colon + 1)
         this.elementSpace = space
         if (!isEmpty) {
-            this.openQualified.push(ownText(qualified))
+            const level = this.openSpaces.length
+            if (this.levelNames[level] !== qualified) this.levelNames[level] = ownText(qualified)
             this.openSpaces.push(space)
             this.handler.open(name, attributes)
             return

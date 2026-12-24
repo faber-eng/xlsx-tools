@@ -4,7 +4,7 @@ import { XlsxReadError } from './xlsx-read-error'
 export const MAX_XML_TOKEN_CHARS = 1048576
 export const MAX_XML_DEPTH = 256
 export const MAX_ATTRIBUTES = 1024
-const REUSED_ATTRIBUTE_SLOTS = 16
+export const REUSED_ATTRIBUTE_SLOTS = 16
 /** The most namespace declarations that all open elements together can have. Excel files have fewer than 50. */
 export const MAX_NAMESPACE_BINDINGS = 1024
 /** The most characters of the prefixes and addresses of these declarations together. */

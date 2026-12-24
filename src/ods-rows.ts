@@ -29,6 +29,8 @@ export interface OdsQueuedRow {
     gap: number
     repeat: number
     values: CellValue[]
+    /** One `Date` object is in more than one cell. The copy for the caller gets an own object for each cell. */
+    sharesDates: boolean
     textChars: number
 }
 
@@ -40,6 +42,8 @@ export class OdsRowsHandler implements NamespaceHandler {
     wantsText = false
     pauseRequested = false
     scanner!: NamespaceScanner
+    /** The offset after the end tag of the table, or -1 before it. */
+    tableEnd = -1
     readonly queue: OdsQueuedRow[] = []
 
     private readonly blockTexts = new BlockTexts()
@@ -58,6 +62,7 @@ export class OdsRowsHandler implements NamespaceHandler {
     private values: CellValue[] = []
     private column = 1
     private rowChars = 0
+    private sharesDates = false
     private cellRepeat = 1
     private oldErrorValue: string | undefined
     private canBeOldError = false
@@ -120,6 +125,7 @@ export class OdsRowsHandler implements NamespaceHandler {
             case IN_PARAGRAPH: this.closeParagraph(); break
             case IN_CELL: this.closeCell(); break
             case IN_ROW: this.closeRow(); break
+            case IN_TABLE: this.tableEnd = this.scanner.tokenEnd; break
         }
     }
 
@@ -137,6 +143,7 @@ export class OdsRowsHandler implements NamespaceHandler {
         this.values = []
         this.column = 1
         this.rowChars = 0
+        this.sharesDates = false
     }
 
     private closeRow(): void {
@@ -147,7 +154,7 @@ export class OdsRowsHandler implements NamespaceHandler {
         this.nextRow = Math.min(number + this.rowRepeat, MAX_POSITION)
         if (values.length === 0) return
         const gap = this.conversion.blankRows ? number - this.lastQueued - 1 : 0
-        this.queue.push({ number, gap, repeat: this.rowRepeat, values, textChars: this.rowChars })
+        this.queue.push({ number, gap, repeat: this.rowRepeat, values, sharesDates: this.sharesDates, textChars: this.rowChars })
         this.lastQueued = this.nextRow - 1
         this.values = []
         this.queuedCells += values.length
@@ -240,8 +247,8 @@ export class OdsRowsHandler implements NamespaceHandler {
         }
         const values = this.values
         while (values.length < first - 1) values.push(null)
-        values.push(kept)
-        for (let copy = 1; copy < repeat; copy++) values.push(copyOf(kept))
+        for (let copy = 0; copy < repeat; copy++) values.push(kept)
+        if (repeat > 1 && kept instanceof Date) this.sharesDates = true
     }
 
     private openParagraph(): void {
@@ -277,20 +284,19 @@ export class OdsRowsHandler implements NamespaceHandler {
 }
 
 /** A caller can change a `Date`, so two cells never share one. */
-function copyOf(value: CellValue): CellValue {
-    return value instanceof Date ? new Date(value.getTime()) : value
-}
-
 function copyOfRow(values: CellValue[]): CellValue[] {
     const copy: CellValue[] = []
-    for (let index = 0; index < values.length; index++) copy.push(copyOf(values[index]))
+    for (let index = 0; index < values.length; index++) {
+        const value = values[index]
+        copy.push(value instanceof Date ? new Date(value.getTime()) : value)
+    }
     return copy
 }
 
 /** Gives the queued rows. Each row counts against the budgets when the caller gets it, first its cells and then its text. */
 export async function* yieldOdsRows(queue: readonly OdsQueuedRow[], cells: Budget | undefined, text: TextBudget | undefined): AsyncGenerator<ReadRow, void, undefined> {
     for (let position = 0; position < queue.length; position++) {
-        const { number, gap, repeat, values, textChars } = queue[position]
+        const { number, gap, repeat, values, sharesDates, textChars } = queue[position]
         for (let missing = number - gap; missing < number; missing++) {
             if (cells !== undefined) spendSlots(cells, 0)
             yield { number: missing, values: [] }
@@ -301,7 +307,7 @@ export async function* yieldOdsRows(queue: readonly OdsQueuedRow[], cells: Budge
                 text.used += textChars
                 if (text.used > text.limit) throw textLimitError(text)
             }
-            yield { number: number + copy, values: copy === repeat - 1 ? values : copyOfRow(values) }
+            yield { number: number + copy, values: copy === repeat - 1 && !sharesDates ? values : copyOfRow(values) }
         }
     }
 }

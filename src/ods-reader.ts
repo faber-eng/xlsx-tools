@@ -66,6 +66,7 @@ export class OdsWorkbookReader {
                 }
             }
             scanner.end()
+            if (handler.tableEnd !== end) throw new XlsxReadError('BAD_XML', `${CONTENT_PART} is not valid XML: a table does not end where the sheet ends`)
         } finally {
             await blocks.return(undefined)
         }

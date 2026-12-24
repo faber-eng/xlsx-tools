@@ -149,6 +149,19 @@ test('no two cells share an array or a Date', async () => {
     assert.deepEqual(rows[2][1], [new Date('2026-12-25T00:00:00Z'), new Date('2026-12-25T00:00:00Z')])
 })
 
+test('a small file with many repeated dates holds one Date for each element', async () => {
+    const workbook = await open(buildOds(odsTable('A', row(typed('date', 'date-value', '2026-12-25', 'd', columns(16384))).repeat(60))))
+    const before = process.memoryUsage().heapUsed
+    let largest = 0
+    for await (const { values: cells } of workbook.rows()) {
+        assert.equal(cells.length, 16384)
+        assert.notEqual(cells[0], cells[16383])
+        largest = Math.max(largest, process.memoryUsage().heapUsed - before)
+    }
+    assert.ok(largest < 64 * 1048576, `${(largest / 1048576).toFixed(0)} MB`)
+    await workbook.close()
+})
+
 test('groups are transparent, and other children of a table are skipped', async () => {
     const rows = '<table:title>t</table:title><table:table-column table:number-columns-repeated="16384"/><table:table-header-rows>' + row(word('h')) + '</table:table-header-rows>' +
         '<table:table-row-group><table:table-row-group><table:table-rows>' + row(word('a')) + '</table:table-rows></table:table-row-group>' + row(word('b')) + '</table:table-row-group>' +

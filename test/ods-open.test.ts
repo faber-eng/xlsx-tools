@@ -41,7 +41,7 @@ function temporaryFile(name: string, bytes?: Buffer): string {
 }
 
 function sourceFolders(): string[] {
-    return fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('xlsx-tools-read-'))
+    return fs.readdirSync(os.tmpdir()).filter(name => /^xlsx-tools-read-[^-]{6}$/.test(name))
 }
 
 function assertNoTemporaryFolders(): void {

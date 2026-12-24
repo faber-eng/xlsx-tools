@@ -348,11 +348,11 @@ test('the conversions and readObjects take the password, and the output is not e
         await xlsxToCsv(bytes, csv.stream, { password: 'a' })
         assert.equal(csv.buffer().toString(), 'name\r\nAnn\r\n', name)
         const output = collect()
-        await xlsToXlsx(bytes, output.stream, { password: 'a' })
+        await xlsToXlsx(bytes, output.stream, { sourcePassword: 'a' })
         assert.equal(output.buffer().toString('latin1', 0, 2), 'PK', name)
         assert.deepEqual(await valuesOf(output.buffer()), [['name'], ['Ann']], name)
         assert.equal(await codeOf(() => xlsToXlsx(bytes, collect().stream)), 'ENCRYPTED', name)
-        assert.equal(await codeOf(() => xlsToXlsx(bytes, collect().stream, { password: 'b' })), 'WRONG_PASSWORD', name)
+        assert.equal(await codeOf(() => xlsToXlsx(bytes, collect().stream, { sourcePassword: 'b' })), 'WRONG_PASSWORD', name)
     }
     assert.equal(await codeOf(() => openTemplate(buildEncryptedXls(data, 'a', { kind: 'rc4' }).file, { password: 'a' })), 'UNSUPPORTED')
 })

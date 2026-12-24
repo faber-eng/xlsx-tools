@@ -13,7 +13,7 @@ Each version has these sections when they apply:
 
 ### Added
 
-- **Read files with a password.** The new option `password` opens encrypted `.xlsx` files (AES) and `.xls` files (RC4). `openWorkbook`, `readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson`, `xlsToXlsx` and `openTemplate` take it. Memory use stays flat, and the reader writes no decrypted byte to the disk. The output of a conversion or a template fill has no password. See "Read a file with a password" in the README.
+- **Read files with a password.** The new option `password` opens encrypted `.xlsx` files (AES) and `.xls` files (RC4). `openWorkbook`, `readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `openTemplate` take it. In `xlsToXlsx`, the option has the name `sourcePassword`. Memory use stays flat, and the reader writes no decrypted byte to the disk. The output of a conversion or a template fill has no password. See "Read a file with a password" in the README.
 - The command line takes the password from `--password-file <file>` or from the variable `XLSX_TOOLS_PASSWORD`. It has no `--password` option, because other users of the computer can see the arguments of a process.
 - The error code `WRONG_PASSWORD`.
 

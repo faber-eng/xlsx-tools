@@ -35,11 +35,11 @@ export interface StandardPackageKey {
 
 export type PackageKey = AgilePackageKey | StandardPackageKey
 
-export function checkPassword(password: unknown): asserts password is string {
+export function checkPassword(password: unknown, option = 'password'): asserts password is string {
     if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_UNITS) {
-        throw new TypeError(`password must be a string of 1 to ${MAX_PASSWORD_UNITS} UTF-16 units`)
+        throw new TypeError(`${option} must be a string of 1 to ${MAX_PASSWORD_UNITS} UTF-16 units`)
     }
-    if (/\p{Surrogate}/u.test(password)) throw new TypeError('password must not have a lone surrogate')
+    if (/\p{Surrogate}/u.test(password)) throw new TypeError(`${option} must not have a lone surrogate`)
 }
 
 export function passwordsToTry(spinCount: number, password: string | undefined): string[] {
@@ -48,8 +48,8 @@ export function passwordsToTry(spinCount: number, password: string | undefined):
     return passwords
 }
 
-export function passwordNeededError(): XlsxReadError {
-    return new XlsxReadError('ENCRYPTED', 'The file has a password. Give it with the option "password".')
+export function passwordNeededError(option = 'password'): XlsxReadError {
+    return new XlsxReadError('ENCRYPTED', `The file has a password. Give it with the option "${option}".`)
 }
 
 export function wrongPasswordError(): XlsxReadError {

@@ -239,7 +239,7 @@ test('a password of 255 units works, and a password that is not valid fails befo
             () => readObjects(stream, { password }).toArray(),
             () => xlsxToCsv(stream, collect().stream, { password }),
             () => xlsxToJson(stream, collect().stream, { password }),
-            () => xlsToXlsx(stream, collect().stream, { password }),
+            () => xlsToXlsx(stream, collect().stream, { sourcePassword: password }),
             () => openWorkbook(path.join(os.tmpdir(), 'no-such-file.xlsx'), { password })
         ]
         for (const open of openers) await assert.rejects(async () => open(), TypeError)
@@ -540,10 +540,34 @@ test('the conversions and readObjects take the password', async () => {
     await xlsxToJson(bytes, json.stream, { password: 'a' })
     assert.deepEqual(JSON.parse(json.buffer().toString()), [{ name: 'Ann' }])
     const output = collect()
-    await xlsToXlsx(bytes, output.stream, { password: 'a' })
+    await xlsToXlsx(bytes, output.stream, { sourcePassword: 'a' })
     assert.equal(output.buffer().toString('latin1', 0, 2), 'PK')
     assert.deepEqual(await valuesOf(output.buffer()), [['name'], ['Ann']])
     assert.equal(await codeOf(() => xlsxToCsv(bytes, collect().stream)), 'ENCRYPTED')
+})
+
+test('xlsToXlsx refuses the option password, which could mean the source or the output', async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'encrypted-read-'))
+    try {
+        const output = path.join(folder, 'output.xlsx')
+        const locked = encrypted(SMALL, 'a', { spinCount: 1 })
+        for (const password of ['a', '', null]) {
+            for (const source of [SMALL, locked]) {
+                await assert.rejects(xlsToXlsx(source, output, { password } as object), error => {
+                    assert.ok(error instanceof TypeError)
+                    assert.match(error.message, /"sourcePassword"/)
+                    return true
+                })
+            }
+        }
+        await assert.rejects(xlsToXlsx(SMALL, output, { sourcePassword: '' }), /sourcePassword must be a string/)
+        const error = await failure(() => xlsToXlsx(locked, output))
+        assert.equal(error.code, 'ENCRYPTED')
+        assert.match(error.message, /option "sourcePassword"/)
+        assert.deepEqual(fs.readdirSync(folder), [])
+    } finally {
+        fs.rmSync(folder, { recursive: true, force: true })
+    }
 })
 
 test('no error and no log shows the password', async () => {

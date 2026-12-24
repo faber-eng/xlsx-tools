@@ -30,3 +30,4 @@ The password does not prove who made the file. A file without encryption opens t
 - XOR obfuscation is `UNSUPPORTED`, not `ENCRYPTED`, because `ENCRYPTED` asks for a password.
 - The command line has no `--password` option, because other users can read the arguments of a process. It reads the password before it opens the source. Its messages do not name the password file, because a user can give the password in place of the path.
 - A conversion from CSV or JSON refuses `--password-file`. The user could think that the output gets a password.
+- `xlsToXlsx` takes `sourcePassword`, and `password` is a `TypeError`. In a function that writes a workbook, `password` is the password of the output. A person could think that the new file has a password, and send it.

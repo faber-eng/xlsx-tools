@@ -334,7 +334,7 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     if (from === 'workbook' && to === 'xlsx') {
         const options: XlsToXlsxOptions = {
             sheet: await sheetOf(input, values.sheet, encoding, password),
-            password,
+            sourcePassword: password,
             maxUncompressedBytes: finiteLimitOf('--max-uncompressed-bytes', values['max-uncompressed-bytes']),
             maxSourceBytes: finiteLimitOf('--max-source-bytes', values['max-source-bytes']),
             maxTextChars: limitOf('--max-text-chars', values['max-text-chars']),
@@ -424,7 +424,7 @@ function describe(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error)
     const code = (error as { code?: unknown } | undefined)?.code
     if (typeof code !== 'string') return message
-    const ways = code === 'ENCRYPTED' && message.includes('option "password"') ? ` ${PASSWORD_WAYS}` : ''
+    const ways = code === 'ENCRYPTED' && message.includes('Give it with the option') ? ` ${PASSWORD_WAYS}` : ''
     return `${message} [${code}]${ways}`
 }
 

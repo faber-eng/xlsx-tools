@@ -1014,7 +1014,7 @@ try {
 }
 ```
 
-`readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson`, `xlsToXlsx` and `openTemplate` take the same option. On the command line, see [Command line](#command-line).
+`readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `openTemplate` take the same option. In `xlsToXlsx`, the option has the name `sourcePassword`, because that function also writes a workbook. There, `password` causes a `TypeError`. On the command line, see [Command line](#command-line).
 
 **The output has no password.** `xlsToXlsx`, the conversions and a filled template write a file without a password, also when the input has one. The library cannot set a password on an output in this version.
 
@@ -1310,7 +1310,7 @@ await csvToXlsx('orders-kr.csv', 'orders.xlsx', { encoding: 'euc-kr' })
 - An error value such as `#DIV/0!` becomes text.
 - A row that is missing in the source stays missing. The row numbers do not change. The new file has no XML for a missing row or an empty cell, so its size follows the number of cells in the source.
 - A date before 1900-03-01, and a time without a date, become text such as `1899-12-30 12:00:00`. The writer cannot store them as a date.
-- The option `password` opens the source. The new file has no password.
+- The option `sourcePassword` opens a source that has a password. **The new file has no password.**
 - The new sheet has the name of the source sheet, unless you set `sheetName`. A sheet of an HTML file is `Table1`, `Table2` and so on. A sheet name that `.xlsx` cannot hold causes `BAD_XLS` (for `.xls`) or `BAD_XML` (for SpreadsheetML). Set `sheetName` to fix it.
 - The first row is the header row. It is bold and frozen. Set `header: false` to turn this off.
 - `sheetOverflow: 'newSheet'` works as in `csvToXlsx`. An `.xls` sheet has 65,536 rows, so a sheet is full only when you set a smaller `maxRows`.
@@ -1740,7 +1740,7 @@ Options: all writer options (but not `detectNumbers` and `maxHtmlCells`) and the
 
 #### xlsToXlsx options
 
-It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars`, `maxCells` and `password`. The `password` opens the source only: the new file has no password. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
+It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars` and `maxCells`. The option `sourcePassword` is the password of the source, 1 to 255 UTF-16 units. The new file has no password, and an option `password` causes a `TypeError`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
 
 ### Command line options
 
@@ -1782,7 +1782,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `BAD_ZIP` | An encrypted `.xlsx` file is damaged, or a program changed it after the encryption. | Get the file again. |
 | | `BAD_ZIP` | `openTemplate` finds a zip entry name that is not valid UTF-8. The normal reader does not refuse it. | Save the file again in Excel. |
 | | `BAD_XLS` | A damaged compound file or a damaged BIFF record. A chain loop, a sector outside the file, and a size that the file cannot hold cause `BAD_XLS` or `LIMIT`. A record that is too long or cut short causes `BAD_XLS`. A damaged `.xls` file never causes a hang or a crash. | Get the file again. |
-| | `ENCRYPTED` | An `.xls` or `.xlsx` file with a password, and no option `password`. | Give the password with the option `password`. |
+| | `ENCRYPTED` | An `.xls` or `.xlsx` file with a password, and no option `password`. | Give the password with the option `password`. In `xlsToXlsx`, use `sourcePassword`. |
 | | `ENCRYPTED` | An `.ods` file with a password, or an encrypted zip entry. The reader cannot open it, with or without a password. | Remove the password in Excel or LibreOffice. |
 | | `WRONG_PASSWORD` | The password is wrong. | Give the right password. |
 | | `MISSING_PART` | A part that the format needs is not in the file. | Check the file. |
@@ -1830,7 +1830,8 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
 | | `WorkbookLimitError` (code `LIMIT`) | More cells than `maxCells`, in `csvToXlsx` or `jsonToXlsx`, or more cells than `maxHtmlCells` from HTML input. | Set the limit higher, or reject the input. |
 | | `TypeError` | `maxTextChars`, `maxCells`, `maxHtmlCells` or `maxOutputBytes` is not a number of 0 or more. | Give a number, or `Infinity`. |
-| | `TypeError` | The option `password` is not a string of 1 to 255 UTF-16 units. | Give a valid password. |
+| | `TypeError` | The option `password` or `sourcePassword` is not a string of 1 to 255 UTF-16 units. | Give a valid password. |
+| | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword`. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
 The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage error).

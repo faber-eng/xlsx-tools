@@ -153,6 +153,32 @@ test('a file system without fsync still gets the file', withPatch, async () => {
     }
 })
 
+test('the end waits for the disk only when an old file exists', withPatch, async () => {
+    const original = realFs.fsync
+    let synced = 0
+    const counted = (descriptor: number, done: (error: Error | null) => void) => {
+        synced++
+        original(descriptor, done)
+    }
+    const syncsOf = async (target: string, duringExport?: () => void) => {
+        synced = 0
+        await patched([{ on: realFs, name: 'fsync', value: counted }], async () => {
+            const sink = openFileOutput(target)
+            sink.write(Buffer.from('new'))
+            duringExport?.()
+            await sink.close()
+        })
+        assert.equal(fs.readFileSync(target, 'utf8'), 'new')
+        return synced
+    }
+    const appears = path.join(newFolder(), 'report.xlsx')
+    const disappears = oldReport().target
+    assert.equal(await syncsOf(path.join(newFolder(), 'report.xlsx')), 0)
+    assert.equal(await syncsOf(oldReport().target), 1)
+    assert.equal(await syncsOf(appears, () => fs.writeFileSync(appears, 'old')), 1)
+    assert.equal(await syncsOf(disappears, () => fs.unlinkSync(disappears)), 0)
+})
+
 test('short writes give the complete file in the right order', withPatch, async () => {
     const { target } = oldReport()
     const original = realFs.writev

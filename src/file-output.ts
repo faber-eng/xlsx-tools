@@ -324,8 +324,8 @@ class ReplacingFileSink implements ByteSink {
         try {
             await this.idle()
             this.throwFailure()
-            this.refreshAccess()
-            await this.sync()
+            const replacesOldFile = this.refreshAccess()
+            if (replacesOldFile) await this.sync()
             await this.closeDescriptor()
             this.throwFailure()
             this.state = 'committed'
@@ -340,13 +340,17 @@ class ReplacingFileSink implements ByteSink {
         if (this.failure !== undefined) throw this.failure
     }
 
-    private refreshAccess(): void {
+    /** Reads the path again, because another program can make the file during the export. Returns `true` when an old file exists. */
+    private refreshAccess(): boolean {
         const now = statIfPresent(this.target.file)
-        if (now === undefined || !now.isFile() || (this.access !== undefined && sameAccess(now, this.access))) return
+        if (now === undefined) return false
+        if (!now.isFile() || (this.access !== undefined && sameAccess(now, this.access))) return true
         applyAccess(this.descriptor as number, now, this.output)
         this.access = now
+        return true
     }
 
+    /** Without this wait, a power failure after the rename can leave an empty file where the old file was. A new path has no old file to lose, and the wait costs time for each file. */
     private sync(): Promise<void> {
         return new Promise((resolve, reject) => {
             fs.fsync(this.descriptor as number, error => {

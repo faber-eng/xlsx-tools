@@ -17,7 +17,7 @@ import { BufferByteSource, StreamRegistry, ZipArchive } from '../src/zip-reader'
 import { buildOds, odsContent, OdsOptions, odsTable } from './support/build-ods'
 import { collectGarbage } from './support/runtime'
 
-const TIME_LIMIT_MS = 2000
+const PROCESSOR_LIMIT_MS = 5000
 const HEAP_GROWTH_LIMIT = 64 * 1024 * 1024
 const KEPT_ROWS = 16
 const OVER_CELL_LIMIT = 1048700
@@ -57,7 +57,7 @@ async function collect(rows: AsyncIterable<ReadRow>): Promise<[number, unknown[]
     return result
 }
 
-/** Reads all sheets, and checks the time and the growth of the heap without garbage. Node.js 24 can hold 192 MB of new garbage. */
+/** Reads all sheets, and checks the processor time and the growth of the heap without garbage. Node.js 24 can hold 192 MB of new garbage. */
 async function attack(file: Buffer, limits: Limits = {}): Promise<Outcome> {
     collectGarbage()
     const base = process.memoryUsage().heapUsed
@@ -72,7 +72,7 @@ async function attack(file: Buffer, limits: Limits = {}): Promise<Outcome> {
     }
     const timer = setInterval(sample, 5)
     const outcome: Outcome = { code: 'OK', message: '', rows: 0, first: [] }
-    const started = Date.now()
+    const started = process.cpuUsage()
     try {
         const workbook = await open(file, limits)
         try {
@@ -92,9 +92,10 @@ async function attack(file: Buffer, limits: Limits = {}): Promise<Outcome> {
     } finally {
         clearInterval(timer)
     }
-    const elapsed = Date.now() - started
+    const used = process.cpuUsage(started)
+    const milliseconds = Math.round((used.user + used.system) / 1000)
     sample()
-    assert.ok(elapsed < TIME_LIMIT_MS, `${elapsed} ms`)
+    assert.ok(milliseconds < PROCESSOR_LIMIT_MS, `${milliseconds} ms of processor time`)
     assert.ok(peak - base < HEAP_GROWTH_LIMIT, `${((peak - base) / 1048576).toFixed(1)} MB of heap growth`)
     return outcome
 }

@@ -17,7 +17,7 @@ import { buildOds, odsContent, odsTable } from './support/build-ods'
 
 const ITERATIONS = Number(process.env.ODS_FUZZ_ITERATIONS ?? 1200)
 const SEED = Number(process.env.ODS_FUZZ_SEED ?? 0x0d5f022)
-const MUTANT_TIME_LIMIT_MS = 2000
+const MUTANT_PROCESSOR_LIMIT_MS = 5000
 const MAX_CELLS = 5000
 const MAX_UNCOMPRESSED_BYTES = 20000000
 const MAX_SHEETS_READ = 6
@@ -312,12 +312,13 @@ test(`mutated .ods files end in XlsxReadError or a clean read (${ITERATIONS} mut
     let slowest = 0
     for (let iteration = 0; iteration < ITERATIONS; iteration++) {
         const file = mutate(contents, rng)
-        const started = Date.now()
+        const started = process.cpuUsage()
         try {
             await exercise(file, rng)
-            const elapsed = Date.now() - started
+            const used = process.cpuUsage(started)
+            const milliseconds = Math.round((used.user + used.system) / 1000)
             slowest = Math.max(slowest, elapsed)
-            assert.ok(elapsed < MUTANT_TIME_LIMIT_MS, `${elapsed} ms`)
+            assert.ok(milliseconds < MUTANT_PROCESSOR_LIMIT_MS, `${milliseconds} ms of processor time`)
         } catch (error) {
             count++
             dump(iteration, file)

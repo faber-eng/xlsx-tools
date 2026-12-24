@@ -93,7 +93,7 @@ class OpenHandler extends GlobalsHandlerBase {
     private globalRecord(id: number, data: Buffer, start: number, length: number, streamOffset: number): void {
         switch (id) {
             case REC_FILEPASS:
-                throw new XlsxReadError('ENCRYPTED', 'The .xls file is encrypted. The reader does not open files with a password.')
+                throw new XlsxReadError('ENCRYPTED', 'The .xls file is encrypted. The reader does not open .xls files with a password.')
             case REC_DATEMODE:
                 if (length < 2) throw shortRecord(id, streamOffset)
                 this.date1904 = data.readUInt16LE(start) === 1

@@ -74,6 +74,8 @@ export interface ByteSource {
     read(position: number, length: number): Promise<Buffer>
     stream(start: number, endInclusive: number): Readable
     openReader(): Promise<RawReader>
+    /** Only a source that holds an open handle or a key has it. */
+    close?(): Promise<void>
 }
 
 /** Positioned reads on one open file for a raw copy. `read` returns a new buffer that the caller keeps. `close` waits for the read in flight. */
@@ -189,6 +191,10 @@ export class BufferByteSource implements ByteSource {
         const read = (position: number, length: number): Promise<Buffer> => this.read(position, length)
         return { read, close: () => Promise.resolve() }
     }
+}
+
+function encryptedEntry(entry: ZipEntry): XlsxReadError {
+    return new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted. The reader cannot open it, with or without a password.`)
 }
 
 function safeNumber(value: bigint, what: string): number {
@@ -384,7 +390,7 @@ export class ZipArchive {
                 throw new XlsxReadError('BAD_ZIP', `The zip entry name ${JSON.stringify(entry.name.substring(0, 80))} is not valid UTF-8. Save the file again in Excel.`)
             }
             refuseUnsafeName(entry.name)
-            if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)
+            if (entry.encrypted) throw encryptedEntry(entry)
             if (entry.method !== 0 && entry.method !== 8) {
                 throw new XlsxReadError('UNSUPPORTED', `The zip entry ${entry.name} uses compression method ${entry.method}. A template can have only methods 0 and 8.`)
             }
@@ -430,7 +436,7 @@ export class ZipArchive {
      */
     async *rawChunks(entry: ZipEntry, registry: StreamRegistry, shared?: RawReader): AsyncGenerator<Buffer, void, undefined> {
         if (!this.rawCopyValidated) throw new Error('rawChunks needs validateForRawCopy to finish first')
-        if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)
+        if (entry.encrypted) throw encryptedEntry(entry)
         if (entry.method !== 0 && entry.method !== 8) {
             throw new XlsxReadError('UNSUPPORTED', `The zip entry ${entry.name} uses compression method ${entry.method}. The reader supports only methods 0 and 8.`)
         }
@@ -480,7 +486,7 @@ export class ZipArchive {
      * error when the entry inflates past its declared size.
      */
     async *chunks(entry: ZipEntry, registry: StreamRegistry): AsyncGenerator<Buffer, void, undefined> {
-        if (entry.encrypted) throw new XlsxReadError('ENCRYPTED', `The zip entry ${entry.name} is encrypted`)
+        if (entry.encrypted) throw encryptedEntry(entry)
         if (entry.method !== 0 && entry.method !== 8) {
             throw new XlsxReadError('UNSUPPORTED', `The zip entry ${entry.name} uses compression method ${entry.method}. The reader supports only methods 0 and 8.`)
         }

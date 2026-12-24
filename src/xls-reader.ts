@@ -15,7 +15,7 @@ import {
 import { XlsxReadError } from './xlsx-read-error'
 import { StreamRegistry } from './zip-reader'
 
-async function openAccess(opened: OpenedSource): Promise<RandomAccess> {
+export async function openAccess(opened: OpenedSource): Promise<RandomAccess> {
     if (opened.buffer !== undefined) return new BufferRandomAccess(opened.buffer)
     return FileRandomAccess.open(opened.path as string, opened.size)
 }
@@ -41,19 +41,15 @@ export class XlsWorkbookReader implements RawWorkbook {
 
     readonly sheets: readonly SheetInfo[]
 
-    static async open(opened: OpenedSource, limit: number | undefined, text: TextBudget | undefined): Promise<XlsWorkbookReader> {
-        const access = await openAccess(opened)
-        try {
-            const file = await CompoundFile.open(access)
-            const budget: ReadBudget | undefined = limit === undefined ? undefined : { limit, remaining: limit }
-            if (budget !== undefined && file.workbook.size > budget.remaining) throw budgetError(budget)
-            const registry: StreamRegistry = { streams: new Set(), closed: false }
-            const globals = await readXlsGlobals(file, registry, budget)
-            return new XlsWorkbookReader(opened, access, file, globals, budget, registry, text)
-        } catch (error) {
-            await access.close()
-            throw error
-        }
+    /** It owns `access` after it returns. When it throws, the caller closes `access`. */
+    static async open(
+        opened: OpenedSource, access: RandomAccess, file: CompoundFile, limit: number | undefined, text: TextBudget | undefined
+    ): Promise<XlsWorkbookReader> {
+        const budget: ReadBudget | undefined = limit === undefined ? undefined : { limit, remaining: limit }
+        if (budget !== undefined && file.workbook.size > budget.remaining) throw budgetError(budget)
+        const registry: StreamRegistry = { streams: new Set(), closed: false }
+        const globals = await readXlsGlobals(file, registry, budget)
+        return new XlsWorkbookReader(opened, access, file, globals, budget, registry, text)
     }
 
     private loadData(limit: number): Promise<XlsGlobalsData> {

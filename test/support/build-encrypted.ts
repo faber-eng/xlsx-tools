@@ -1,4 +1,5 @@
 import { createCipheriv, createHash, createHmac, randomBytes } from 'crypto'
+import { buildCfb, CfbOptions } from './build-xls'
 
 /** Writes the `EncryptionInfo` and `EncryptedPackage` streams of [MS-OFFCRYPTO]. It does not use the code under test. */
 export interface EncryptedStreams {
@@ -12,6 +13,8 @@ export interface AgileBuild {
     spinCount?: number
     saltSize?: number
     plain?: Buffer
+    /** Fills the package stream to this length before the HMAC. The plain size does not change. */
+    streamBytes?: number
 }
 
 export interface StandardBuild {
@@ -92,7 +95,8 @@ export function buildAgile(password: string, options: AgileBuild = {}): Encrypte
         const iv = sized(sha(hash, keySalt, le32(segment)), 16, 0x36)
         segments.push(encrypt('cbc', packageKey, iv, plain.subarray(segment * 4096, segment * 4096 + 4096)))
     }
-    const pkg = Buffer.concat(segments)
+    let pkg: Buffer = Buffer.concat(segments)
+    if (options.streamBytes !== undefined) pkg = sized(pkg, options.streamBytes, 0x5a)
 
     const hmacKey = randomBytes(hashSize)
     const hmacValue = createHmac(hash.toLowerCase(), hmacKey).update(pkg).digest()
@@ -112,6 +116,14 @@ export function buildAgile(password: string, options: AgileBuild = {}): Encrypte
         `encryptedVerifierHashInput="${verifierInput}" encryptedVerifierHashValue="${verifierHash}" encryptedKeyValue="${keyValue}"/>` +
         '</keyEncryptor></keyEncryptors></encryption>'
     return { info: agileInfo(xml), pkg }
+}
+
+export function encryptedFile(streams: EncryptedStreams, options: CfbOptions = {}): Buffer {
+    return buildCfb([{ name: 'EncryptionInfo', data: streams.info }, { name: 'EncryptedPackage', data: streams.pkg }], options)
+}
+
+export function encrypted(plain: Buffer, password: string, options: AgileBuild = {}, cfb: CfbOptions = {}): Buffer {
+    return encryptedFile(buildAgile(password, { ...options, plain }), cfb)
 }
 
 export function agileInfo(xml: string): Buffer {

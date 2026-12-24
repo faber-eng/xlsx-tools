@@ -21,6 +21,7 @@ import { CellTags, EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellTags, cellX
 import { absolutePath } from './absolute-path'
 import { isSameFile } from './same-file'
 import { OpenedSource, openSource } from './workbook-source'
+import { checkPassword } from './office-password'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
 import { XlsxReadError } from './xlsx-read-error'
@@ -1019,6 +1020,7 @@ export class XlsxTemplate {
         for (const writer of Array.from(this.writers)) await writer.abort(error).catch(() => {})
         this.registry.closed = true
         for (const stream of Array.from(this.registry.streams)) stream.destroy()
+        await this.base.archive.source.close?.()
         await this.opened.dispose()
     }
 }
@@ -1032,16 +1034,19 @@ export async function openTemplate(source: XlsxSource, options: OpenTemplateOpti
         const value = options[name]
         if (value !== undefined && (!Number.isFinite(value) || value < 0)) throw new TypeError(`${name} must be a number of bytes, 0 or more`)
     }
+    if (options.password !== undefined) checkPassword(options.password)
     const opened = await openSource(source, options.maxSourceBytes ?? DEFAULT_MAX_SOURCE_BYTES)
     const registry: StreamRegistry = { streams: new Set(), closed: false }
+    let base: TemplateBase | undefined
     try {
-        const base = await buildTemplateBase(opened, options, registry)
+        base = await buildTemplateBase(opened, options, registry)
         if (options.allowActiveContent !== true) await checkActiveContent(base)
         const template = new XlsxTemplate(base, opened, registry)
         await template.prepare()
         return template
     } catch (error) {
         registry.closed = true
+        await base?.archive.source.close?.()
         await opened.dispose()
         throw error
     }

@@ -79,12 +79,10 @@ const baseStream = buildWorkbookStream({ sheets: [{ name: 'Data', records: numbe
 
 damagedCase('an .xls file with FILEPASS fails with ENCRYPTED', xls([cell.number(0, 0, 1)], { filepass: true }), 'ENCRYPTED', /The \.xls file is encrypted/)
 
-test('an encrypted .xlsx file fails with ENCRYPTED and says .xlsx', async () => {
-    const image = buildCfb([{ name: 'EncryptionInfo', data: Buffer.alloc(100) }, { name: 'EncryptedPackage', data: Buffer.alloc(5000) }])
-    const error = await failure(image)
-    assert.equal(error.code, 'ENCRYPTED')
-    assert.match(error.message, /encrypted \.xlsx file/)
-    assert.equal((await failure(path.join(fixtures, 'excel-password.xlsx'))).code, 'ENCRYPTED')
+test('an encrypted file without a password fails with ENCRYPTED', async () => {
+    const encrypted = await failure(path.join(fixtures, 'excel-password.xlsx'))
+    assert.equal(encrypted.code, 'ENCRYPTED')
+    assert.match(encrypted.message, /Give it with the option "password"/)
     const real = await failure(path.join(fixtures, 'excel-password.xls'))
     assert.equal(real.code, 'ENCRYPTED')
     assert.match(real.message, /\.xls file is encrypted/)

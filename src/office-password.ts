@@ -1,8 +1,8 @@
 import { createDecipheriv, createHash, hash as hashOnce, timingSafeEqual } from 'crypto'
 import { AgileEncryption, damagedEncryption, EncryptionInfo, OfficeHash, StandardEncryption, STANDARD_SPIN_COUNT } from './encryption-info'
-import { XlsxReadError, XlsxReadErrorCode } from './xlsx-read-error'
+import { XlsxReadError } from './xlsx-read-error'
 
-/** Excel encrypts a workbook that has only a protected structure with this password. */
+/** Excel encrypts an .xls workbook that has only a protected structure with this password, and the .xlsx that a person saves from it. */
 export const FIXED_PASSWORD = 'VelvetSweatshop'
 export const MAX_FIXED_PASSWORD_SPIN = 100000
 export const MAX_PASSWORD_UNITS = 255
@@ -60,8 +60,7 @@ export async function unlockPackage(info: EncryptionInfo, password: string | und
         if (found !== undefined) return found
     }
     if (password === undefined) throw new XlsxReadError('ENCRYPTED', 'The file has a password. Give it with the option "password".')
-    // The public type of the codes gets this value together with the option `password`.
-    throw new XlsxReadError('WRONG_PASSWORD' as XlsxReadErrorCode, 'The password is wrong.')
+    throw new XlsxReadError('WRONG_PASSWORD', 'The password is wrong.')
 }
 
 export function clearPackageKey(packageKey: PackageKey): void {

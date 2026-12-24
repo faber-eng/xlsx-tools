@@ -13,7 +13,10 @@ import { detectSource, ENCODING_SNIFF_BYTES, OpenedSource, openSource, removeTem
 import { TsvWorkbookReader } from './tsv-reader'
 import { HtmlWorkbookReader } from './html-reader'
 import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
-import { XlsWorkbookReader } from './xls-reader'
+import { openAccess, XlsWorkbookReader } from './xls-reader'
+import { CompoundFile } from './cfb-reader'
+import { EncryptedSource } from './encrypted-source'
+import { checkPassword } from './office-password'
 import { Budget, budgetOf } from './limits'
 import { XlsxReadError } from './xlsx-read-error'
 import { MAX_SHEETS } from './workbook-limits'
@@ -60,6 +63,12 @@ export interface ReadOptions {
 
 /** Options for opening a workbook. */
 export interface OpenWorkbookOptions {
+    /**
+     * The password of an encrypted .xlsx file, 1 to 255 UTF-16 units. A file without encryption opens too, and the reader then ignores the password.
+     * The password does not prove who made the file: a person who can replace the file can put a file without encryption in its place.
+     * The reader writes no decrypted data to the disk.
+     */
+    password?: string
     /**
      * A limit for the bytes that the reader inflates from all zip entries together. It counts the real bytes, not the sizes in the zip headers.
      * For an HTML, SpreadsheetML or tab-separated file it counts the bytes that the reader reads, in all passes. For a UTF-16 or multi-byte source (not tab-separated), the conversion counts the source bytes once. Each later pass counts the UTF-8 bytes that it reads from the temporary file. Use it for files from users. The default is no limit.
@@ -439,6 +448,7 @@ class WorkbookReader implements RawWorkbook {
     async close(): Promise<void> {
         if (this.registry.closed) return
         this.registry.closed = true
+        const sourceClosed = this.archive.source.close?.()
         const open: Promise<void>[] = []
         for (const stream of this.registry.streams) {
             open.push(new Promise(resolve => {
@@ -448,7 +458,7 @@ class WorkbookReader implements RawWorkbook {
             stream.destroy()
         }
         try {
-            await Promise.all(open)
+            await Promise.all([...open, sourceClosed])
         } finally {
             this.sharedStrings = undefined
             this.styles = undefined
@@ -577,7 +587,7 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
 
 /**
  * Opens an .xlsx file, an Excel 97-2003 .xls file (BIFF8), an OpenDocument spreadsheet (.ods), an HTML table file, a SpreadsheetML 2003 file
- * or a tab-separated text file.
+ * or a tab-separated text file. An encrypted .xlsx file opens with the `password` option.
  * The reader finds the format from the first bytes, not from the file name. An HTML file has one sheet for each table.
  * Call `close()` when you finish. It removes the temporary file of a stream source, and the temporary file that an .ods file with many sheets can need.
  */
@@ -586,6 +596,8 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
     const maxSourceBytes = options.maxSourceBytes
     if (maxSourceBytes !== undefined && (!Number.isFinite(maxSourceBytes) || maxSourceBytes < 0)) throw new TypeError('maxSourceBytes must be a number of bytes, 0 or more')
+    const password = options.password
+    if (password !== undefined) checkPassword(password)
     const text = budgetOf(options.maxTextChars, 'maxTextChars')
     const cells = budgetOf(options.maxCells, 'maxCells')
     let requested: TextEncoding | undefined
@@ -595,7 +607,7 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     }
     const opened = await openSource(source, maxSourceBytes)
     try {
-        const workbook = await openFormat(opened, budget, text, requested)
+        const workbook = await openFormat(opened, budget, text, requested, password)
         workbook.cellBudget = cells
         return new StreamingWorkbook(workbook)
     } catch (error) {
@@ -604,10 +616,12 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     }
 }
 
-async function openFormat(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined, requested: TextEncoding | undefined): Promise<RawWorkbook> {
+async function openFormat(
+    opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined, requested: TextEncoding | undefined, password: string | undefined
+): Promise<RawWorkbook> {
     const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES), requested)
     switch (detected.format) {
-        case 'xls': return await XlsWorkbookReader.open(opened, budget, text)
+        case 'xls': return await openCompoundFile(opened, budget, text, password)
         case 'spreadsheetml': return await SpreadsheetMlWorkbookReader.open(opened, detected, budget, text)
         case 'html': return await HtmlWorkbookReader.open(opened, detected, budget, text)
         case 'tsv': return await TsvWorkbookReader.open(opened, detected, budget, text)
@@ -616,7 +630,24 @@ async function openFormat(opened: OpenedSource, budget: number | undefined, text
     return await openZip(byteSource, budget, opened.temporaryDirectory, text)
 }
 
-async function openZip(byteSource: ByteSource, budget: number | undefined, temporaryDirectory: string | undefined, text: TextBudget | undefined): Promise<RawWorkbook> {
+/** A compound file is an .xls file or an encrypted package. */
+async function openCompoundFile(opened: OpenedSource, budget: number | undefined, text: TextBudget | undefined, password: string | undefined): Promise<RawWorkbook> {
+    const access = await openAccess(opened)
+    let source: EncryptedSource | undefined
+    try {
+        const file = await CompoundFile.open(access)
+        if (file.encryption === undefined) return await XlsWorkbookReader.open(opened, access, file, budget, text)
+        source = await EncryptedSource.open(access, file, password)
+        return await openZip(source, budget, opened.temporaryDirectory, text, true)
+    } catch (error) {
+        await (source ?? access).close()
+        throw error
+    }
+}
+
+async function openZip(
+    byteSource: ByteSource, budget: number | undefined, temporaryDirectory: string | undefined, text: TextBudget | undefined, encrypted = false
+): Promise<RawWorkbook> {
     const archive = await ZipArchive.open(byteSource)
     if (budget !== undefined) archive.limitInflatedBytes(budget)
     const registry: StreamRegistry = { streams: new Set(), closed: false }
@@ -625,6 +656,7 @@ async function openZip(byteSource: ByteSource, budget: number | undefined, tempo
         const { findOdsContent } = await import('./ods-package')
         const odsContent = await findOdsContent(archive, registry)
         if (odsContent !== undefined) {
+            if (encrypted) throw new XlsxReadError('UNSUPPORTED', 'The encrypted file holds an .ods file. The reader opens only .xlsx files with a password.')
             const { OdsWorkbookReader } = await import('./ods-reader')
             return await OdsWorkbookReader.open(archive, odsContent, registry, temporaryDirectory, text)
         }

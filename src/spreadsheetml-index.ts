@@ -1,3 +1,4 @@
+import { ownText } from './own-text'
 import { isDateFormatCode } from './read-values'
 import { XlsxReadError } from './xlsx-read-error'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
@@ -119,7 +120,7 @@ export class SpreadsheetMlIndexHandler implements XmlHandler {
         if (name.length > MAX_SHEET_NAME_CHARS) {
             throw new XlsxReadError('LIMIT', `A sheet name is longer than ${MAX_SHEET_NAME_CHARS} characters`)
         }
-        this.names.push(name)
+        this.names.push(ownText(name))
         this.states.push('visible')
         if (count >= this.starts.length) {
             this.starts = grown(this.starts)
@@ -156,13 +157,14 @@ export class SpreadsheetMlIndexHandler implements XmlHandler {
     }
 
     private openStyle(attributes: XmlAttributes): void {
-        const id = attributes.get('ID')
-        if (id === undefined || id.length > MAX_STYLE_ID_CHARS) return
+        const declared = attributes.get('ID')
+        if (declared === undefined || declared.length > MAX_STYLE_ID_CHARS) return
+        const id = ownText(declared)
         const parent = attributes.get('Parent')
         if (this.styles.size >= MAX_SPREADSHEETML_STYLES && !this.styles.has(id)) {
             throw new XlsxReadError('LIMIT', `The SpreadsheetML file has more than ${MAX_SPREADSHEETML_STYLES} styles.`)
         }
-        this.styles.set(id, { parent: parent !== undefined && parent.length <= MAX_STYLE_ID_CHARS ? parent : undefined, isDate: undefined })
+        this.styles.set(id, { parent: parent !== undefined && parent.length <= MAX_STYLE_ID_CHARS ? ownText(parent) : undefined, isDate: undefined })
         this.styleId = id
     }
 

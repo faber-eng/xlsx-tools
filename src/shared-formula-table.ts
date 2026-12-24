@@ -1,6 +1,7 @@
 import { CompiledFormula, MAX_FORMULA_CHARS, MAX_ROW, compileFormula, compiledFormulaBytes, shiftFormula } from './formula-references'
 import { parseRangeText } from './template-refs'
 import { MAX_SHARED_FORMULAS, MAX_SHARED_FORMULA_BYTES } from './sheet-rows'
+import { ownText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
 
 interface Master {
@@ -32,7 +33,7 @@ export class SharedFormulaTable {
     }
 
     register(index: number, row: number, column: number, text: string, ref: string | undefined): void {
-        const compiled = compileFormula(text)
+        const compiled = compileFormula(ownText(text))
         const bytes = compiledFormulaBytes(compiled)
         const previous = this.masters.get(index)
         if (previous !== undefined) {

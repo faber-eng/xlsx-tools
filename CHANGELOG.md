@@ -9,6 +9,15 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.30.2 (unreleased)
+
+Update to this version if you open files from users.
+
+### Fixed
+
+- **Security: a small bad file could use hundreds of megabytes of memory and stop the process.** A short text, for example a cell, a sheet name or a style ID, kept a large part of the file in memory. A normal file has many texts in each part, so it does not show this. The reader had this problem for `.xlsx`, SpreadsheetML and HTML files. It was also in the conversions that read these files, and in `openTemplate`. Files in the `.xls` binary format did not have it.
+- A template with an element name longer than 1,024 characters now fails with the code `LIMIT`. The same applies to more than 1,048,576 characters of namespace declarations in scope.
+
 ## 0.30.1 (2026-12-24)
 
 ### Fixed

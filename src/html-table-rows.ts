@@ -2,6 +2,7 @@ import { CellValue, DateTimeZone } from './cell-values'
 import { HtmlAttributes, HtmlTokenHandler } from './html-tokenizer'
 import { HtmlClassFormats, inlineFormatKind, NumberFormatKind } from './html-number-formats'
 import { HtmlTableListener, HtmlTableTracker } from './html-table-tracker'
+import { appendText, BlockTexts } from './own-text'
 import { RowQueue } from './row-queue'
 import { MAX_ROW_CELLS, MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
 import { TextCellHints, typedTextCell, TextTyping } from './text-cell-typing'
@@ -73,7 +74,7 @@ export class HtmlCellText {
                 this.out += ' '
                 this.pendingSpace = false
             }
-            this.out += piece.substring(index, end)
+            this.out = appendText(this.out, piece.substring(index, end))
             this.endsWithLineFeed = false
             index = end
         }
@@ -182,11 +183,16 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
     private nextRowIsSpacer = false
     private rowIsSpacer = false
     private readonly cellText = new HtmlCellText()
+    private readonly blockTexts = new BlockTexts()
 
     constructor(private readonly conversion: HtmlConversion) {}
 
     get pauseRequested(): boolean {
         return this.queue.pauseRequested
+    }
+
+    startBlock(chars: number): void {
+        this.blockTexts.startBlock(chars)
     }
 
     startTag(name: string, attributes: HtmlAttributes | undefined, offset: number): void {
@@ -304,7 +310,7 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
         if (value !== null) {
             const values = this.values
             while (values.length < column) values.push(null)
-            values.push(value)
+            values.push(typeof value === 'string' ? this.blockTexts.keep(value) : value)
         }
         const end = Math.min(column + this.cellColumnSpan, MAX_ROW_CELLS)
         if (this.cellRowSpan > 1) {

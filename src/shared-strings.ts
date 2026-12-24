@@ -1,3 +1,4 @@
+import { appendText, BlockTexts } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
 import { decodeEscapes } from './read-values'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
@@ -86,9 +87,14 @@ export class SharedStringTable {
 export class SharedStringsHandler implements XmlHandler {
     wantsText = false
     private phoneticDepth = 0
+    private readonly blockTexts = new BlockTexts()
     private current = ''
 
     constructor(private readonly table: SharedStringTable) {}
+
+    startBlock(chars: number): void {
+        this.blockTexts.startBlock(chars)
+    }
 
     open(name: string, _attributes: XmlAttributes): void {
         if (name === 't') {
@@ -103,7 +109,7 @@ export class SharedStringsHandler implements XmlHandler {
     }
 
     text(text: string): void {
-        this.current += text
+        this.current = appendText(this.current, text)
         if (this.current.length > MAX_XML_TOKEN_CHARS) {
             throw new XlsxReadError('LIMIT', `A shared string is longer than ${MAX_XML_TOKEN_CHARS} characters`)
         }
@@ -115,7 +121,7 @@ export class SharedStringsHandler implements XmlHandler {
         } else if (name === 'rPh') {
             this.phoneticDepth--
         } else if (name === 'si') {
-            this.table.add(decodeEscapes(this.current))
+            this.table.add(this.blockTexts.keep(decodeEscapes(this.current)))
             this.current = ''
         }
     }

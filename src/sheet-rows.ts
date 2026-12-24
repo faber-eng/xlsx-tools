@@ -1,5 +1,6 @@
 import { ArrayAreas, arrayRangeProblem, parseArrayBounds } from './array-areas'
 import { CellValue, DateTimeZone } from './cell-values'
+import { appendText, BlockTexts, ownText } from './own-text'
 import { RowQueue } from './row-queue'
 import { FormulaValue, ReadCellValue } from './object-values'
 import { CompiledFormula, MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength, compileFormula, compiledFormulaBytes, shiftFormula } from './formula-references'
@@ -122,6 +123,7 @@ function columnOfReference(reference: string): number {
 export class SheetRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
+    private readonly blockTexts = new BlockTexts()
     readonly queue = new RowQueue<ReadCellValue>()
 
     private lastRow = 0
@@ -161,6 +163,10 @@ export class SheetRowsHandler implements XmlHandler {
         return this.queue.pauseRequested
     }
 
+    startBlock(chars: number): void {
+        this.blockTexts.startBlock(chars)
+    }
+
     open(name: string, attributes: XmlAttributes): void {
         if (this.finished) return
         switch (name) {
@@ -186,13 +192,13 @@ export class SheetRowsHandler implements XmlHandler {
 
     text(text: string): void {
         if (this.inValue) {
-            this.valueText += text
+            this.valueText = appendText(this.valueText, text)
             if (this.valueText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
         } else if (this.inInlineText) {
-            this.inlineText += text
+            this.inlineText = appendText(this.inlineText, text)
             if (this.inlineText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
         } else if (this.inFormula) {
-            this.formulaText += text
+            this.formulaText = appendText(this.formulaText, text)
             if (this.formulaText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
         }
     }
@@ -275,17 +281,26 @@ export class SheetRowsHandler implements XmlHandler {
             const formula = this.resolveFormula()
             if (formula !== undefined) {
                 if (this.arrayRange === undefined) this.checkFormulaPlace()
-                const result = this.hasValue ? this.cellValue() : null
-                if (typeof result === 'string') this.chargeText(result.length)
+                const result = this.hasValue ? this.keptValue() : null
                 this.chargeText(formula.length)
-                this.store(new FormulaValue(formula, result, this.arrayRange))
+                this.store(new FormulaValue(this.keepText(formula), result, this.arrayRange === undefined ? undefined : this.keepText(this.arrayRange)))
                 return
             }
         }
         if (!this.hasValue) return
+        this.store(this.keptValue())
+    }
+
+    private keptValue(): CellValue {
         const value = this.cellValue()
-        if (typeof value === 'string') this.chargeText(value.length)
-        this.store(value)
+        if (typeof value !== 'string') return value
+        this.chargeText(value.length)
+        return this.cellType === 's' ? value : this.keepText(value)
+    }
+
+    /** Only a value that makes the row longer counts for the block. A hostile file can write to one cell many times. */
+    private keepText(text: string): string {
+        return this.cellColumn < this.values.length ? ownText(text) : this.blockTexts.keep(text)
     }
 
     private chargeText(length: number): void {

@@ -2,6 +2,7 @@ import { StringDecoder } from 'string_decoder'
 import { StrictUtf8Decoder } from './strict-utf8'
 import { escapeXml } from './xml'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlScanner } from './xml-scanner'
+import { appendText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const XML_OUTPUT_BUFFER_CHARS = 65536
@@ -434,7 +435,7 @@ export class XmlRewriter {
     private onText(text: string): void {
         if (this.dropDepth > 0) {
             if (this.mode === MODE_TRANSFORM) {
-                this.captured += text
+                this.captured = appendText(this.captured, text)
                 if (this.captured.length > this.maxChars) {
                     throw new XlsxReadError('LIMIT', `An element has more than ${this.maxChars} characters of text`)
                 }

@@ -2,6 +2,7 @@ import { ExpandedBudget } from './shared-formula-table'
 import { MAX_FORMULA_CHARS, MAX_ROW, checkFormulaLength } from './formula-references'
 import { SharedFormulaTable } from './shared-formula-table'
 import { MAX_PLACEHOLDER_STRINGS, MAX_TEMPLATE_ROW_CHARS, MarkerCell, PLACEHOLDER_PATTERN, SharedMasterCell } from './template-plan'
+import { appendText, ownText } from './own-text'
 import { TemplateError } from './template-error'
 import { cellPosition, parseCellPosition, parseRangeText } from './template-refs'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
@@ -171,7 +172,7 @@ export class WorksheetScan implements XmlHandler {
     }
 
     text(text: string): void {
-        this.buffer += text
+        this.buffer = appendText(this.buffer, text)
         if (this.buffer.length > MAX_XML_TOKEN_CHARS) throw new XlsxReadError('LIMIT', `An element of ${this.options.partName} has more than ${MAX_XML_TOKEN_CHARS} characters of text`)
     }
 
@@ -399,7 +400,7 @@ export class WorksheetScan implements XmlHandler {
         const text = this.takeText(target)
         if (text === undefined) return
         if (target === 'v') this.value = text
-        else if (target === 'is') this.inlineText += text
+        else if (target === 'is') this.inlineText = appendText(this.inlineText, text)
         else this.formula = text
     }
 
@@ -442,7 +443,7 @@ export class WorksheetScan implements XmlHandler {
             if (++options.markerBudget.used > MAX_PLACEHOLDER_STRINGS) {
                 throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_PLACEHOLDER_STRINGS} cells with a {{key}} text`)
             }
-            this.result.markers.push({ sheetIndex: options.sheetIndex, row, column, key: marker, style: this.cellStyle })
+            this.result.markers.push({ sheetIndex: options.sheetIndex, row, column, key: ownText(marker), style: this.cellStyle })
         }
         if (this.current >= 0) {
             const data = this.result.areas[this.current]
@@ -451,18 +452,18 @@ export class WorksheetScan implements XmlHandler {
                 throw new XlsxReadError('LIMIT', `The area row has more than ${MAX_TEMPLATE_ROW_CHARS} characters of formulas, constants and keys`)
             }
             if (this.formulaType === 'shared' && this.formulaIndex >= 0 && text !== undefined && this.formula !== undefined && this.formula.replace(/^=/, '').length > 0) {
-                data.sharedMasters.push({ index: this.formulaIndex, column, text: this.formula.replace(/^=/, ''), ref: this.formulaRef })
+                data.sharedMasters.push({ index: this.formulaIndex, column, text: ownText(this.formula.replace(/^=/, '')), ref: ownOptional(this.formulaRef) })
             }
             data.cells.push({
                 column,
                 style: this.cellStyle,
-                type: this.cellType,
-                value: this.value,
-                inlineText: this.inlineText,
-                formula: text,
-                formulaType: this.formulaType,
-                formulaRef: this.formulaRef,
-                marker
+                type: ownText(this.cellType),
+                value: ownText(this.value),
+                inlineText: ownText(this.inlineText),
+                formula: ownOptional(text),
+                formulaType: ownOptional(this.formulaType),
+                formulaRef: ownOptional(this.formulaRef),
+                marker: ownOptional(marker)
             })
         }
     }
@@ -505,4 +506,8 @@ export class WorksheetScan implements XmlHandler {
         if (check === undefined) return
         if (check(text, where, rule)) this.result.affected = true
     }
+}
+
+function ownOptional(text: string | undefined): string | undefined {
+    return text === undefined ? undefined : ownText(text)
 }

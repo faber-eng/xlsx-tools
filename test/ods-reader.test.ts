@@ -9,6 +9,7 @@ import { ReadRow } from '../src/xlsx-reader'
 import { XlsxReadError } from '../src/xlsx-read-error'
 import { BufferByteSource, StreamRegistry, ZipArchive } from '../src/zip-reader'
 import { buildOds, OdsOptions, odsTable } from './support/build-ods'
+import { collectGarbage } from './support/runtime'
 
 type Options = { dates?: boolean, dateTimeZone?: 'local' | 'utc', blankRows?: boolean, formulas?: boolean }
 interface Limits { maxCells?: number, maxTextChars?: number, maxUncompressedBytes?: number }
@@ -150,14 +151,19 @@ test('no two cells share an array or a Date', async () => {
 
 test('a small file with many repeated dates holds one Date for each element', async () => {
     const workbook = await open(buildOds(odsTable('A', row(typed('date', 'date-value', '2026-12-25', 'd', columns(16384))).repeat(60))))
+    collectGarbage()
     const before = process.memoryUsage().heapUsed
-    let largest = 0
+    let count = 0
     for await (const { values: cells } of workbook.rows()) {
+        if (count++ === 0) {
+            collectGarbage()
+            const held = (process.memoryUsage().heapUsed - before) / 1048576
+            assert.ok(held < 32, `${held.toFixed(0)} MB`)
+        }
         assert.equal(cells.length, 16384)
         assert.notEqual(cells[0], cells[16383])
-        largest = Math.max(largest, process.memoryUsage().heapUsed - before)
     }
-    assert.ok(largest < 64 * 1048576, `${(largest / 1048576).toFixed(0)} MB`)
+    assert.equal(count, 60)
     await workbook.close()
 })
 

@@ -57,12 +57,19 @@ async function collect(rows: AsyncIterable<ReadRow>): Promise<[number, unknown[]
     return result
 }
 
-/** Reads all sheets, and checks the time and the heap growth. */
+/** Reads all sheets, and checks the time and the growth of the heap without garbage. Node.js 24 can hold 192 MB of new garbage. */
 async function attack(file: Buffer, limits: Limits = {}): Promise<Outcome> {
     collectGarbage()
     const base = process.memoryUsage().heapUsed
     let peak = base
-    const sample = (): void => { peak = Math.max(peak, process.memoryUsage().heapUsed) }
+    const sample = (): void => {
+        let used = process.memoryUsage().heapUsed
+        if (used - base >= HEAP_GROWTH_LIMIT) {
+            collectGarbage()
+            used = process.memoryUsage().heapUsed
+        }
+        peak = Math.max(peak, used)
+    }
     const timer = setInterval(sample, 5)
     const outcome: Outcome = { code: 'OK', message: '', rows: 0, first: [] }
     const started = Date.now()

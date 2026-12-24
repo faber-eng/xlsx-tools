@@ -9,6 +9,18 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.31.0 (DATE)
+
+### Added
+
+- **Read `.ods` files.** `openWorkbook`, `readRows`, `readObjects`, the conversions and the command line now read OpenDocument spreadsheets, for example from LibreOffice Calc. Memory use stays flat. The reader gives values and the results of formulas. It does not give the formulas, and it does not open files with a password. See "Read an .ods file" in the README.
+
+### Changed
+
+- `workbook.format` and the type `WorkbookFormat` have the new value `'ods'`. If your code has a `switch` over all formats, add a case.
+- An `.ods` file caused an error before. It now opens.
+- Two error messages for files that are not a workbook now name `.ods`. The codes did not change.
+
 ## 0.30.2 (2026-12-25)
 
 Update to this version if you open files from users.

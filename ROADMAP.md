@@ -17,7 +17,7 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Read .ods"] --> s9["9. Protection, passwords,<br/>comments, conditional<br/>formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9["9. Protection, passwords,<br/>comments, conditional<br/>formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
@@ -51,7 +51,7 @@ flowchart TB
 
 ## Next steps
 
-- [ ] Step 8: read `.ods` files. A streaming reader for OpenDocument spreadsheets, because LibreOffice users save `.ods` files. Until then, an `.ods` file causes a named error.
+- [x] Step 8: read `.ods` files. A streaming reader for OpenDocument spreadsheets, because LibreOffice users save `.ods` files. It gives the results of formulas, not the formulas.
 - [ ] Step 9: sheet features. Sheet protection, comments, conditional formatting and rich text, because reports need these features. Read and write files that have an open password, with a `password` option: AES for `.xlsx`, RC4 for `.xls` (read only). Many companies send their reports with a password. The reader decrypts to a temporary file in blocks, so memory stays flat. A limit stops a file that asks for too many key rounds.
 - [ ] A speed pass over the JavaScript code.
 - [ ] A review of the API.

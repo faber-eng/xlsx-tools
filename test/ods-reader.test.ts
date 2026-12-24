@@ -110,7 +110,8 @@ test('an error cell gives its shown text, also from an old LibreOffice', async (
 test('the text of a cell', async () => {
     const cases: [string, string][] = [
         ['<text:p>a</text:p><text:p/><text:p>b</text:p>', 'a\n\nb'],
-        ['<text:p>  a \n\t b  </text:p>', 'a b'],
+        ['<text:p>\n  a \n\t b  \n</text:p>', 'a b'],
+        ['<text:p> a   <text:span> b</text:span></text:p><text:p> c </text:p>', ' a    b\n c '],
         ['<text:p>a<text:s/>b<text:s text:c="3"/>c<text:tab/>d<text:line-break/>e</text:p>', 'a b   c\td\ne'],
         ['<text:p>a <text:span>b</text:span> <text:a>c</text:a></text:p>', 'a b c'],
         ['<text:p>a<text:note><text:p>no</text:p></text:note>b<draw:frame><text:p>no</text:p></draw:frame>c</text:p>', 'abc'],

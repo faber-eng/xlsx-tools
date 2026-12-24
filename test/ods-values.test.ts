@@ -173,16 +173,17 @@ test('durations as Date and serial', () => {
     assert.ok(odsDuration('P2958465D', DATES) instanceof Date)
 })
 
-test('white space collapses in one paragraph', () => {
-    assert.equal(paragraph('  a \t\r\n  b  c  '), 'a b c')
+test('white space with a tab or a line break collapses in one paragraph', () => {
+    assert.equal(paragraph('\n  a \t\r\n  b\nc  \n'), 'a b c')
+    assert.equal(paragraph('a  ', '\n', '  b'), 'a b')
     assert.equal(paragraph(' \n '), '')
     assert.equal(paragraph('a\tb\nc'), 'a b c')
-    assert.equal(paragraph('a\u00a0\u00a0b '), 'a\u00a0\u00a0b')
+    assert.equal(paragraph('a\u00a0\u00a0b\n'), 'a\u00a0\u00a0b')
 })
 
 test('each split of the text gives the same result', () => {
-    const source = ' \ta  b c\r\n\r\nlonger words of text  d '
-    const expected = 'a b c longer words of text d'
+    const source = ' \ta  b c\r\n\r\nlonger words of text  d  '
+    const expected = 'a  b c longer words of text  d  '
     for (let first = 0; first <= source.length; first++) {
         for (let second = first; second <= source.length; second++) {
             assert.equal(paragraph(source.substring(0, first), source.substring(first, second), source.substring(second)), expected, `${first} ${second}`)
@@ -199,10 +200,16 @@ test('text:s, text:tab and text:line-break end a run of white space', () => {
         text.text('  b')
         text.endParagraph()
     })
-    assert.equal(around(text => text.spaces(2)), 'a    b')
-    assert.equal(around(text => text.spaces(0)), 'a  b')
-    assert.equal(around(text => text.tab()), 'a \t b')
-    assert.equal(around(text => text.lineBreak()), 'a \n b')
+    assert.equal(around(text => text.spaces(2)), 'a      b')
+    assert.equal(around(text => text.spaces(0)), 'a    b')
+    assert.equal(around(text => text.tab()), 'a  \t  b')
+    assert.equal(around(text => text.lineBreak()), 'a  \n  b')
+})
+
+test('plain spaces stay as they are, also between two elements', () => {
+    assert.equal(paragraph('  a   b  '), '  a   b  ')
+    assert.equal(paragraph('a ', ' ', ' b'), 'a   b')
+    assert.equal(paragraph('   '), '   ')
 })
 
 test('spaces from text:s stay at the start and the end of a paragraph', () => {
@@ -222,13 +229,13 @@ test('paragraphs are joined with a line feed, and reset clears the cell', () => 
         text.text(words)
         text.endParagraph()
     }
-    assert.equal(text.value(), 'one\n\nthree')
-    assert.equal(text.firstParagraph(), 'one')
+    assert.equal(text.value(), ' one \n\nthree')
+    assert.equal(text.firstParagraph(), ' one ')
     text.reset()
     assert.equal(text.value(), '')
     assert.equal(text.firstParagraph(), '')
     text.beginParagraph()
-    text.text(' next')
+    text.text('\nnext')
     text.endParagraph()
     assert.equal(text.value(), 'next')
 })
@@ -257,6 +264,7 @@ test('the limit of one cell', () => {
         cell => cell.spaces(2000000000),
         cell => cell.spaces(2147483647),
         cell => cell.text('x'.repeat(1048577)),
+        cell => cell.text(' '.repeat(1048577) + 'x'),
     ]
     for (const add of additions) {
         const cell = new OdsCellText()

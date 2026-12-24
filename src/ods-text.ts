@@ -18,7 +18,8 @@ export class OdsCellText {
     private length = 0
     private paragraphs = 0
     private firstParagraphLength = 0
-    private pendingSpace = false
+    private pendingSpaces = 0
+    private pendingBreak = false
     private atStart = true
 
     reset(): void {
@@ -27,40 +28,50 @@ export class OdsCellText {
         this.length = 0
         this.paragraphs = 0
         this.firstParagraphLength = 0
-        this.pendingSpace = false
+        this.pendingSpaces = 0
+        this.pendingBreak = false
         this.atStart = true
     }
 
     beginParagraph(): void {
         if (this.paragraphs > 0) this.append('\n')
         this.paragraphs++
-        this.pendingSpace = false
         this.atStart = true
     }
 
     endParagraph(): void {
+        if (this.pendingBreak) this.dropRun()
+        else this.endRun()
         if (this.paragraphs === 1) this.firstParagraphLength = this.length
-        this.pendingSpace = false
     }
 
-    /** Adds character data of a paragraph. Each tab, CR, LF and space is white space. */
+    /**
+     * Adds character data of a paragraph. A run of plain spaces stays as it is, because LibreOffice writes it so in a cell with
+     * more than one paragraph. A run with a tab, CR or LF follows the standard: one space, or nothing at an end of the paragraph.
+     */
     text(text: string): void {
         const end = text.length
-        let start = -1
-        for (let index = 0; index < end; index++) {
-            const code = text.charCodeAt(index)
-            if (!isXmlSpace(code)) {
-                if (start === -1) start = index
+        let start = 0
+        let index = 0
+        while (index < end) {
+            if (!isXmlSpace(text.charCodeAt(index))) {
+                index++
                 continue
             }
-            if (start !== -1) {
-                if (code === 32 && index + 1 < end && !isXmlSpace(text.charCodeAt(index + 1))) continue
-                this.appendWords(text.substring(start, index))
-                start = -1
+            const first = index
+            let hasBreak = false
+            for (; index < end; index++) {
+                const code = text.charCodeAt(index)
+                if (!isXmlSpace(code)) break
+                if (code !== 32) hasBreak = true
             }
-            if (!this.atStart) this.pendingSpace = true
+            if (!hasBreak && first > start && index < end) continue
+            if (first > start) this.appendWords(text.substring(start, first))
+            this.pendingSpaces += index - first
+            if (hasBreak) this.pendingBreak = true
+            start = index
         }
-        if (start !== -1) this.appendWords(start === 0 ? text : text.substring(start))
+        if (start < end) this.appendWords(start === 0 ? text : text.substring(start))
     }
 
     spaces(count: number): void {
@@ -96,9 +107,17 @@ export class OdsCellText {
     }
 
     private endRun(): void {
-        if (this.pendingSpace) this.append(' ')
-        this.pendingSpace = false
+        const count = this.pendingBreak ? (this.atStart ? 0 : 1) : this.pendingSpaces
+        this.dropRun()
         this.atStart = false
+        if (count === 0) return
+        this.checkLength(count)
+        this.append(' '.repeat(count))
+    }
+
+    private dropRun(): void {
+        this.pendingSpaces = 0
+        this.pendingBreak = false
     }
 
     private checkLength(added: number): void {

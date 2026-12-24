@@ -178,7 +178,7 @@ const cases: Record<string, [Kind, () => Promise<Buffer>]> = {
     'ods cells': ['ods-row', () => odsFile(ODS_ROW, index => `<table:table-cell><text:p>${text(index)}</text:p></table:table-cell>`, ODS_ROW_END)],
     'ods string values and dates that stay text': ['ods-row', () => odsFile(ODS_ROW, index => index % 2 === 0
         ? `<table:table-cell office:value-type="string" office:string-value="${text(index)}"/>` : `<table:table-cell office:value-type="date" office:date-value="${text(index)}"/>`, ODS_ROW_END)],
-    'ods one cell of many pieces': ['ods-row', () => odsFile(`${ODS_ROW}<table:table-cell><text:p>`, index => `<text:span>a-long-word-without-spaces-${index}</text:span>`, `</text:p></table:table-cell>${ODS_ROW_END}`)],
+    'ods one cell of many pieces': ['ods-row', () => odsFile(`${ODS_ROW}<table:table-cell><text:p>`, index => `<text:span>a-long-word-without-spaces-${index}</text:span>\n`, `</text:p></table:table-cell>${ODS_ROW_END}`)],
     'ods sheet names': ['ods-index', () => odsFile('', index => `<table:table table:name="${text(index)}"/>`)],
     'ods hidden styles': ['ods-index', () => odsFile('<office:automatic-styles>', index => `<style:style style:name="${text(index)}" style:family="table"><style:table-properties table:display="false"/></style:style>`)],
     'template content types': ['template', () => workbook({

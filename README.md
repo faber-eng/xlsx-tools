@@ -1007,7 +1007,7 @@ An `.ods` file is an OpenDocument spreadsheet, for example from LibreOffice Calc
 
 - **Values.** The type of each cell is in the file. Numbers, currencies and percentages are a `number` (50% is `0.5`). Dates are a `Date`, or the Excel serial number with `dates: false`. The reader gives the exact value, not the text that the program shows. An error cell gives its text, for example `#DIV/0!`.
 - **Durations.** A duration such as 36 hours gives the same `Date` as a time cell of an `.xlsx` file. Use `dates: false` for durations. Then 36 hours is `1.5` (days). Do not subtract two such `Date` values: 23 hours is on 1899-12-30, and 24 hours is on 1900-01-01.
-- **Text.** Paragraphs in a cell have a line feed between them. Notes, shapes and pictures are not read.
+- **Text.** Paragraphs in a cell have a line feed between them. The reader keeps spaces as they are in the file. White space with a line break or a tab in the XML text becomes one space. Notes, shapes and pictures are not read.
 - **Repeated cells and rows.** The format stores equal cells and equal rows one time, with a number. The reader gives each row. Repeated empty cells and rows cost nothing. A small file can hold millions of filled rows, so `maxCells` applies to each row that you get.
 - **Formulas.** The reader gives the saved results, also with `formulas: true`. The formulas of `.ods` have another syntax than Excel.
 - **External links.** LibreOffice keeps copies of tables from other files in an `.ods` file. These tables are not in `sheets`.

@@ -1,8 +1,9 @@
-import { refuseOutputPassword } from './password-rules'
 import { mentionLeftover, openFileOutput } from './file-output'
 import { FormulaValue, ImageValue, LinkValue } from './object-values'
 import { Writable } from 'stream'
 import { ByteSink, WritableSink } from './byte-sink'
+import { openOutput } from './encrypted-sink'
+import { checkOutputPassword } from './password-rules'
 import { parseHtmlRows } from './html-rows'
 import { HtmlFragment, HtmlInput } from './html-template'
 import { CellType, CellTypingOptions, CellValue } from './cell-values'
@@ -49,6 +50,12 @@ export interface SheetLayout {
 export const COUNT_ALL_CELLS = Symbol('countAllCells')
 
 export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, ImageOptions {
+    /**
+     * The password to open the file, 1 to 255 UTF-16 units (AES-256, SHA-512). `undefined` makes a file without a password, so check
+     * first that a password from a variable is there. A file with a password gets its first byte only in `end()`, and it needs a
+     * temporary file in `tempDir`. A lost password cannot be found again.
+     */
+    password?: string
     /** The name of the sheet. The default is "Sheet1". */
     sheetName?: string
     /**
@@ -427,6 +434,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             if (this.closed) throw new Error('The writer is closed')
             assertExpectedRows(options.expectedRows, this.maxRows)
             assertSheetState(options.state)
+            if ((options as { password?: unknown }).password !== undefined) throw new TypeError('The password belongs to the workbook. Give it to createXlsxWriter.')
             const finishedName = this.writer.openSheetName
             if (finishedName !== undefined && (this.openKeys.columns.size > 0 || this.openKeys.incomplete)) this.closedKeys.set(finishedName, this.openKeys)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
@@ -514,6 +522,7 @@ class StreamingXlsxWriter implements XlsxWriter {
  *
  * `output` is a file path or a `Writable`, for example an HTTP response or an S3 upload stream.
  * The writer opens the output at once. An old file at a path stays until `end()` completes. Always call `end()` or `abort()`.
+ * With `options.password`, the file needs that password to open.
  * @throws SheetRowLimitError If `options.expectedRows` is more than the sheet limit. The writer does not write data in this case.
  *
  * @example
@@ -523,15 +532,16 @@ class StreamingXlsxWriter implements XlsxWriter {
  * await writer.end()
  */
 export function createXlsxWriter(output: string | Writable, options: XlsxWriterOptions = {}): XlsxWriter {
-    refuseOutputPassword(options)
     const maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
     assertExpectedRows(options.expectedRows, maxRows)
     if (options.sheetName !== undefined) assertSheetName(options.sheetName)
     assertSheetState(options.sheetState)
     assertSheetLayout(options)
     resolveImageOptions(options)
+    const { password, ...kept } = options
+    checkOutputPassword(password)
     const { [COUNT_ALL_CELLS]: countAll, maxCells } = options as { [COUNT_ALL_CELLS]?: boolean, maxCells?: number }
     const budget = countAll ? budgetOf(maxCells, 'maxCells') : budgetOf(options.maxHtmlCells, 'maxHtmlCells')
-    const sink = typeof output === 'string' ? openFileOutput(output) : new WritableSink(output)
-    return new StreamingXlsxWriter(sink, options, maxRows, budget)
+    const sink = openOutput(() => typeof output === 'string' ? openFileOutput(output) : new WritableSink(output), password, options.tempDir)
+    return new StreamingXlsxWriter(sink, kept, maxRows, budget)
 }

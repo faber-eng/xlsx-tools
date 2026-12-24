@@ -17,7 +17,7 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read files<br/>with a password"] --> s9["9. Protection, write<br/>passwords, comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9["9. Protection, comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
@@ -53,7 +53,8 @@ flowchart TB
 
 - [x] Step 8: read `.ods` files. A streaming reader for OpenDocument spreadsheets, because LibreOffice users save `.ods` files. It gives the results of formulas, not the formulas.
 - [x] Step 9, first part: read files that have a password to open, with the option `password`: AES for `.xlsx`, RC4 for `.xls`. The reader decrypts in blocks and writes no decrypted byte to the disk, so memory stays flat. A limit stops a file that asks for too many key rounds.
-- [ ] Step 9, the rest: sheet protection, comments, conditional formatting and rich text, because reports need these features. Write `.xlsx` files with a password, because many companies send their reports with one.
+- [x] Step 9, second part: write `.xlsx` files that need a password to open, with the option `password` (AES-256, SHA-512). Many companies send their reports with one. Memory stays flat, and the temporary files hold encrypted bytes only.
+- [ ] Step 9, the rest: sheet protection, comments, conditional formatting and rich text, because reports need these features.
 - [ ] A speed pass over the JavaScript code.
 - [ ] A review of the API.
 - [ ] 1.0.0.

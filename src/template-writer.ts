@@ -21,7 +21,8 @@ import { CellTags, EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellTags, cellX
 import { absolutePath } from './absolute-path'
 import { isSameFile } from './same-file'
 import { OpenedSource, openSource } from './workbook-source'
-import { checkPassword, refuseOutputPassword } from './password-rules'
+import { openOutput } from './encrypted-sink'
+import { checkOutputPassword, checkPassword } from './password-rules'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
 import { XlsxReadError } from './xlsx-read-error'
@@ -54,6 +55,11 @@ export interface TemplateWriterOptions extends CellTypingOptions {
     maxHtmlCells?: number
     /** A function that receives progress messages. */
     logger?: (message: string) => void
+    /**
+     * The password to open the new file, 1 to 255 UTF-16 units. `undefined` makes a file without a password, also when the template
+     * has one. A file with a password needs a temporary file in the temporary folder of the system.
+     */
+    password?: string
 }
 
 export interface TemplateAreaInfo {
@@ -458,7 +464,8 @@ class FillWriter implements TemplateWriter {
 
     constructor(
         private readonly template: XlsxTemplate, private readonly planPromise: Promise<TemplatePlan>, private readonly names: string[], private readonly target: string | Writable,
-        private readonly options: TemplateWriterOptions, resolvedPlan: TemplatePlan | undefined, readonly htmlBudget: Budget | undefined
+        private readonly options: TemplateWriterOptions, resolvedPlan: TemplatePlan | undefined, readonly htmlBudget: Budget | undefined,
+        private readonly openSink: (open: () => ByteSink) => ByteSink
     ) {
         this.knownPlan = resolvedPlan
         this.typing = { detectNumbers: options.detectNumbers, dateTimeZone: options.dateTimeZone }
@@ -705,7 +712,8 @@ class FillWriter implements TemplateWriter {
         if (this.state !== 'open') throw this.closedError()
         this.plan = plan
         this.template.assertNotTemplateFile(this.target)
-        const sink = typeof this.target === 'string' ? openFileOutput(this.target) : new WritableSink(this.target)
+        const target = this.target
+        const sink = this.openSink(() => typeof target === 'string' ? openFileOutput(target) : new WritableSink(target))
         this.startedOutput = new TemplateOutput(sink, this.options.backgroundCompression === true)
         this.styles = new StyleDeriver(plan)
         this.archive = plan.archive.withInflateBudget(plan.maxUncompressedBytes)
@@ -981,11 +989,12 @@ export class XlsxTemplate {
     }
 
     createWriter(output: string | Writable, options: TemplateWriterOptions = {}): TemplateWriter {
-        refuseOutputPassword(options)
         if (this.closed) throw new XlsxReadError('CLOSED', 'The template is closed')
         const maxRows = options.maxRows
         if (maxRows !== undefined && (!Number.isInteger(maxRows) || maxRows < 1)) throw new TypeError('maxRows must be a whole number of 1 or more')
         const htmlBudget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
+        const { password, ...kept } = options
+        checkOutputPassword(password)
         const target = typeof output === 'string' ? absolutePath(output) : output
         this.assertNotTemplateFile(target)
         const values = options.values ?? {}
@@ -999,7 +1008,7 @@ export class XlsxTemplate {
             }
         }
         const planPromise = this.planFor(choices)
-        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), target, options, this.resolved.get(areaSignature(choices)), htmlBudget)
+        const writer = new FillWriter(this, planPromise, choices.map(choice => choice.name), target, kept, this.resolved.get(areaSignature(choices)), htmlBudget, open => openOutput(open, password))
         this.writers.add(writer)
         return writer
     }

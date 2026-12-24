@@ -1,7 +1,9 @@
+import { Cipher } from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
 import { utf8Bytes } from './zip-writer'
 import { MAX_IMAGE_SIDE, capAltText } from './image-types'
+import { SpoolCipher } from './spool-cipher'
 import { escapeXml } from './xml'
 
 export const EMU_PER_PIXEL = 9525
@@ -174,8 +176,13 @@ export class DrawingSheet {
     private pending = ''
     private descriptor: number | undefined
     private file: string | undefined
+    private readonly start: Buffer | undefined
+    private encryption: Cipher | undefined
 
-    constructor(private readonly directory: () => string, private readonly name: string) {}
+    /** With `cipher`, the temporary file holds encrypted bytes. */
+    constructor(private readonly directory: () => string, private readonly name: string, private readonly cipher?: SpoolCipher) {
+        this.start = cipher?.newStart()
+    }
 
     nextShapeId(): number {
         this.shapeCount++
@@ -210,11 +217,13 @@ export class DrawingSheet {
         this.flush()
         yield utf8Bytes(drawingHeader)
         const block = Buffer.allocUnsafe(BUFFER_LENGTH)
+        const decryption = this.cipher?.cipherAt(this.start as Buffer, 0)
         let position = 0
         for (;;) {
             const read = fs.readSync(this.descriptor, block, 0, BUFFER_LENGTH, position)
             if (read === 0) break
-            yield block.subarray(0, read)
+            const piece = block.subarray(0, read)
+            yield decryption === undefined ? piece : decryption.update(piece)
             position += read
         }
         yield utf8Bytes(drawingFooter)
@@ -239,8 +248,10 @@ export class DrawingSheet {
         if (this.descriptor === undefined) {
             this.file = path.join(this.directory(), this.name)
             this.descriptor = fs.openSync(this.file, 'wx+', 0o600)
+            this.encryption = this.cipher?.cipherAt(this.start as Buffer, 0)
         }
-        const bytes = Buffer.from(this.pending, 'utf8')
+        const text = Buffer.from(this.pending, 'utf8')
+        const bytes = this.encryption === undefined ? text : this.encryption.update(text)
         let offset = 0
         while (offset < bytes.length) offset += fs.writeSync(this.descriptor, bytes, offset, bytes.length - offset, null)
         this.pending = ''

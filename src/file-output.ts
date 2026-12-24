@@ -278,6 +278,10 @@ class ReplacingFileSink implements ByteSink {
         if (this.failure !== undefined) throw this.failure
     }
 
+    settled(): Promise<void> {
+        return this.idle()
+    }
+
     close(): Promise<void> {
         this.closing ??= this.finish()
         return this.closing

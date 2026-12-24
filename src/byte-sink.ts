@@ -5,6 +5,8 @@ export interface ByteSink {
     flushed(): Promise<void>
     close(): Promise<void>
     abort(error?: Error): Promise<void>
+    /** Only on a sink that holds no chunk after it wrote it. It waits until all chunks are written, so the caller can use its buffer again. */
+    settled?(): Promise<void>
 }
 
 export class WritableSink implements ByteSink {

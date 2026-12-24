@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as util from 'util'
 import { csvToXlsx, jsonToXlsx, openWorkbook, xlsToXlsx, xlsxToCsv, xlsxToJson } from './index'
+import { checkPassword } from './src/office-password'
 import { isSameFile } from './src/same-file'
 import { labelEncoding, TEXT_ENCODING_NAMES } from './src/text-encoding'
 import type { CsvToXlsxOptions, JsonToXlsxOptions, XlsToXlsxOptions, XlsxToCsvOptions, XlsxToJsonOptions } from './index'
@@ -10,6 +11,10 @@ import type { CsvToXlsxOptions, JsonToXlsxOptions, XlsToXlsxOptions, XlsxToCsvOp
 const EXIT_OK = 0
 const EXIT_CONVERSION_ERROR = 1
 const EXIT_USAGE_ERROR = 2
+
+const PASSWORD_VARIABLE = 'XLSX_TOOLS_PASSWORD'
+const MAX_PASSWORD_FILE_BYTES = 4096
+const PASSWORD_WAYS = `Use --password-file <file> or the variable ${PASSWORD_VARIABLE}.`
 
 type Format = 'xlsx' | 'workbook' | 'csv' | 'tsv' | 'json' | 'ndjson'
 
@@ -27,7 +32,7 @@ const HELP = `xlsx-tools: convert .xlsx files, .xls files, .ods files, HTML tabl
 
 Usage:
   xlsx-tools convert <input> <output> [options]
-  xlsx-tools sheets <input>
+  xlsx-tools sheets <input> [--password-file <file>]
   xlsx-tools --help
   xlsx-tools --version
 
@@ -35,7 +40,7 @@ Commands:
   convert   Convert a file. The formats come from the file extensions:
             .xlsx, .xls, .ods, .ots, .htm, .html, .xml, .csv, .tsv, .json, .ndjson and .jsonl.
             You can convert a workbook to CSV or JSON, CSV or JSON to .xlsx, and a workbook to .xlsx.
-            A workbook is an .xlsx file, an .xls file (Excel 97-2003, BIFF8, no password), an OpenDocument spreadsheet
+            A workbook is an .xlsx file, an .xls file (Excel 97-2003, BIFF8), an OpenDocument spreadsheet
             (.ods or .ots, no password), an HTML table file, a SpreadsheetML 2003 file (.xml) or a tab-separated text file with the name .xls.
             The tool finds the format from the first bytes, not from the name.
             For a .txt file with tabs, use --from xls.
@@ -43,6 +48,12 @@ Commands:
             A conversion from CSV to JSON is not supported. Convert to .xlsx first.
             Use - for standard input or standard output. Then --from or --to is required.
   sheets    Print one line for each sheet: index, name, state and type, separated by tabs.
+
+Files with a password, for convert and sheets:
+  --password-file <file>     The first line of the file is the password of an .xlsx or .xls input. The file has 4,096 bytes at most.
+  XLSX_TOOLS_PASSWORD        The variable gives the password when there is no --password-file.
+  There is no --password option, because other users of the computer can see the arguments of a process.
+  The output of convert has no password in this version, also when the input has one.
 
 Options for all conversions:
   --from <format>            xlsx, xls, ods, html, xml, spreadsheetml, csv, tsv, json or ndjson. Overrides the extension of the input.
@@ -129,6 +140,7 @@ const OPTIONS = {
     'max-output-bytes': { type: 'string' },
     'sheet-overflow': { type: 'string' },
     'extra-keys': { type: 'string' },
+    'password-file': { type: 'string' },
     encoding: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
     version: { type: 'boolean', short: 'v' }
@@ -213,11 +225,64 @@ function columnWidthOf(value: string | undefined): number | undefined {
     return width
 }
 
-async function sheetOf(input: string, sheet: string | undefined, encoding?: string): Promise<string | number | undefined> {
+/** The value of the option would be in the message of a parse error, so this check comes before the parser. */
+function refusePasswordOption(argv: string[]): void {
+    for (let index = 0; index < argv.length && argv[index] !== '--'; index++) {
+        if (argv[index] === '--password' || argv[index].startsWith('--password=')) {
+            fail(`There is no --password option, because other users of the computer can see the arguments of a process. ${PASSWORD_WAYS}`)
+        }
+    }
+}
+
+/** No message here names the path, because a user can give the password itself in its place. */
+function firstLineOf(file: string): string {
+    const bytes = Buffer.alloc(MAX_PASSWORD_FILE_BYTES + 1)
+    let length = 0
+    try {
+        const descriptor = fs.openSync(file, 'r')
+        try {
+            for (let read = 1; read > 0 && length < bytes.length; length += read) read = fs.readSync(descriptor, bytes, length, bytes.length - length, null)
+        } finally {
+            fs.closeSync(descriptor)
+        }
+    } catch (error) {
+        bytes.fill(0)
+        fail(`Cannot read the password file (${(error as NodeJS.ErrnoException).code ?? 'error'}).`)
+    }
+    try {
+        if (length > MAX_PASSWORD_FILE_BYTES) fail(`The password file has more than ${MAX_PASSWORD_FILE_BYTES} bytes.`)
+        let text: string
+        try {
+            text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))
+        } catch {
+            fail('The password file is not UTF-8 text.')
+        }
+        const end = text.indexOf('\n')
+        const line = end === -1 ? text : text.substring(0, end)
+        return line.endsWith('\r') ? line.substring(0, line.length - 1) : line
+    } finally {
+        bytes.fill(0)
+    }
+}
+
+function passwordOf(values: Values): string | undefined {
+    const file = values['password-file']
+    const password = file !== undefined ? firstLineOf(file) : process.env[PASSWORD_VARIABLE] || undefined
+    if (password === undefined) return undefined
+    try {
+        checkPassword(password)
+    } catch (error) {
+        const source = file !== undefined ? 'the first line of the password file' : `the variable ${PASSWORD_VARIABLE}`
+        fail(`The password in ${source} is not valid: ${(error as Error).message}`)
+    }
+    return password
+}
+
+async function sheetOf(input: string, sheet: string | undefined, encoding?: string, password?: string): Promise<string | number | undefined> {
     if (sheet === undefined) return undefined
     if (!/^\d+$/.test(sheet)) return sheet
     if (input !== '-') {
-        const workbook = await openWorkbook(input, { encoding })
+        const workbook = await openWorkbook(input, { encoding, password })
         try {
             for (const info of workbook.sheets) {
                 if (info.name === sheet) return sheet
@@ -250,6 +315,10 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     if (!readsWorkbook && to !== 'xlsx') {
         fail(`Converting ${from} to ${to} is not supported. This tool converts to and from .xlsx. Convert to .xlsx first.`)
     }
+    if (!readsWorkbook && values['password-file'] !== undefined) {
+        fail('--password-file opens a workbook file. The output of this tool has no password.')
+    }
+    const password = readsWorkbook ? passwordOf(values) : undefined
 
     const source: string | NodeJS.ReadableStream = input === '-' ? process.stdin : input
     if (input === '-') streams.stdinUsed = true
@@ -264,7 +333,8 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
 
     if (from === 'workbook' && to === 'xlsx') {
         const options: XlsToXlsxOptions = {
-            sheet: await sheetOf(input, values.sheet, encoding),
+            sheet: await sheetOf(input, values.sheet, encoding, password),
+            password,
             maxUncompressedBytes: finiteLimitOf('--max-uncompressed-bytes', values['max-uncompressed-bytes']),
             maxSourceBytes: finiteLimitOf('--max-source-bytes', values['max-source-bytes']),
             maxTextChars: limitOf('--max-text-chars', values['max-text-chars']),
@@ -288,17 +358,17 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
         const maxTextChars = limitOf('--max-text-chars', values['max-text-chars'])
         const maxCells = limitOf('--max-cells', values['max-cells'])
         const maxOutputBytes = limitOf('--max-output-bytes', values['max-output-bytes'])
-        const sheet = await sheetOf(input, values.sheet, encoding)
+        const sheet = await sheetOf(input, values.sheet, encoding, password)
         if (to === 'csv' || to === 'tsv') {
             const types = values['no-types'] === true ? false : undefined
-            const options: XlsxToCsvOptions = { sheet, types, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, maxOutputBytes, encoding, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
+            const options: XlsxToCsvOptions = { password, sheet, types, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, maxOutputBytes, encoding, delimiter: delimiter ?? (to === 'tsv' ? '\t' : ','), bom: values.bom, escapeFormulas: values['escape-formulas'], dateTimeZone: timeZone }
             const eol = choice(values.eol, ['lf', 'crlf'] as const, '--eol')
             if (eol !== undefined) options.eol = eol === 'lf' ? '\n' : '\r\n'
             if (values['serial-dates']) options.dates = false
             await xlsxToCsv(source as string, destination, options)
         } else {
             const format = choice(values.format, ['json', 'ndjson'] as const, '--format') ?? (to === 'ndjson' ? 'ndjson' : 'json')
-            const options: XlsxToJsonOptions = { sheet, types: values['no-types'] === true ? false : undefined, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, maxOutputBytes, encoding, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
+            const options: XlsxToJsonOptions = { password, sheet, types: values['no-types'] === true ? false : undefined, maxUncompressedBytes, maxSourceBytes, maxTextChars, maxCells, maxOutputBytes, encoding, format, rows: values.arrays === true ? 'arrays' : 'objects', headerRow: headerRowOf(values['header-row']), dateTimeZone: timeZone }
             if (values['serial-dates']) options.dates = false
             await xlsxToJson(source as string, destination, options)
         }
@@ -335,11 +405,12 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     }
 }
 
-async function listSheets(positionals: string[], streams: { stdinUsed: boolean }): Promise<void> {
+async function listSheets(positionals: string[], values: Values, streams: { stdinUsed: boolean }): Promise<void> {
     if (positionals.length !== 2) fail('The sheets command needs one input: xlsx-tools sheets <input>')
     const input = positionals[1]
+    const password = passwordOf(values)
     if (input === '-') streams.stdinUsed = true
-    const workbook = await openWorkbook(input === '-' ? process.stdin : input)
+    const workbook = await openWorkbook(input === '-' ? process.stdin : input, { password })
     try {
         let text = ''
         for (const sheet of workbook.sheets) text += `${sheet.index}\t${sheet.name}\t${sheet.state}\t${sheet.type}\n`
@@ -352,7 +423,9 @@ async function listSheets(positionals: string[], streams: { stdinUsed: boolean }
 function describe(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error)
     const code = (error as { code?: unknown } | undefined)?.code
-    return typeof code === 'string' ? `${message} [${code}]` : message
+    if (typeof code !== 'string') return message
+    const ways = code === 'ENCRYPTED' && message.includes('option "password"') ? ` ${PASSWORD_WAYS}` : ''
+    return `${message} [${code}]${ways}`
 }
 
 function isBrokenPipe(error: unknown): boolean {
@@ -367,6 +440,7 @@ export async function main(argv: string[]): Promise<number> {
     process.stdout.on('error', error => { if (isBrokenPipe(error)) outputBroken = true })
     try {
         if (typeof util.parseArgs !== 'function') fail('This command line tool needs Node.js 18.3 or later')
+        refusePasswordOption(argv)
         let parsed
         try {
             parsed = util.parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true })
@@ -388,7 +462,7 @@ export async function main(argv: string[]): Promise<number> {
             return EXIT_USAGE_ERROR
         }
         if (positionals[0] === 'convert') await convert(positionals, values, streams)
-        else if (positionals[0] === 'sheets') await listSheets(positionals, streams)
+        else if (positionals[0] === 'sheets') await listSheets(positionals, values, streams)
         else fail(`Unknown command "${positionals[0]}". Use convert or sheets.`)
         return EXIT_OK
     } catch (error) {

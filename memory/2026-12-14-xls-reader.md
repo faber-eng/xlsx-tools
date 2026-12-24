@@ -9,7 +9,7 @@
 - D2 `PK` is `.xlsx`. The compound file magic is `.xls`. Raw BIFF2 to BIFF4 and text that starts with `<` give `UNSUPPORTED`. The message names an HTML table or SpreadsheetML 2003 and says to save as `.xlsx`.
 - D3 The reader uses positional reads on one file handle. It keeps the header, the list of FAT sectors (65,536 at most), the FAT and one 64 KiB read buffer. The reader drops the directory table (26 bytes for each entry, 65,536 at most) after open.
 - D4 A `Readable` goes to a temporary file on disk, with backpressure. The copy has no size limit by default, as for `.xlsx`. The option `maxSourceBytes` (and `--max-source-bytes`) stops the copy with `LIMIT`. A server must set it.
-- D5 BIFF8 only. BIFF5 and older give `UNSUPPORTED`. A password gives `ENCRYPTED`.
+- D5 BIFF8 only. BIFF5 and older give `UNSUPPORTED`. Step 9 added files with a password, see `2026-12-25-passwords.md`.
 - D6 `sheets` lists worksheets, chart sheets and macro sheets in tab order, so indexes match `.xlsx`. `rows()` of a chart or macro sheet gives `UNSUPPORTED`. VBA modules are not listed.
 - D7 A sort window holds 1,024 rows at most and 33,554,432 characters of text. A cell for a row that the reader already gave gives `UNSUPPORTED`.
 - D8 New error code `BAD_XLS`. Every chain walk uses a visited bitset, so the reader finds each loop exactly.

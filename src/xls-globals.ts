@@ -6,6 +6,8 @@ import { CompoundFile, ReadBudget } from './cfb-reader'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS, MAX_STYLE_ENTRIES } from './read-styles'
 import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
 import { SharedStringTable } from './shared-strings'
+import { decryptedChunks } from './xls-decryptor'
+import { XlsKeys, parseFilePass, unlockXls } from './xls-encryption'
 import { MAX_SHEETS, SheetInfo, SheetState } from './xlsx-reader'
 import { XlsxReadError } from './xlsx-read-error'
 import { StreamRegistry } from './zip-reader'
@@ -22,6 +24,13 @@ export interface XlsGlobals {
     sheetEnds: number[]
     date1904: boolean
     dataOffset: number
+    encryption: XlsEncryption | undefined
+}
+
+export interface XlsEncryption {
+    keys: XlsKeys
+    /** The first byte after the FILEPASS record. */
+    encryptedFrom: number
 }
 
 export interface XlsGlobalsData {
@@ -64,6 +73,8 @@ class OpenHandler extends GlobalsHandlerBase {
     date1904 = false
     dataOffset = -1
     globalsEnd = 0
+    filePass: Buffer | undefined
+    encryptedFrom = 0
     private started = false
 
     record(id: number, data: Buffer, start: number, length: number, streamOffset: number): void {
@@ -93,7 +104,11 @@ class OpenHandler extends GlobalsHandlerBase {
     private globalRecord(id: number, data: Buffer, start: number, length: number, streamOffset: number): void {
         switch (id) {
             case REC_FILEPASS:
-                throw new XlsxReadError('ENCRYPTED', 'The .xls file is encrypted. The reader does not open .xls files with a password.')
+                if (this.filePass !== undefined) throw new XlsxReadError('BAD_XLS', 'The .xls file has two FILEPASS records.')
+                this.filePass = Buffer.from(data.subarray(start, start + length))
+                this.encryptedFrom = streamOffset + 4 + length
+                this.done = true
+                break
             case REC_DATEMODE:
                 if (length < 2) throw shortRecord(id, streamOffset)
                 this.date1904 = data.readUInt16LE(start) === 1
@@ -205,11 +220,20 @@ class DataHandler extends GlobalsHandlerBase {
     }
 }
 
+/** The pieces of the Workbook stream from `offset`, decrypted for a file with a password. */
+export function workbookChunks(
+    file: CompoundFile, offset: number, registry: StreamRegistry, budget: ReadBudget | undefined, encryption: XlsEncryption | undefined, end?: number
+): AsyncGenerator<Buffer, void, undefined> {
+    const chunks = file.chunks(file.workbook, offset, registry, budget, end)
+    return encryption === undefined ? chunks : decryptedChunks(chunks, encryption.keys, encryption.encryptedFrom, offset)
+}
+
 async function runPass(
-    file: CompoundFile, offset: number, handler: BiffRecordHandler, registry: StreamRegistry, budget: ReadBudget | undefined
+    file: CompoundFile, offset: number, handler: BiffRecordHandler, registry: StreamRegistry, budget: ReadBudget | undefined,
+    encryption: XlsEncryption | undefined
 ): Promise<void> {
     const reader = new BiffRecordReader(handler, file.workbook.name, offset)
-    const chunks = file.chunks(file.workbook, offset, registry, budget)
+    const chunks = workbookChunks(file, offset, registry, budget, encryption)
     try {
         for await (const chunk of chunks) {
             reader.write(chunk)
@@ -257,18 +281,35 @@ function sheetRanges(sheets: SheetInfo[], offsets: number[], globalsEnd: number,
     return ends
 }
 
-/** Reads the workbook globals: the sheet list, the date system and the start of the string and style records. It decodes no strings. */
-export async function readXlsGlobals(file: CompoundFile, registry: StreamRegistry, budget: ReadBudget | undefined): Promise<XlsGlobals> {
+/**
+ * Reads the workbook globals: the sheet list, the date system and the start of the string and style records. It decodes no strings.
+ * A FILEPASS record stops the first pass. After the check of the password, a second pass reads the rest decrypted.
+ */
+export async function readXlsGlobals(
+    file: CompoundFile, registry: StreamRegistry, budget: ReadBudget | undefined, password: string | undefined
+): Promise<XlsGlobals> {
     const handler = new OpenHandler()
-    await runPass(file, 0, handler, registry, budget)
-    const sheetEnds = sheetRanges(handler.sheets, handler.sheetOffsets, handler.globalsEnd, file.workbook.size)
-    return {
-        sheets: handler.sheets,
-        sheetOffsets: handler.sheetOffsets,
-        sheetKinds: handler.sheetKinds,
-        sheetEnds,
-        date1904: handler.date1904,
-        dataOffset: handler.dataOffset
+    await runPass(file, 0, handler, registry, budget, undefined)
+    const encryption: XlsEncryption | undefined = handler.filePass === undefined
+        ? undefined
+        : { keys: unlockXls(parseFilePass(handler.filePass), password), encryptedFrom: handler.encryptedFrom }
+    try {
+        if (encryption !== undefined) {
+            handler.done = false
+            await runPass(file, encryption.encryptedFrom, handler, registry, budget, encryption)
+        }
+        return {
+            sheets: handler.sheets,
+            sheetOffsets: handler.sheetOffsets,
+            sheetKinds: handler.sheetKinds,
+            sheetEnds: sheetRanges(handler.sheets, handler.sheetOffsets, handler.globalsEnd, file.workbook.size),
+            date1904: handler.date1904,
+            dataOffset: handler.dataOffset,
+            encryption
+        }
+    } catch (error) {
+        encryption?.keys.clear()
+        throw error
     }
 }
 
@@ -278,7 +319,7 @@ export async function loadXlsGlobalsData(
 ): Promise<XlsGlobalsData> {
     if (globals.dataOffset === -1) return { strings: undefined, dateStyles: new DateStyleFlags() }
     const handler = new DataHandler(maxSharedStringBytes)
-    await runPass(file, globals.dataOffset, handler, registry, budget)
+    await runPass(file, globals.dataOffset, handler, registry, budget, globals.encryption)
     handler.strings?.finish()
     return { strings: handler.strings, dateStyles: handler.dateStyleFlags() }
 }

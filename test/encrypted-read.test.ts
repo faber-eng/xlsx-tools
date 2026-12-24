@@ -519,16 +519,14 @@ test('the limits of the zip reader count the decrypted package', async () => {
     assert.deepEqual(libraryFolders(), [])
 })
 
-test('an encrypted zip entry and an .xls file with a password do not promise the option', async () => {
+test('an encrypted zip entry and an encrypted .ods file do not promise the option', async () => {
     const entry = patchCentralEntry(SMALL, 'xl/workbook.xml', 8, 2, 1)
-    for (const source of [entry, encrypted(entry, 'a', { spinCount: 1 })]) {
+    const ods = buildOds('', { content: null, extraParts: { 'encrypted-package': 'x' } })
+    for (const source of [entry, encrypted(entry, 'a', { spinCount: 1 }), ods]) {
         const error = await failure(() => openWorkbook(source, { password: 'a' }))
         assert.equal(error.code, 'ENCRYPTED')
         assert.match(error.message, /with or without a password/)
     }
-    const error = await failure(() => openWorkbook(buildXls({ filepass: true, sheets: [{ name: 'A', records: [] }] }), { password: 'a' }))
-    assert.equal(error.code, 'ENCRYPTED')
-    assert.equal(error.message, 'The .xls file is encrypted. The reader does not open .xls files with a password.')
 })
 
 test('the conversions and readObjects take the password', async () => {

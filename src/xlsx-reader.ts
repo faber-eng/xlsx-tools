@@ -64,7 +64,7 @@ export interface ReadOptions {
 /** Options for opening a workbook. */
 export interface OpenWorkbookOptions {
     /**
-     * The password of an encrypted .xlsx file, 1 to 255 UTF-16 units. A file without encryption opens too, and the reader then ignores the password.
+     * The password of an encrypted .xlsx or .xls file, 1 to 255 UTF-16 units. A file without encryption opens too, and the reader then ignores the password.
      * The password does not prove who made the file: a person who can replace the file can put a file without encryption in its place.
      * The reader writes no decrypted data to the disk.
      */
@@ -587,7 +587,7 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
 
 /**
  * Opens an .xlsx file, an Excel 97-2003 .xls file (BIFF8), an OpenDocument spreadsheet (.ods), an HTML table file, a SpreadsheetML 2003 file
- * or a tab-separated text file. An encrypted .xlsx file opens with the `password` option.
+ * or a tab-separated text file. An encrypted .xlsx or .xls file opens with the `password` option.
  * The reader finds the format from the first bytes, not from the file name. An HTML file has one sheet for each table.
  * Call `close()` when you finish. It removes the temporary file of a stream source, and the temporary file that an .ods file with many sheets can need.
  */
@@ -636,7 +636,7 @@ async function openCompoundFile(opened: OpenedSource, budget: number | undefined
     let source: EncryptedSource | undefined
     try {
         const file = await CompoundFile.open(access)
-        if (file.encryption === undefined) return await XlsWorkbookReader.open(opened, access, file, budget, text)
+        if (file.encryption === undefined) return await XlsWorkbookReader.open(opened, access, file, budget, text, password)
         source = await EncryptedSource.open(access, file, password)
         return await openZip(source, budget, opened.temporaryDirectory, text, true)
     } catch (error) {

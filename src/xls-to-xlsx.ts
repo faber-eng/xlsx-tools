@@ -66,6 +66,7 @@ function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: 
  * A formula gives its saved result. An error value such as `#DIV/0!` becomes text. A row that is missing in the source stays missing, so the row numbers
  * do not change. The new file has no XML for a missing row or for an empty cell, so its size follows the number of cells in the source. A date before 1900-03-01, and a time without a date, become text, because the writer cannot store them as a date.
  * The name of the new sheet is the name of the source sheet, unless you set `sheetName`.
+ * The option `password` opens the source. The new file has no password.
  * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
  * @param destination A file path or a `Writable`.
  */

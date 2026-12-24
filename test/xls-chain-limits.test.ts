@@ -133,3 +133,18 @@ test('a file source reads each chain of a hostile file in linear time', async ()
         fs.rmSync(directory, { recursive: true, force: true })
     }
 })
+
+test('a long chain walk with the FAT in memory gives the event loop a turn', async () => {
+    const image = buildCfb([{ name: 'Workbook', data: Buffer.alloc(70000 * 512) }])
+    const walks: [string, (file: CompoundFile) => Promise<unknown>][] = [
+        ['chunks', file => file.chunks(file.workbook, 0, { streams: new Set(), closed: false }, undefined).next()],
+        ['streamBytes', file => file.streamBytes(file.workbook)]
+    ]
+    for (const [name, walk] of walks) {
+        const file = await CompoundFile.open(new BufferRandomAccess(image))
+        let turned = false
+        setImmediate(() => { turned = true })
+        await walk(file)
+        assert.ok(turned, name)
+    }
+})

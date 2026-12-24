@@ -17,14 +17,14 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9["9. Protection, passwords,<br/>comments, conditional<br/>formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read files<br/>with a password"] --> s9["9. Protection, write<br/>passwords, comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7 finished
-    class s8,s9,sp,s10 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a finished
+    class s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
@@ -52,7 +52,8 @@ flowchart TB
 ## Next steps
 
 - [x] Step 8: read `.ods` files. A streaming reader for OpenDocument spreadsheets, because LibreOffice users save `.ods` files. It gives the results of formulas, not the formulas.
-- [ ] Step 9: sheet features. Sheet protection, comments, conditional formatting and rich text, because reports need these features. Read and write files that have an open password, with a `password` option: AES for `.xlsx`, RC4 for `.xls` (read only). Many companies send their reports with a password. The reader decrypts to a temporary file in blocks, so memory stays flat. A limit stops a file that asks for too many key rounds.
+- [x] Step 9, first part: read files that have a password to open, with the option `password`: AES for `.xlsx`, RC4 for `.xls`. The reader decrypts in blocks and writes no decrypted byte to the disk, so memory stays flat. A limit stops a file that asks for too many key rounds.
+- [ ] Step 9, the rest: sheet protection, comments, conditional formatting and rich text, because reports need these features. Write `.xlsx` files with a password, because many companies send their reports with one.
 - [ ] A speed pass over the JavaScript code.
 - [ ] A review of the API.
 - [ ] 1.0.0.

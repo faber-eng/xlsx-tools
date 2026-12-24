@@ -48,6 +48,14 @@ export function passwordsToTry(spinCount: number, password: string | undefined):
     return passwords
 }
 
+export function passwordNeededError(): XlsxReadError {
+    return new XlsxReadError('ENCRYPTED', 'The file has a password. Give it with the option "password".')
+}
+
+export function wrongPasswordError(): XlsxReadError {
+    return new XlsxReadError('WRONG_PASSWORD', 'The password is wrong.')
+}
+
 /**
  * Gives the key of the package, or throws `ENCRYPTED` (no password given) or `WRONG_PASSWORD`. It throws `CLOSED` when `stop.closed`
  * becomes true during the key rounds. The caller clears the result with `clearPackageKey`.
@@ -59,8 +67,7 @@ export async function unlockPackage(info: EncryptionInfo, password: string | und
         const found = info.kind === 'agile' ? await unlockAgile(info, candidate, stop) : await unlockStandard(info, candidate, stop)
         if (found !== undefined) return found
     }
-    if (password === undefined) throw new XlsxReadError('ENCRYPTED', 'The file has a password. Give it with the option "password".')
-    throw new XlsxReadError('WRONG_PASSWORD', 'The password is wrong.')
+    throw password === undefined ? passwordNeededError() : wrongPasswordError()
 }
 
 export function clearPackageKey(packageKey: PackageKey): void {

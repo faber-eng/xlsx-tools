@@ -10,6 +10,7 @@ export const CFB_MINI_STREAM_CUTOFF = 4096
 export const CFB_RESIDENT_FAT_BYTES = 8 * 1024 * 1024
 
 const CFB_HEADER_DIFAT_ENTRIES = 109
+const SECTORS_PER_TURN = 65536
 const DIRECTORY_ENTRY_BYTES = 128
 const MINI_SECTOR_BYTES = 64
 const MAXREGSECT = 0xfffffffa
@@ -419,6 +420,7 @@ export class CompoundFile {
                 }
             }
             previous = sector
+            if (this.fatTable !== undefined && index % SECTORS_PER_TURN === SECTORS_PER_TURN - 1) await nextTurn()
             const following = await this.next(sector)
             if (index + 1 < count) {
                 if (following === ENDOFCHAIN) throw shortError(stream)
@@ -550,6 +552,7 @@ export class CompoundFile {
             if (sector >= this.sectorCount) throw sectorError(sector)
             markVisited(visited, sector, chain)
             sectors[index] = sector
+            if (this.fatTable !== undefined && index % SECTORS_PER_TURN === SECTORS_PER_TURN - 1) await nextTurn()
             const following = await this.next(sector)
             if (index + 1 < count) {
                 if (following === ENDOFCHAIN) {
@@ -604,6 +607,11 @@ export class CompoundFile {
         }
         return data
     }
+}
+
+/** With the FAT in memory, a long chain walk runs in microtasks only and starves timers and I/O. */
+function nextTurn(): Promise<void> {
+    return new Promise(resolve => setImmediate(resolve))
 }
 
 function doubled(values: Uint32Array): Uint32Array {

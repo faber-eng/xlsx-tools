@@ -1,6 +1,6 @@
 # The reader decrypts at each read
 
-Date: 2026-12-25. The reader opens an encrypted `.xlsx` file with the option `password`.
+Date: 2026-12-25. The reader opens an encrypted file with the option `password`.
 
 ## Decisions
 
@@ -18,3 +18,15 @@ The table has 256 bytes for each MiB. Block 0 starts at byte 8 of the stream, af
 ## What the password does not do
 
 The password does not prove who made the file. A file without encryption opens too, and a file with the fixed password opens too.
+
+## `.xls` files (unit 3)
+
+- A `FILEPASS` record stops the first pass over the globals. The reader checks the password and then reads the rest with a second pass through `XlsDecryptor`. A file without a password has one check at the open, and its blocks come from the same function as before.
+- The decryptor follows the record headers and the position in the stream. It does not count records. Records before the end of `FILEPASS` stay plain, so a hostile order of records cannot make it decrypt plain bytes.
+- The decryptor copies each piece, because a piece of a `Buffer` source is memory of the caller.
+- After `close()`, `XlsKeys` throws `CLOSED` and gives no key. Without this, a loop that is still open would decrypt with a key of zeros and give wrong rows. A test with each microtask turn found this.
+- RC4 is our own code, because OpenSSL 3 refuses `rc4`. The test builder has a second implementation.
+- The password of an RC4 file has no key rounds, so the fixed password of Excel costs nothing.
+- XOR obfuscation is `UNSUPPORTED`, not `ENCRYPTED`, because `ENCRYPTED` asks for a password.
+- The command line has no `--password` option, because other users can read the arguments of a process. It reads the password before it opens the source. Its messages do not name the password file, because a user can give the password in place of the path.
+- A conversion from CSV or JSON refuses `--password-file`. The user could think that the output gets a password.

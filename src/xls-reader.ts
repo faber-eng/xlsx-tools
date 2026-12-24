@@ -6,7 +6,7 @@ import { Budget, spendSlots } from './limits'
 import { RowConversion, TextBudget } from './sheet-rows'
 import { OpenedSource } from './workbook-source'
 import {
-    XlsGlobals, XlsGlobalsData, SHEET_KIND_WORKSHEET, loadXlsGlobalsData, readXlsGlobals
+    XlsGlobals, XlsGlobalsData, SHEET_KIND_WORKSHEET, loadXlsGlobalsData, readXlsGlobals, workbookChunks
 } from './xls-globals'
 import { XlsSheetRows } from './xls-sheet-rows'
 import {
@@ -43,12 +43,13 @@ export class XlsWorkbookReader implements RawWorkbook {
 
     /** It owns `access` after it returns. When it throws, the caller closes `access`. */
     static async open(
-        opened: OpenedSource, access: RandomAccess, file: CompoundFile, limit: number | undefined, text: TextBudget | undefined
+        opened: OpenedSource, access: RandomAccess, file: CompoundFile, limit: number | undefined, text: TextBudget | undefined,
+        password: string | undefined
     ): Promise<XlsWorkbookReader> {
         const budget: ReadBudget | undefined = limit === undefined ? undefined : { limit, remaining: limit }
         if (budget !== undefined && file.workbook.size > budget.remaining) throw budgetError(budget)
         const registry: StreamRegistry = { streams: new Set(), closed: false }
-        const globals = await readXlsGlobals(file, registry, budget)
+        const globals = await readXlsGlobals(file, registry, budget, password)
         return new XlsWorkbookReader(opened, access, file, globals, budget, registry, text)
     }
 
@@ -84,7 +85,7 @@ export class XlsWorkbookReader implements RawWorkbook {
         const end = this.globals.sheetEnds[index]
         const handler = new XlsSheetRows(conversion, name)
         const reader = new BiffRecordReader(handler, stream.name, offset)
-        const chunks = this.file.chunks(stream, offset, this.registry, this.budget, end)
+        const chunks = workbookChunks(this.file, offset, this.registry, this.budget, this.globals.encryption, end)
         try {
             for await (const chunk of chunks) {
                 reader.write(chunk)
@@ -131,6 +132,7 @@ export class XlsWorkbookReader implements RawWorkbook {
     close(): Promise<void> {
         if (this.closing === undefined) {
             this.registry.closed = true
+            this.globals.encryption?.keys.clear()
             this.closing = (async () => {
                 try {
                     await this.access.close()

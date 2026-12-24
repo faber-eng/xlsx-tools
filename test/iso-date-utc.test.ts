@@ -115,3 +115,15 @@ test('csvToXlsx and the reader keep a date text before 1900 as text', async () =
     for await (const row of readRows(sink.bytes, { dateTimeZone: 'utc' })) values.push(row.values[0])
     assert.deepEqual(values, ['v', '0050-06-01', '0099-12-31T10:00:00Z', '1899-12-31'])
 })
+
+test('a SpreadsheetML date before 1900 has no serial number, and the two days of a time have only the time', () => {
+    for (const date1904 of [false, true]) {
+        for (const text of ['0000-01-01', '0050-06-01', '0099-12-31T10:00:00', '1850-01-01', '1899-12-29T23:59:59']) assert.equal(excelSerialFromIsoText(text, date1904), undefined, text)
+        assert.equal(excelSerialFromIsoText('1899-12-30T12:00:00', date1904), 0.5)
+        assert.equal(excelSerialFromIsoText('1899-12-31T12:00:00', date1904), 0.5)
+    }
+    assert.equal(excelSerialFromIsoText('1900-01-01', false), 1)
+    assert.equal(excelSerialFromIsoText('1900-03-01', false), 61)
+    assert.equal(excelSerialFromIsoText('1904-01-01', true), 0)
+    assert.equal(excelSerialFromIsoText('1903-12-31', true), -1)
+})

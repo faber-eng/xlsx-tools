@@ -131,7 +131,7 @@ await writer.writeChunk(summaryRowsHtml)
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`), at most 131,072 cells or 1,048,576 characters. To set each width, use `columnWidths: [8, 40]` in `createXlsxWriter` or `addSheet`. The unit is characters, as in Excel.
 - A row with no cells is not written. For an empty row, write one empty cell.
-- The library writes `.xlsx` files. It reads `.xlsx` files, Excel 97-2003 `.xls` files, `.ods` files (LibreOffice), and the HTML tables, SpreadsheetML 2003 files and tab-separated text that programs save with an `.xls` name. It does not write `.xls` files. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
+- The library writes `.xlsx` files. It reads `.xlsx` files, Excel 97-2003 `.xls` files, `.ods` files (LibreOffice), and the HTML tables, SpreadsheetML 2003 files and tab-separated text that programs save with an `.xls` name. It does not write `.xls` or `.ods` files. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
 
 ## Read files
 

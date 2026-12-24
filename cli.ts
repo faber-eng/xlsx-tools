@@ -33,7 +33,7 @@ Usage:
 
 Commands:
   convert   Convert a file. The formats come from the file extensions:
-            .xlsx, .xls, .ods, .ots, .fods, .htm, .html, .xml, .csv, .tsv, .json, .ndjson and .jsonl.
+            .xlsx, .xls, .ods, .ots, .htm, .html, .xml, .csv, .tsv, .json, .ndjson and .jsonl.
             You can convert a workbook to CSV or JSON, CSV or JSON to .xlsx, and a workbook to .xlsx.
             A workbook is an .xlsx file, an .xls file (Excel 97-2003, BIFF8, no password), an OpenDocument spreadsheet
             (.ods or .ots, no password), an HTML table file, a SpreadsheetML 2003 file (.xml) or a tab-separated text file with the name .xls.

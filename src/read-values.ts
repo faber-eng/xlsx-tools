@@ -84,6 +84,7 @@ const excelIsoPattern = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(
 /**
  * Converts the text of a SpreadsheetML `DateTime` to an Excel serial number. The text has no time zone.
  * The 1900 system has Excel's own calendar: serial 0 is 1899-12-31, and 1900-02-29 exists as serial 60.
+ * 1899-12-30 and 1899-12-31 hold a time only. Excel has no serial for another date before 1900, so the result is undefined.
  */
 export function excelSerialFromIsoText(text: string, date1904: boolean): number | undefined {
     const match = excelIsoPattern.exec(text.trim())
@@ -101,9 +102,14 @@ export function excelSerialFromIsoText(text: string, date1904: boolean): number 
     if (!date1904 && year === 1900 && month === 2 && day === 29) {
         days = 60
     } else {
-        const utc = Date.UTC(year, month - 1, day)
-        if (new Date(utc).getUTCMonth() !== month - 1) return undefined
-        if (date1904) {
+        const calendar = new Date(0)
+        calendar.setUTCFullYear(year, month - 1, day)
+        if (calendar.getUTCMonth() !== month - 1) return undefined
+        const utc = calendar.getTime()
+        if (year < 1900) {
+            if (utc < Date.UTC(1899, 11, 30)) return undefined
+            days = 0
+        } else if (date1904) {
             days = (utc - Date.UTC(1904, 0, 1)) / MILLISECONDS_PER_DAY
         } else {
             days = (utc - Date.UTC(1899, 11, 31)) / MILLISECONDS_PER_DAY

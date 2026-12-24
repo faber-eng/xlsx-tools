@@ -21,6 +21,10 @@ Each version has these sections when they apply:
 - An `.ods` file caused an error before. It now opens.
 - Two error messages for files that are not a workbook now name `.ods`. The codes did not change.
 
+### Fixed
+
+- A SpreadsheetML file with a date before 1900 gave a wrong value. For example, `0050-06-01` gave a date in 1950. Such a date now stays text, because Excel has no number for it. The dates 1899-12-30 and 1899-12-31 still hold a time only.
+
 ## 0.30.2 (2026-12-25)
 
 Update to this version if you open files from users.

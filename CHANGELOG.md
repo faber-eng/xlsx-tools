@@ -22,6 +22,7 @@ Each version has these sections when they apply:
 - `XlsxReadError` has the new code `WRONG_PASSWORD`. If your code has a `switch` over all codes, add a case.
 - A file that has only a protected structure, and no password to open, caused `ENCRYPTED` before. It now opens.
 - The message of `ENCRYPTED` for `.xls` and `.xlsx` files now names the option `password`.
+- An option `password` in a function that writes a workbook, for example `csvToXlsx` or `createXlsxWriter`, causes a `TypeError`. The library ignored it before, so JavaScript code could get a file without protection and no error.
 - An `.xls` file with XOR obfuscation now causes `UNSUPPORTED` and not `ENCRYPTED`. Save it again in Excel.
 
 ### Fixed

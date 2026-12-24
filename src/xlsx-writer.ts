@@ -1,3 +1,4 @@
+import { refuseOutputPassword } from './office-password'
 import { mentionLeftover, openFileOutput } from './file-output'
 import { FormulaValue, ImageValue, LinkValue } from './object-values'
 import { Writable } from 'stream'
@@ -522,6 +523,7 @@ class StreamingXlsxWriter implements XlsxWriter {
  * await writer.end()
  */
 export function createXlsxWriter(output: string | Writable, options: XlsxWriterOptions = {}): XlsxWriter {
+    refuseOutputPassword(options)
     const maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
     assertExpectedRows(options.expectedRows, maxRows)
     if (options.sheetName !== undefined) assertSheetName(options.sheetName)

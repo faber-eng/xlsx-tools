@@ -42,6 +42,12 @@ export function checkPassword(password: unknown, option = 'password'): asserts p
     if (/\p{Surrogate}/u.test(password)) throw new TypeError(`${option} must not have a lone surrogate`)
 }
 
+/** Without this check, JavaScript code gets a file without protection and no error. */
+export function refuseOutputPassword(options: object): void {
+    if ((options as { password?: unknown }).password === undefined) return
+    throw new TypeError('This version cannot set a password on a file that it writes. Remove the option "password".')
+}
+
 export function passwordsToTry(spinCount: number, password: string | undefined): string[] {
     const passwords = password === undefined ? [] : [password]
     if (spinCount <= MAX_FIXED_PASSWORD_SPIN && password !== FIXED_PASSWORD) passwords.push(FIXED_PASSWORD)

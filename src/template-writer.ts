@@ -21,7 +21,7 @@ import { CellTags, EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellTags, cellX
 import { absolutePath } from './absolute-path'
 import { isSameFile } from './same-file'
 import { OpenedSource, openSource } from './workbook-source'
-import { checkPassword } from './office-password'
+import { checkPassword, refuseOutputPassword } from './office-password'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
 import { XlsxReadError } from './xlsx-read-error'
@@ -981,6 +981,7 @@ export class XlsxTemplate {
     }
 
     createWriter(output: string | Writable, options: TemplateWriterOptions = {}): TemplateWriter {
+        refuseOutputPassword(options)
         if (this.closed) throw new XlsxReadError('CLOSED', 'The template is closed')
         const maxRows = options.maxRows
         if (maxRows !== undefined && (!Number.isInteger(maxRows) || maxRows < 1)) throw new TypeError('maxRows must be a whole number of 1 or more')

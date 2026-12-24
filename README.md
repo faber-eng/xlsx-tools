@@ -1016,7 +1016,7 @@ try {
 
 `readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `openTemplate` take the same option. In `xlsToXlsx`, the option has the name `sourcePassword`, because that function also writes a workbook. There, `password` causes a `TypeError`. On the command line, see [Command line](#command-line).
 
-**The output has no password.** `xlsToXlsx`, the conversions and a filled template write a file without a password, also when the input has one. The library cannot set a password on an output in this version.
+**The output has no password.** `xlsToXlsx`, the conversions and a filled template write a file without a password, also when the input has one. The library cannot set a password on an output in this version. An option `password` in a function that writes a workbook causes a `TypeError`, so that nobody gets a file without protection by mistake.
 
 | File | What the reader opens |
 |---|---|
@@ -1832,6 +1832,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `TypeError` | `maxTextChars`, `maxCells`, `maxHtmlCells` or `maxOutputBytes` is not a number of 0 or more. | Give a number, or `Infinity`. |
 | | `TypeError` | The option `password` or `sourcePassword` is not a string of 1 to 255 UTF-16 units. | Give a valid password. |
 | | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword`. |
+| | `TypeError` | A function that writes a workbook got the option `password`. This version cannot set a password on a file. | Remove the option. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
 The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage error).

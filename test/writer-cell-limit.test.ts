@@ -8,6 +8,7 @@ import XlsxTools, {
 } from '../index'
 import { CollectingWritable, temporaryPath } from './support/convert-helpers'
 import { assertLimitError, assertStops, withDefault } from './support/limit-helpers'
+import { cpuTimed } from './support/cpu-time'
 
 function cellCount(file: Uint8Array): number {
     const parts = unzipSync(file)
@@ -131,12 +132,15 @@ const rowspanAttacks: [string, string, number][] = [
 
 for (const [name, html, width] of rowspanAttacks) {
     test(`maxHtmlCells stops ${name} before the cells are built`, async () => {
-        const started = Date.now()
-        await assert.rejects(convertToBuffer(html, { maxHtmlCells: width * 10 }), { code: 'LIMIT' })
-        const processor = createStreamProcessor(undefined, { maxHtmlCells: width * 10 })
-        processor.writeHeader('<tr></tr>')
-        if (!name.startsWith('one wide row')) assert.throws(() => processor.writeChunk(html), { code: 'LIMIT' })
-        assert.ok(Date.now() - started < 3000)
+        const run = async () => {
+            await assert.rejects(convertToBuffer(html, { maxHtmlCells: width * 10 }), { code: 'LIMIT' })
+            const processor = createStreamProcessor(undefined, { maxHtmlCells: width * 10 })
+            processor.writeHeader('<tr></tr>')
+            if (!name.startsWith('one wide row')) assert.throws(() => processor.writeChunk(html), { code: 'LIMIT' })
+        }
+        await run()
+        const { milliseconds } = await cpuTimed(run)
+        assert.ok(milliseconds < 3000, `${milliseconds} ms`)
     })
 }
 

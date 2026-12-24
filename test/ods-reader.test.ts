@@ -1,7 +1,6 @@
+import { odsTemporaryFolders } from './support/own-temporary-folder'
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import * as fs from 'fs'
-import * as os from 'os'
 import { budgetOf } from '../src/limits'
 import { ODS_SPOOL } from '../src/ods-content'
 import { findOdsContent } from '../src/ods-package'
@@ -211,10 +210,6 @@ const many = (count: number): string => {
     return tables
 }
 
-function spools(): string[] {
-    return fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('xlsx-tools-ods-'))
-}
-
 async function withSpoolLimits(minimum: number, maximum: number, run: () => Promise<void>): Promise<void> {
     const saved = { ...ODS_SPOOL }
     ODS_SPOOL.minimumDroppedBytes = minimum
@@ -229,7 +224,7 @@ async function withSpoolLimits(minimum: number, maximum: number, run: () => Prom
 test('the sheets of a file, in order, in reverse, at the same time, from the zip and from the temporary file', async () => {
     for (const minimum of [0, 67108864]) {
         await withSpoolLimits(minimum, 4294967296, async () => {
-            const before = spools()
+            const before = odsTemporaryFolders()
             const workbook = await open(buildOds(many(20)))
             const orders: number[][] = [[], []]
             for (let index = 0; index < 20; index++) {
@@ -241,10 +236,10 @@ test('the sheets of a file, in order, in reverse, at the same time, from the zip
             }
             const together = await Promise.all(orders[0].map(index => collect(workbook.rows(index))))
             for (const index of orders[0]) assert.deepEqual(together[index][1], [2, [index]])
-            assert.equal(spools().length - before.length, minimum === 0 ? 1 : 0)
+            assert.equal(odsTemporaryFolders().length - before.length, minimum === 0 ? 1 : 0)
             await workbook.close()
             await workbook.close()
-            assert.deepEqual(spools(), before)
+            assert.deepEqual(odsTemporaryFolders(), before)
             await assert.rejects(collect(workbook.rows(0)), /The workbook is closed/)
         })
     }
@@ -252,7 +247,7 @@ test('the sheets of a file, in order, in reverse, at the same time, from the zip
 
 test('a failed temporary file leaves nothing, and the next call tries again', async () => {
     await withSpoolLimits(0, 100, async () => {
-        const before = spools()
+        const before = odsTemporaryFolders()
         const workbook = await open(buildOds(many(20)))
         for (let pass = 0; pass < 2; pass++) {
             for (let index = 0; index < 20; index++) await collect(workbook.rows(index)).catch(error => { assert.match(error.message, /only from a part of 100 bytes at most/) })
@@ -260,15 +255,15 @@ test('a failed temporary file leaves nothing, and the next call tries again', as
         await assert.rejects(collect(workbook.rows(19)), /only from a part of 100 bytes at most/)
         ODS_SPOOL.maximumBytes = 4294967296
         assert.deepEqual(await collect(workbook.rows(19)), [[1, ['é19']], [2, [19]]])
-        assert.equal(spools().length, before.length + 1)
+        assert.equal(odsTemporaryFolders().length, before.length + 1)
         await workbook.close()
-        assert.deepEqual(spools(), before)
+        assert.deepEqual(odsTemporaryFolders(), before)
     })
 })
 
 test('close during the write of the temporary file removes it', async () => {
     await withSpoolLimits(0, 4294967296, async () => {
-        const before = spools()
+        const before = odsTemporaryFolders()
         let rows = ''
         for (let index = 0; index < 20000; index++) rows += row(word(`text ${index}`))
         const workbook = await open(buildOds(odsTable('A', rows) + odsTable('B', row(word('b')))))
@@ -278,7 +273,7 @@ test('close during the write of the temporary file removes it', async () => {
         await new Promise(resolve => setImmediate(resolve))
         await workbook.close()
         await failed.catch(() => {})
-        assert.deepEqual(spools(), before)
+        assert.deepEqual(odsTemporaryFolders(), before)
     })
 })
 

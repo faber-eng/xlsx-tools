@@ -343,6 +343,7 @@ export class XmlScanner {
             } else if (buffer.charCodeAt(position) !== 60) {
                 const next = buffer.indexOf('<', position)
                 if (next === -1) break
+                this.checkToken(next - position)
                 if (this.strict) {
                     if (this.depth === 0) this.checkOutsideRoot(buffer, position, next)
                     this.checkUntil(buffer.substring(position, next), ']]>', 'text has the characters ]]>')
@@ -368,10 +369,15 @@ export class XmlScanner {
         }
         this.pendingOffset += position
         this.pending = position < length ? buffer.substring(position) : ''
-        if (this.pending.length > MAX_XML_TOKEN_CHARS) {
-            this.fail(`a token is longer than ${MAX_XML_TOKEN_CHARS} characters`)
-        }
+        if (this.pending.length > MAX_XML_TOKEN_CHARS) this.tokenTooLong()
     }
+
+    protected tokenTooLong(): never {
+        this.fail(`a token is longer than ${MAX_XML_TOKEN_CHARS} characters`)
+    }
+
+    /** `NamespaceScanner` checks each complete token. This scanner checks only a token that is not complete at the end of a block. */
+    protected checkToken(_chars: number): void {}
 
     protected raw(text: string): string {
         return this.rawDecoder === undefined ? text : this.rawDecoder(text)

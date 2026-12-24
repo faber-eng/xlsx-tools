@@ -1,6 +1,6 @@
 import { ownText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
-import { MAX_ATTRIBUTES, REUSED_ATTRIBUTE_SLOTS, MAX_ELEMENT_NAME_CHARS, MAX_NAMESPACE_BINDINGS, MAX_NAMESPACE_CHARS, MAX_XML_DEPTH, XmlAttributes, XmlHandler, XmlScanner, isSpace } from './xml-scanner'
+import { MAX_ATTRIBUTES, REUSED_ATTRIBUTE_SLOTS, MAX_ELEMENT_NAME_CHARS, MAX_NAMESPACE_BINDINGS, MAX_NAMESPACE_CHARS, MAX_XML_DEPTH, MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner, isSpace } from './xml-scanner'
 
 /** The number of an address that is not in the list, and of a name without a namespace. */
 export const NO_NAMESPACE = 0
@@ -94,6 +94,15 @@ export class NamespaceScanner extends XmlScanner {
         if (this.depth !== this.baseDepth) this.fail('the file ends before all elements close')
     }
 
+    protected tokenTooLong(): never {
+        throw new XlsxReadError('LIMIT', `${this.partName} has a tag, a text or a comment longer than ${MAX_XML_TOKEN_CHARS} characters`)
+    }
+
+    /** The result must not depend on the place where a block ends. */
+    protected checkToken(chars: number): void {
+        if (chars > MAX_XML_TOKEN_CHARS) this.tokenTooLong()
+    }
+
     protected skipScan(buffer: string, from: number, length: number): number {
         let position = from
         for (;;) {
@@ -109,14 +118,17 @@ export class NamespaceScanner extends XmlScanner {
                 end = buffer.indexOf(isComment ? '-->' : ']]>', open + (isComment ? 4 : 9))
                 if (end === -1) return open
                 position = end + 3
+                this.checkToken(position - open)
             } else if (kind === 63) {
                 end = buffer.indexOf('?>', open + 2)
                 if (end === -1) return open
                 position = end + 2
+                this.checkToken(position - open)
             } else if (kind === 47) {
                 end = buffer.indexOf('>', open + 2)
                 if (end === -1) return open
                 position = end + 1
+                this.checkToken(position - open)
                 if (--this.skipLevel > 0) continue
                 this.skipName = undefined
                 this.start = this.pendingOffset + open
@@ -127,6 +139,7 @@ export class NamespaceScanner extends XmlScanner {
                 if (nameEnd === -1) return open
                 end = this.endOfStartTag(buffer, nameEnd, length)
                 if (end === -1) return open
+                this.checkToken(end - open)
                 if (this.depth + this.skipLevel > MAX_XML_DEPTH) this.tooDeep()
                 if (buffer.charCodeAt(end - 2) !== 47) this.skipLevel++
                 position = end
@@ -140,11 +153,16 @@ export class NamespaceScanner extends XmlScanner {
         if (kind === 47) {
             const end = buffer.indexOf('>', position + 2)
             if (end === -1) return -1
+            this.checkToken(end + 1 - position)
             if (this.depth === this.baseDepth) this.fail('an end tag has no start tag')
             this.closeElement(buffer, position + 2, end)
             return end + 1
         }
-        if (kind === 33 || kind === 63) return super.scanMarkup(buffer, position, length)
+        if (kind === 33 || kind === 63) {
+            const next = super.scanMarkup(buffer, position, length)
+            if (next !== -1) this.checkToken(next - position)
+            return next
+        }
         return this.scanNamespaceTag(buffer, position, length)
     }
 
@@ -194,6 +212,7 @@ export class NamespaceScanner extends XmlScanner {
             if (index >= length) return -1
             const code = buffer.charCodeAt(index)
             if (code === 62) {
+                this.checkToken(index + 1 - position)
                 this.finish = this.pendingOffset + index + 1
                 this.openElement(qualified, false)
                 return index + 1
@@ -201,6 +220,7 @@ export class NamespaceScanner extends XmlScanner {
             if (code === 47) {
                 if (index + 1 >= length) return -1
                 if (buffer.charCodeAt(index + 1) !== 62) this.fail(`the element ${qualified} has a bad end`)
+                this.checkToken(index + 2 - position)
                 this.finish = this.pendingOffset + index + 2
                 this.openElement(qualified, true)
                 return index + 2

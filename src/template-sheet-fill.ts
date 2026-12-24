@@ -1,5 +1,6 @@
 import { StrictUtf8Decoder } from './strict-utf8'
 import { MAX_COLUMN, MAX_FORMULA_CHARS, MAX_ROW, RowInsertPlan, checkFormulaLength } from './formula-references'
+import { ownText } from './own-text'
 import { SharedFormulaTable } from './shared-formula-table'
 import { MarkerCell, SharedMasterCell } from './template-plan'
 import { TemplateError } from './template-error'
@@ -207,7 +208,7 @@ export class SheetFill implements XmlRewriteHandler {
         if (areas.length === 0) return
         const next = areas[this.nextArea]
         if (next !== undefined && next.exists && row === next.row) {
-            const parts: RowTagParts = { ...edit.tagAround('r'), name: (this.rewriter as XmlRewriter).tagName, childPrefix: (this.rewriter as XmlRewriter).mainPrefix() }
+            const parts: RowTagParts = { ...edit.tagAround('r'), name: ownText((this.rewriter as XmlRewriter).tagName), childPrefix: ownText((this.rewriter as XmlRewriter).mainPrefix()) }
             if (parts.suffix.endsWith('/>')) parts.suffix = parts.suffix.substring(0, parts.suffix.length - 2) + '>'
             edit.drop()
             for (let index = 0; index < next.sharedMasters.length; index++) {

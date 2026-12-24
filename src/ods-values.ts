@@ -85,7 +85,7 @@ function fractionMilliseconds(digits: string | undefined): number {
 
 /** The milliseconds from 1970 of the UTC clock time, or undefined when the date or the time does not exist. */
 function dateMilliseconds(text: string): number | undefined {
-    const match = datePattern.exec(text)
+    const match = datePattern.exec(trimXmlSpaces(text))
     if (match === null) return undefined
     const year = Number(match[1])
     const month = Number(match[2])
@@ -124,7 +124,7 @@ export function odsDate(text: string, options: OdsDateOptions): Date | number | 
 
 /** The whole milliseconds of a duration, or undefined for a text that the reader does not read. */
 export function odsDurationMilliseconds(text: string): number | undefined {
-    const match = durationPattern.exec(text)
+    const match = durationPattern.exec(trimXmlSpaces(text))
     if (match === null) return undefined
     const [, sign, days, hours, minutes, seconds, fraction] = match
     if (days === undefined && hours === undefined && minutes === undefined && seconds === undefined) return undefined

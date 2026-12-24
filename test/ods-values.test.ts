@@ -109,7 +109,7 @@ test('a date that does not exist stays text', () => {
     const texts = [
         '2024-03-05T25:00', '2024-03-05T24:00:01', '2024-03-05T24:01', '2024-03-05T24:00:00.0000001', '2024-03-05T10:60', '2024-03-05T10:00:60',
         '2023-02-29', '1900-02-29', '2024-13-01', '2024-00-10', '2024-01-00', '2024-04-31', '0000-01-01', '2024-01-01+24:00', '2024-01-01+01:60',
-        '2024-1-1', '2024-01-01 10:00', '2024-01-01z', ' 2024-01-01', '2024-01-01T10', '',
+        '2024-1-1', '2024-01-01 10:00', '2024-01-01z', '\u00a02024-01-01', '2024-01-01T10', '',
     ]
     for (const text of texts) {
         assert.equal(odsDate(text, DATES), text)
@@ -152,7 +152,7 @@ test('duration milliseconds', () => {
 })
 
 test('a duration that the reader does not read stays text', () => {
-    const texts = ['P1Y', 'P1M', 'P1Y2M3D', 'P', 'PT', '-P', 'P00000001D', 'PT0000000001H', 'PT0000000001M', 'PT0000000001S', 'PT1.S', '1H', ' PT1H', 'PT1H ', '']
+    const texts = ['P1Y', 'P1M', 'P1Y2M3D', 'P', 'PT', '-P', 'P00000001D', 'PT0000000001H', 'PT0000000001M', 'PT0000000001S', 'PT1.S', '1H', '\u00a0PT1H', 'PT1H\u00a0', '']
     for (const text of texts) {
         assert.equal(odsDuration(text, DATES), text)
         assert.equal(odsDuration(text, SERIALS), text)
@@ -268,4 +268,10 @@ test('the limit of one cell', () => {
     joined.text('x'.repeat(1048576))
     joined.endParagraph()
     assert.throws(() => joined.beginParagraph(), isCode('LIMIT'))
+})
+
+test('dates and durations lose the white space at the two ends', () => {
+    const options = { dates: false, dateTimeZone: 'utc' } as const
+    assert.equal(odsDate(' \t2024-01-01\r\n', options), odsDate('2024-01-01', options))
+    assert.equal(odsDuration('\n PT12H ', options), 0.5)
 })

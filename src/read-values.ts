@@ -46,7 +46,7 @@ export function isDateFormatCode(code: string): boolean {
     return false
 }
 
-function fromUtcParts(utc: Date, timeZone: DateTimeZone): Date {
+export function fromUtcParts(utc: Date, timeZone: DateTimeZone): Date {
     if (timeZone === 'utc') return utc
     const local = new Date(0)
     local.setFullYear(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate())

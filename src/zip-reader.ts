@@ -278,6 +278,14 @@ export class ZipArchive {
         this.inflateBudget = { limit, remaining: limit }
     }
 
+    /** Counts bytes that a caller read again from a view without a budget. */
+    spendInflatedBytes(bytes: number): void {
+        const budget = this.inflateBudget
+        if (budget === undefined) return
+        budget.remaining -= bytes
+        if (budget.remaining < 0) this.budgetExceeded()
+    }
+
     private budgetExceeded(): never {
         throw new XlsxReadError('LIMIT', `The zip entries inflate to more than ${this.inflateBudget!.limit} bytes. This is the maxUncompressedBytes limit.`)
     }

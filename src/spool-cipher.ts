@@ -8,6 +8,7 @@ const BLOCK_BYTES = 16
  */
 export class SpoolCipher {
     private readonly key = randomBytes(32)
+    private cleared = false
 
     newStart(): Buffer {
         return randomBytes(BLOCK_BYTES)
@@ -15,6 +16,7 @@ export class SpoolCipher {
 
     /** Encrypts and decrypts, because CTR does the same for both. The result starts at `offset` of the content that has the start value `start`. */
     cipherAt(start: Buffer, offset: number): Cipher {
+        if (this.cleared) throw new Error('The writer is closed')
         const counter = Buffer.from(start)
         let carry = Math.floor(offset / BLOCK_BYTES)
         for (let index = BLOCK_BYTES - 1; index >= 0 && carry > 0; index--) {
@@ -29,6 +31,7 @@ export class SpoolCipher {
     }
 
     clear(): void {
+        this.cleared = true
         this.key.fill(0)
     }
 }

@@ -735,3 +735,24 @@ test('addSheet refuses each password value before the sheet starts', async () =>
     await writer.end()
     assert.deepEqual(spools(), [])
 })
+
+test('the temporary package is private to the user', { skip: process.platform === 'win32' && 'Windows has no file mode' }, async () => {
+    const tempDir = newFolder()
+    const writer = createXlsxWriter(new CollectingWritable(), { password: PASSWORD, tempDir })
+    await writeNumbers(writer, 1000)
+    const folders = fs.readdirSync(tempDir)
+    assert.equal(folders.length, 1)
+    const folder = path.join(tempDir, folders[0])
+    assert.equal(fs.statSync(folder).mode & 0o777, 0o700)
+    assert.equal(fs.statSync(path.join(folder, 'package')).mode & 0o777, 0o600)
+    await writer.end()
+    assert.deepEqual(fs.readdirSync(tempDir), [])
+})
+
+test('the cipher of the temporary files gives no cipher after its key is cleared', () => {
+    const cipher = new SpoolCipher()
+    const start = cipher.newStart()
+    cipher.cipherAt(start, 0)
+    cipher.clear()
+    assert.throws(() => cipher.cipherAt(start, 0), /closed/)
+})

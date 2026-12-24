@@ -40,4 +40,4 @@ The password does not prove who made the file. A file without encryption opens t
 - The writer drops the password after the start of the key derivation. It also removes it from the options that it keeps, so a log of a writer object does not show it.
 - The temporary picture and drawing files use AES-256-CTR with one key for each writer. Each picture has its own start value, because a refused or duplicate picture leaves a place that the next picture uses again.
 - On the command line, an empty `XLSX_TOOLS_OUTPUT_PASSWORD` is an error. With the variable set, a CSV or JSON output is also an error. A user must never believe that a plain output has a password.
-- The conversions and the templates have no `tempDir` option. Their temporary package goes to the temporary folder of the system.
+- `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` use `tempDir`. The `convert` functions and the templates have no such option, so their temporary package goes to the temporary folder of the system.

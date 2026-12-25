@@ -1,5 +1,5 @@
 import { ChartLegend, DataReference, EXCEL_MAX_ROWS, ResolvedChart, ResolvedSeries } from './chart-types'
-import { columnName, escapeXml } from './xml'
+import { columnName, escapeExcelText, escapeXml } from './xml'
 
 const TITLE_SIZE = 1400
 const AXIS_TITLE_SIZE = 1000
@@ -52,7 +52,7 @@ function titleXml(text: string, size: number): string {
 }
 
 function seriesNameXml(series: ResolvedSeries, data: ChartDataSheet): string {
-    if (series.name !== undefined) return `<c:tx><c:v>${escapeXml(series.name)}</c:v></c:tx>`
+    if (series.name !== undefined) return `<c:tx><c:v>${escapeExcelText(series.name)}</c:v></c:tx>`
     if (series.values.kind === 'column' && data.headerRows > 0) {
         const cell = `${quotedSheet(data.name)}!${absoluteCell(series.values.column, data.headerRows)}`
         return `<c:tx><c:strRef><c:f>${escapeXml(cell)}</c:f></c:strRef></c:tx>`
@@ -66,7 +66,7 @@ function fillXml(color: string): string {
 
 function labelsXml(chart: ResolvedChart): string {
     if (chart.dataLabels === 'none') return ''
-    const format = chart.type === 'pie' && chart.numberFormat !== undefined ? `<c:numFmt formatCode="${escapeXml(chart.numberFormat)}" sourceLinked="0"/>` : ''
+    const format = chart.type === 'pie' && chart.numberFormat !== undefined ? `<c:numFmt formatCode="${escapeExcelText(chart.numberFormat)}" sourceLinked="0"/>` : ''
     const value = chart.dataLabels === 'value' ? 1 : 0
     const percent = chart.dataLabels === 'percent' ? 1 : 0
     return `<c:dLbls>${format}<c:showLegendKey val="0"/><c:showVal val="${value}"/><c:showCatName val="0"/><c:showSerName val="0"/>`
@@ -122,7 +122,7 @@ function axesXml(chart: ResolvedChart): string {
     const horizontalBars = chart.type === 'bar'
     const categoryTitle = chart.xAxisTitle === undefined ? '' : titleXml(chart.xAxisTitle, AXIS_TITLE_SIZE)
     const valueTitle = chart.yAxisTitle === undefined ? '' : titleXml(chart.yAxisTitle, AXIS_TITLE_SIZE)
-    const format = chart.numberFormat === undefined ? '' : `<c:numFmt formatCode="${escapeXml(chart.numberFormat)}" sourceLinked="0"/>`
+    const format = chart.numberFormat === undefined ? '' : `<c:numFmt formatCode="${escapeExcelText(chart.numberFormat)}" sourceLinked="0"/>`
     const gridlines = chart.gridlines ? GRIDLINES : ''
     return `<c:catAx><c:axId val="${CATEGORY_AXIS_ID}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/>`
         + `<c:axPos val="${horizontalBars ? 'l' : 'b'}"/>${categoryTitle}<c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>`

@@ -19,6 +19,8 @@ import {
     Relationship, RelationshipsHandler, WorkbookHandler, directoryOf, relationshipsPartOf, resolveTarget
 } from './xlsx-reader'
 import { XlsxReadError } from './xlsx-read-error'
+import { ownText } from './own-text'
+import { decodeEscapes } from './read-values'
 import { columnName, escapeXml } from './xml'
 
 export interface TemplateAreaOption {
@@ -141,7 +143,7 @@ function describeRows(rows: Map<string, MarkerCell[]>, sheets: readonly Template
         if (parts.length >= MAX_LISTED_NAMES) break
         const keys: string[] = []
         for (let index = 0; index < markers.length && index < 4; index++) keys.push(`{{${markers[index].key}}}`)
-        parts.push(`sheet "${sheets[markers[0].sheetIndex].name}" row ${markers[0].row} (${keys.join(', ')}${markers.length > 4 ? ', ...' : ''})`)
+        parts.push(`sheet "${sheets[markers[0].sheetIndex].shownName}" row ${markers[0].row} (${keys.join(', ')}${markers.length > 4 ? ', ...' : ''})`)
     }
     return parts.join('; ')
 }
@@ -205,7 +207,7 @@ export function deriveAreas(base: TemplateBase, values: Record<string, unknown> 
             }
             if (choices[index].sheetIndex === choices[other].sheetIndex && choices[index].row === choices[other].row) {
                 throw new TemplateError('BAD_AREA',
-                    `The areas "${choices[index].name}" and "${choices[other].name}" are in the same row ${choices[index].row} of the sheet "${base.sheets[choices[index].sheetIndex].name}". ` +
+                    `The areas "${choices[index].name}" and "${choices[other].name}" are in the same row ${choices[index].row} of the sheet "${base.sheets[choices[index].sheetIndex].shownName}". ` +
                     'The library cannot fill areas that are side by side. Fix: put each area in its own rows.')
             }
         }
@@ -216,7 +218,7 @@ export function deriveAreas(base: TemplateBase, values: Record<string, unknown> 
         for (let area = 0; area < choices.length; area++) {
             if (choices[area].sheetIndex === marker.sheetIndex && choices[area].row === marker.row) {
                 throw new TemplateError('BAD_AREA',
-                    `The cell ${columnName(marker.column - 1)}${marker.row} on the sheet "${base.sheets[marker.sheetIndex].name}" has {{${marker.key}}}, a single value, in the row of the area "${choices[area].name}". ` +
+                    `The cell ${columnName(marker.column - 1)}${marker.row} on the sheet "${base.sheets[marker.sheetIndex].shownName}" has {{${marker.key}}}, a single value, in the row of the area "${choices[area].name}". ` +
                     'Fix: move the cell out of the area row, or remove the key from values.')
             }
         }
@@ -374,7 +376,7 @@ async function readTemplate(byteSource: ByteSource, options: OpenTemplateOptions
         const item = workbook.sheets[index]
         const relationship = workbookRelationships.get(item.relationshipId)
         const part = relationship !== undefined && !relationship.external && relationship.type.endsWith('/worksheet') ? resolveTarget(baseDirectory, relationship.target) : undefined
-        sheets.push({ name: item.name, index, part, state: item.state })
+        sheets.push({ name: item.name, shownName: ownText(decodeEscapes(item.name)), index, part, state: item.state })
     }
     let sharedStringsPart: string | undefined
     let stylesPart: string | undefined
@@ -407,7 +409,7 @@ async function readTemplate(byteSource: ByteSource, options: OpenTemplateOptions
     for (let position = 0; position < worksheetIndexes.length; position++) {
         const index = worksheetIndexes[position]
         const scan = new WorksheetScan({
-            partName: sheets[index].part as string, sheetName: sheets[index].name, sheetIndex: index, placeholders: placeholders.found, markerBudget: budget, check: undefined, areaRows: undefined, maxExpandedChars: maxUncompressed, expandedBudget
+            partName: sheets[index].part as string, sheetName: sheets[index].shownName, sheetIndex: index, placeholders: placeholders.found, markerBudget: budget, check: undefined, areaRows: undefined, maxExpandedChars: maxUncompressed, expandedBudget
         })
         const result = await scanWorksheet(archive, registry, sheets[index].part as string, scan)
         for (let item = 0; item < result.markers.length; item++) markers.push(result.markers[item])
@@ -500,7 +502,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         const areaIndexes = areasOfSheet.get(index)
         if (areaIndexes === undefined && !base.crossSheet.has(index)) continue
         const scan = new WorksheetScan({
-            partName: part, sheetName: sheets[index].name, sheetIndex: index, placeholders: base.placeholders, markerBudget: { used: 0 },
+            partName: part, sheetName: sheets[index].shownName, sheetIndex: index, placeholders: base.placeholders, markerBudget: { used: 0 },
             check: (text, where, rule) => (rule && areaIndexes !== undefined ? partialSetOf(index) : hypothetical).move(text, index, where, -1, false, rule) !== text,
             maxExpandedChars: base.maxUncompressedBytes as number, expandedBudget,
             areaRows: areaIndexes === undefined ? undefined : areaIndexes.map(area => choices[area].row)
@@ -568,12 +570,12 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
             const target = resolveTarget(directory, relationship.target)
             if (WORKSHEET_REFUSED_RELATIONSHIPS.includes(type)) {
                 throw new TemplateError('UNSUPPORTED_FEATURE',
-                    `The sheet "${sheet.name}" has a ${type} (${target}), which is a pivot table, a query table, an OLE object or a form control. The library cannot move it when it adds rows. Fix: put the area on a sheet without it.`)
+                    `The sheet "${sheet.shownName}" has a ${type} (${target}), which is a pivot table, a query table, an OLE object or a form control. The library cannot move it when it adds rows. Fix: put the area on a sheet without it.`)
             }
             if (type === 'drawing') drawing = target
             else if (type === 'table') tables.push(target)
-            else if (type === 'comments') await scanPart(archive, target, registry, new AttributeScan('comment', 'ref', value => refuseCommentsBelow(target, value, firstRow, sheet.name)), false)
-            else if (type === 'threadedComment') await scanPart(archive, target, registry, new AttributeScan('threadedComment', 'ref', value => refuseCommentsBelow(target, value, firstRow, sheet.name)), false)
+            else if (type === 'comments') await scanPart(archive, target, registry, new AttributeScan('comment', 'ref', value => refuseCommentsBelow(target, value, firstRow, sheet.shownName)), false)
+            else if (type === 'threadedComment') await scanPart(archive, target, registry, new AttributeScan('threadedComment', 'ref', value => refuseCommentsBelow(target, value, firstRow, sheet.shownName)), false)
         }
         if (drawing !== undefined) {
             candidateParts.set(drawing.toLowerCase(), 'drawing')
@@ -614,7 +616,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         } else if (type === CHART_TYPE || type === CHART_EX_TYPE) {
             const entry = archive.find(part)
             if (entry === undefined) continue
-            const scan = new FormulaTextScan(new Set(['f']), hypothetical, -1, entry.name, areaSheetKeys)
+            const scan = new FormulaTextScan(new Set(['f']), hypothetical, -1, entry.name, areaSheetKeys, true)
             await scanPart(archive, entry.name, registry, scan)
             if (type === CHART_EX_TYPE && (scan.affected || scan.mentions)) {
                 throw new TemplateError('UNSUPPORTED_FEATURE', `The chart ${entry.name} is a newer chart type (waterfall, histogram, funnel, map and others) that reads the sheet of an area. The library cannot move its ranges or drop its cached values. Fix: remove the chart or use a column, bar, line or pie chart.`)
@@ -679,7 +681,7 @@ function resolveArea(choice: AreaChoice, target: TemplateSheetPlan, result: Shee
     return {
         name: choice.name,
         sheetIndex: choice.sheetIndex,
-        sheetName: target.name,
+        sheetName: target.shownName,
         sheetPart: target.part as string,
         row: choice.row,
         firstColumn: first,
@@ -701,10 +703,10 @@ function resolveArea(choice: AreaChoice, target: TemplateSheetPlan, result: Shee
 function sheetIndexByName(sheets: readonly TemplateSheetPlan[], name: string, worksheetIndexes: readonly number[]): number {
     for (let position = 0; position < worksheetIndexes.length; position++) {
         const index = worksheetIndexes[position]
-        if (sheetKey(sheets[index].name) === sheetKey(name)) return index
+        if (sheetKey(sheets[index].shownName) === sheetKey(name)) return index
     }
     const names: string[] = []
-    for (let position = 0; position < worksheetIndexes.length; position++) names.push(sheets[worksheetIndexes[position]].name)
+    for (let position = 0; position < worksheetIndexes.length; position++) names.push(sheets[worksheetIndexes[position]].shownName)
     throw new TemplateError('NO_AREA', `The template has no sheet named "${name}". The sheets are: ${listNames(names)}.`)
 }
 

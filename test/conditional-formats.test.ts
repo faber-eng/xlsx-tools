@@ -125,8 +125,8 @@ test('quotes, markup, control characters and _x0001_ forms in texts and formulas
     assert.deepEqual(formulas(file), [
         '&quot;say &quot;&quot;x&quot;&quot; &amp; &lt;y&gt;&quot;',
         '&quot;abc\tn\nl&quot;',
-        '&quot;_x0001_ _x0041_&quot;',
-        'IF(A1=&quot;&lt;&amp;&gt;&quot;,1,&quot;_x0001_&quot;)'
+        '&quot;_x005F_x0001_ _x005F_x0041_&quot;',
+        'IF(A1=&quot;&lt;&amp;&gt;&quot;,1,&quot;_x005F_x0001_&quot;)'
     ])
     assert.match(sheetXml(file), /<cfvo type="formula" val="LEN\(&quot;a&lt;b&amp;c&quot;\)"\/>/)
 })

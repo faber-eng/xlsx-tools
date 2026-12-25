@@ -20,6 +20,22 @@ export function escapeXml(text: string): string {
     return text.replace(invalidXmlCharacters, '').replace(/[&<>"]/g, character => xmlEntities[character])
 }
 
+const formStart = '_(?=x[0-9A-Fa-f]{4}_)'
+const formStarts = new RegExp(formStart, 'g')
+const charactersToChangeForExcel = new RegExp(`${charactersToChange.source}|${formStart}`)
+
+/** Keeps each `_xHHHH_` of the text as text in a place where Excel decodes that form as a character. */
+export function escapeForms(text: string): string {
+    return text.replace(formStarts, '_x005F_')
+}
+
+/** `escapeXml` for the places where Excel decodes `_xHHHH_`. */
+export function escapeExcelText(text: string): string {
+    if (!charactersToChangeForExcel.test(text)) return text
+    // The removal of a character that XML cannot hold can make a form, so the forms come last.
+    return escapeForms(escapeXml(text))
+}
+
 export function columnName(columnIndex: number): string {
     let name = ''
     let remaining = columnIndex + 1

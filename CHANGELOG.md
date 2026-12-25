@@ -9,6 +9,21 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.34.1 (2026-12-25)
+
+### Fixed
+
+- **Text of the form `_xHHHH_` keeps its characters.** In an `.xlsx` file, Excel reads `_x`, 4 hex digits and `_` as one character. Older versions did not escape such text. The cell text `a_x0041_b` showed as `aAb`, and `file_x0020_name` showed as `file name`, in Excel and in the reader. With the text `_x0000_`, Excel did not open the file. The writer now puts `_x005F_` in the place of the first underscore of each such form.
+- The fix applies to cells, headers, formulas and their text results, links and dropdown lists. It applies to conditional formats, sheet names, number formats and chart series names. It applies to all functions that write them, template fills included. The text of a template stays as it is in the file.
+- A file of an older version stays as it is. To fix it, make the file again.
+- The reader now reads each run of a rich text alone, as Excel does. Before, a form in 2 runs became one character.
+- The reader now gives each sheet name as Excel shows it. `openTemplate` now does this for sheet names, `{{key}}` cells, table names and table column names.
+
+### Changed
+
+- **Remove your own escape.** A program that gave `_x005F_x0041_` to get the text `_x0041_` now gets `_x005F_x0041_`, exactly as given. Remove the escape from that program.
+- A sheet name, a table name or a key that holds `_x005F_` in the file now has the shorter name of Excel. Use that name in the options and in `values`.
+
 ## 0.34.0 (2026-12-26)
 
 ### Added

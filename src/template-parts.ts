@@ -5,7 +5,8 @@ import { XlsxReadError } from './xlsx-read-error'
 import { moveRangeList, movedRow } from './template-refs'
 import { XmlRewriteHandler, XmlTagEdit } from './xml-rewriter'
 import { XmlAttributes } from './xml-scanner'
-import { escapeXml } from './xml'
+import { decodeEscapes } from './read-values'
+import { escapeForms, escapeXml } from './xml'
 
 export const SHEET_MAIN_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
 
@@ -190,9 +191,11 @@ export function chartFix(set: PlanSet, where: string, areaSheetKeys: readonly st
                 edit.transformContent(text => {
                     if (text.length === 0) return text
                     if (text.length > MAX_NAME_FORMULA_CHARS) throw new XlsxReadError('LIMIT', `A formula in ${where} is longer than ${MAX_NAME_FORMULA_CHARS} characters`)
-                    const moved = set.move(text, -1, `part ${where}`, -1, false, false, grows)
-                    if (moved !== text || mentionsSheet(text, areaSheetKeys)) dropCache = true
-                    return moved
+                    // Excel does not decode a chart formula, but the sheet names of the plan are as the workbook part has them.
+                    const escaped = escapeForms(text)
+                    const moved = set.move(escaped, -1, `part ${where}`, -1, false, false, grows)
+                    if (moved !== escaped || mentionsSheet(escaped, areaSheetKeys)) dropCache = true
+                    return moved === escaped ? text : decodeEscapes(moved)
                 }, MAX_NAME_FORMULA_CHARS + 1)
             } else if (dropCache && CHART_CACHES.has(name)) {
                 edit.drop()

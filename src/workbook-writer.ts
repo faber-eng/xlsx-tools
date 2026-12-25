@@ -25,7 +25,7 @@ import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
 import type { PackedColumns } from './table-layout'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VERTICAL_ALIGNS, VerticalAlign } from './style-registry'
 import { cellValueWidth } from './column-width'
-import { cellReference, columnName, escapeXml, hasInvalidXmlCharacter } from './xml'
+import { cellReference, columnName, escapeExcelText, hasInvalidXmlCharacter } from './xml'
 
 export const EXCEL_MAX_ROWS = 1048576
 export const DEFAULT_WIDTH_SAMPLE_ROWS = 1000
@@ -342,7 +342,7 @@ function filterDefinedNames(tabs: SheetRecord[]): string {
         const tab = tabs[index]
         if (!tab.filterRange) continue
         const sheetName = `'${tab.name.replace(/'/g, "''")}'`
-        names += `<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">${escapeXml(sheetName)}!${tab.filterRange}</definedName>`
+        names += `<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">${escapeExcelText(sheetName)}!${tab.filterRange}</definedName>`
     }
     return names ? `<definedNames>${names}</definedNames>` : ''
 }
@@ -372,7 +372,7 @@ function workbookParts(tabs: SheetRecord[], hasFormulas: boolean, mediaTypes: re
         sheetOverrides += `<Override PartName="/xl/${sheetTarget(tab.sheetId)}" ContentType="${worksheetContentType}"/>`
         if (tab.drawingNumber !== undefined) drawingOverrides += `<Override PartName="/xl/drawings/drawing${tab.drawingNumber}.xml" ContentType="${drawingContentType}"/>`
         const stateAttribute = tab.state === 'visible' ? '' : ` state="${tab.state}"`
-        sheetElements += `<sheet name="${escapeXml(tab.name)}" sheetId="${tab.sheetId}"${stateAttribute} r:id="rId${tab.sheetId}"/>`
+        sheetElements += `<sheet name="${escapeExcelText(tab.name)}" sheetId="${tab.sheetId}"${stateAttribute} r:id="rId${tab.sheetId}"/>`
         sheetRelationships += `<Relationship Id="rId${tab.sheetId}" Type="${relationshipNamespace}/worksheet" Target="${sheetTarget(tab.sheetId)}"/>`
     }
     return [
@@ -438,13 +438,13 @@ export function cellTags(prefix: string): CellTags {
 
 function formulaCell(reference: string, styleIndex: number, cell: GridCell, formula: string, value: GridCell['value']): string {
     const start = `<c r="${reference}" s="${styleIndex}"`
-    const formulaXml = cell.arrayRange === undefined ? `<f>${escapeXml(formula)}</f>` : `<f t="array" ref="${cell.arrayRange}">${escapeXml(formula)}</f>`
+    const formulaXml = cell.arrayRange === undefined ? `<f>${escapeExcelText(formula)}</f>` : `<f t="array" ref="${cell.arrayRange}">${escapeExcelText(formula)}</f>`
     if (value === null || value === '') return `${start}>${formulaXml}</c>`
     if (typeof value === 'number') {
         return Number.isFinite(value) ? `${start}>${formulaXml}<v>${value}</v></c>` : `${start}>${formulaXml}</c>`
     }
     if (typeof value === 'boolean') return `${start} t="b">${formulaXml}<v>${value ? 1 : 0}</v></c>`
-    return `${start} t="${cell.errorResult === true ? 'e' : 'str'}">${formulaXml}<v>${escapeXml(cellText(value))}</v></c>`
+    return `${start} t="${cell.errorResult === true ? 'e' : 'str'}">${formulaXml}<v>${escapeExcelText(cellText(value))}</v></c>`
 }
 
 /** The `<c>` element of one cell. The row writer and the template writer both use it, so they write the same bytes. */
@@ -454,7 +454,7 @@ export function cellXml(reference: string, styleIndex: number, cell: GridCell): 
     if (value === null || value === '') return `<c r="${reference}" s="${styleIndex}"/>`
     if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${reference}" s="${styleIndex}"><v>${value}</v></c>`
     if (typeof value === 'boolean') return `<c r="${reference}" s="${styleIndex}" t="b"><v>${value ? 1 : 0}</v></c>`
-    return `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cellText(value))}</t></is></c>`
+    return `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeExcelText(cellText(value))}</t></is></c>`
 }
 
 /** The same cell as `cellXml`, with the tags of a sheet that writes its elements with a prefix. The plain `cellXml` stays as it is, because it is the hot path of the writer. */
@@ -465,16 +465,16 @@ export function prefixedCellXml(reference: string, styleIndex: number, cell: Gri
         if (value === null || value === '') return `${start}/>`
         if (typeof value === 'number' && Number.isFinite(value)) return `${start}>${tags.v}>${value}${tags.vEnd}${tags.cEnd}`
         if (typeof value === 'boolean') return `${start} t="b">${tags.v}>${value ? 1 : 0}${tags.vEnd}${tags.cEnd}`
-        return `${start} t="inlineStr">${tags.is}${tags.t} xml:space="preserve">${escapeXml(cellText(value))}${tags.tEnd}${tags.isEnd}${tags.cEnd}`
+        return `${start} t="inlineStr">${tags.is}${tags.t} xml:space="preserve">${escapeExcelText(cellText(value))}${tags.tEnd}${tags.isEnd}${tags.cEnd}`
     }
-    const text = escapeXml(cell.formula)
+    const text = escapeExcelText(cell.formula)
     const formulaXml = cell.arrayRange === undefined ? `${tags.f}>${text}${tags.fEnd}` : `${tags.f} t="array" ref="${cell.arrayRange}">${text}${tags.fEnd}`
     if (value === null || value === '') return `${start}>${formulaXml}${tags.cEnd}`
     if (typeof value === 'number') {
         return Number.isFinite(value) ? `${start}>${formulaXml}${tags.v}>${value}${tags.vEnd}${tags.cEnd}` : `${start}>${formulaXml}${tags.cEnd}`
     }
     if (typeof value === 'boolean') return `${start} t="b">${formulaXml}${tags.v}>${value ? 1 : 0}${tags.vEnd}${tags.cEnd}`
-    return `${start} t="${cell.errorResult === true ? 'e' : 'str'}">${formulaXml}${tags.v}>${escapeXml(cellText(value))}${tags.vEnd}${tags.cEnd}`
+    return `${start} t="${cell.errorResult === true ? 'e' : 'str'}">${formulaXml}${tags.v}>${escapeExcelText(cellText(value))}${tags.vEnd}${tags.cEnd}`
 }
 
 function dataValidationsXml(sheet: OpenSheet, lastRow: number): string {
@@ -488,7 +488,7 @@ function dataValidationsXml(sheet: OpenSheet, lastRow: number): string {
         if (firstRow > rangeEnd) continue
         const column = columnName(columnIndex)
         items += '<dataValidation type="list" allowBlank="1" showErrorMessage="1" '
-            + `sqref="${column}${firstRow}:${column}${rangeEnd}"><formula1>${escapeXml(list.formula)}</formula1></dataValidation>`
+            + `sqref="${column}${firstRow}:${column}${rangeEnd}"><formula1>${escapeExcelText(list.formula)}</formula1></dataValidation>`
         count++
     }
     return count > 0 ? `<dataValidations count="${count}">${items}</dataValidations>` : ''

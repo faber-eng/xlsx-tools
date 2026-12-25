@@ -7,7 +7,8 @@ import { TemplateError } from './template-error'
 import { cellPosition, parseCellPosition, parseRangeText } from './template-refs'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
-import { columnName } from './xml'
+import { decodeEscapes } from './read-values'
+import { columnName, escapeForms } from './xml'
 
 export interface RawTemplateCell {
     column: number
@@ -116,6 +117,7 @@ export class WorksheetScan implements XmlHandler {
     private cellType = ''
     private value = ''
     private inlineText = ''
+    private shownText = ''
     private formula: string | undefined
     private formulaType: string | undefined
     private formulaRef: string | undefined
@@ -366,6 +368,7 @@ export class WorksheetScan implements XmlHandler {
         this.cellType = attributes.get('t') ?? ''
         this.value = ''
         this.inlineText = ''
+        this.shownText = ''
         this.hasFormula = false
         this.valueSeen = false
         this.formula = undefined
@@ -400,7 +403,10 @@ export class WorksheetScan implements XmlHandler {
         const text = this.takeText(target)
         if (text === undefined) return
         if (target === 'v') this.value = text
-        else if (target === 'is') this.inlineText = appendText(this.inlineText, text)
+        else if (target === 'is') {
+            this.inlineText = appendText(this.inlineText, text)
+            this.shownText = appendText(this.shownText, decodeEscapes(text))
+        }
         else this.formula = text
     }
 
@@ -437,6 +443,8 @@ export class WorksheetScan implements XmlHandler {
             if (text !== undefined) this.checkFormulaOfCell(text, row, column)
         }
         const marker = this.markerOf()
+        // Excel decodes each run of a text alone, so the joined runs can hold a form that no run holds.
+        if (decodeEscapes(this.inlineText) !== this.shownText) this.inlineText = escapeForms(this.shownText)
         if (marker !== undefined) {
             (this.scanner as XmlScanner).mainPrefix(this.cellTag)
             if (!this.inRow) throw new XlsxReadError('BAD_XML', `${options.partName} has a cell with a {{key}} text outside a row`)
@@ -476,7 +484,7 @@ export class WorksheetScan implements XmlHandler {
             if (placeholders === undefined || this.value === '') return undefined
             return placeholders.get(Number(this.value))
         }
-        const match = PLACEHOLDER_PATTERN.exec(type === 'inlineStr' ? this.inlineText : this.value)
+        const match = PLACEHOLDER_PATTERN.exec(type === 'inlineStr' ? this.shownText : decodeEscapes(this.value))
         return match === null ? undefined : match[1]
     }
 

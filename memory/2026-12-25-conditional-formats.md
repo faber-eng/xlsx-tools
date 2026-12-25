@@ -16,4 +16,4 @@ Date: 2026-12-25. The option `conditionalFormats` adds cell value rules, color s
 - It opens a formula of 8,192 characters in a rule and refuses 8,193. It refuses a text value of 256 characters.
 - A relative reference in a rule counts from the top left corner of the box around all its ranges.
 - It joins two rules that have the same condition and the same style, when their cells touch.
-- It reads `_x0041_` as `A`, in a cell and in the formula of a rule. The writer escapes neither of them, so the two still match.
+- It reads `_x0041_` as `A`, in a cell and in the formula of a rule. Since 0.34.1 the writer escapes both. See [the escape note](2026-12-25-escaped-text.md).

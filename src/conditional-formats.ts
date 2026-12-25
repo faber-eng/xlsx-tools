@@ -2,7 +2,7 @@ import { dateToSerial, DateTimeZone } from './cell-values'
 import { ownText } from './own-text'
 import { toArgb } from './style-registry'
 import { EXCEL_MAX_COLUMNS, MAX_SHEET_ROWS } from './workbook-limits'
-import { columnName, escapeXml } from './xml'
+import { columnName, escapeExcelText, escapeXml } from './xml'
 
 export type ConditionalOperator =
     'lessThan' | 'lessThanOrEqual' | 'equal' | 'notEqual' | 'greaterThanOrEqual' | 'greaterThan' | 'between' | 'notBetween'
@@ -346,7 +346,7 @@ function pointsXml(points: readonly Point[]): string {
     let colors = ''
     for (let index = 0; index < points.length; index++) {
         const { type, value, color } = points[index]
-        values += value === undefined ? `<cfvo type="${type}"/>` : `<cfvo type="${type}" val="${escapeXml(value)}"/>`
+        values += value === undefined ? `<cfvo type="${type}"/>` : `<cfvo type="${type}" val="${escapeExcelText(value)}"/>`
         if (color !== '') colors += `<color rgb="${color}"/>`
     }
     return values + colors
@@ -359,7 +359,7 @@ export function conditionalFormatXml(format: PlannedFormat, priority: number, la
     let rule: string
     if (format.dxf !== undefined) {
         let formulas = ''
-        for (let index = 0; index < format.formulas.length; index++) formulas += `<formula>${escapeXml(format.formulas[index])}</formula>`
+        for (let index = 0; index < format.formulas.length; index++) formulas += `<formula>${escapeExcelText(format.formulas[index])}</formula>`
         const stop = format.stopIfTrue ? ' stopIfTrue="1"' : ''
         rule = `<cfRule type="cellIs" dxfId="${dxfId(format.dxf)}" priority="${priority}"${stop} operator="${format.operator}">${formulas}</cfRule>`
     } else {

@@ -1,4 +1,4 @@
-import { escapeXml } from './xml'
+import { escapeExcelText, escapeXml } from './xml'
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'none'
 export type VerticalAlign = 'top' | 'center' | 'bottom'
@@ -198,7 +198,7 @@ export class StyleRegistry {
         if (this.numberFormatIds.size === 0) return ''
         let xml = `<numFmts count="${this.numberFormatIds.size}">`
         for (const [formatCode, id] of this.numberFormatIds) {
-            xml += `<numFmt numFmtId="${id}" formatCode="${escapeXml(formatCode)}"/>`
+            xml += `<numFmt numFmtId="${id}" formatCode="${escapeExcelText(formatCode)}"/>`
         }
         return xml + '</numFmts>'
     }

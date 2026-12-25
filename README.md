@@ -1017,7 +1017,7 @@ await writer.end()
 
 **Values.** `value` and `value2` are one of these:
 
-- A number.
+- A number. Its size must be less than 1e308. A number other than 0 with a size below 2.2250738585072014e-308 is an `Error`.
 - A text of 255 characters at most. Excel ignores the case when it compares texts.
 - `true` or `false`.
 - A `Date` from 1900-03-01. It uses the `dateTimeZone` of the writer.

@@ -64,6 +64,9 @@ const MAX_RANGES = 64
 const MAX_FORMULA_LENGTH = 8192
 const MAX_TEXT_LENGTH = 255
 const MAX_SHEET_TEXT_LENGTH = 1048576
+// Excel does not open a file with a number outside this range in a cell value rule. A cell and a color scale can have it.
+const NUMBER_LIMIT = 1e308
+const SMALLEST_NUMBER = 2.2250738585072014e-308
 
 const TYPES = ['cellValue', 'colorScale', 'dataBar']
 const OPERATORS = ['lessThan', 'lessThanOrEqual', 'equal', 'notEqual', 'greaterThanOrEqual', 'greaterThan', 'between', 'notBetween']
@@ -191,7 +194,14 @@ function numberOf(value: unknown, context: Context, subject: string): string {
 }
 
 function operandOf(value: unknown, context: Context, subject: string): string {
-    if (typeof value === 'number' || value instanceof Date) return numberOf(value, context, subject)
+    if (typeof value === 'number' || value instanceof Date) {
+        const text = numberOf(value, context, subject)
+        const size = Math.abs(Number(text))
+        if (size >= NUMBER_LIMIT || (size > 0 && size < SMALLEST_NUMBER)) {
+            throw new Error(`${context.name}: ${subject} is outside the number range of Excel. Use 0, or a size from ${SMALLEST_NUMBER} to less than 1e308.`)
+        }
+        return text
+    }
     if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE'
     if (typeof value === 'string') {
         if (value.length > MAX_TEXT_LENGTH) throw new Error(`${context.name}: the text of ${subject} has more than ${MAX_TEXT_LENGTH} characters`)

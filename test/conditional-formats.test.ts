@@ -337,6 +337,22 @@ test('a bad rule is an Error with the number of the rule, at once and before the
     assert.deepEqual(fs.readdirSync(workFolder).filter(name => name.includes('bad')), [])
 })
 
+test('a cell value rule refuses a number that Excel cannot open, and a point of a scale takes it', async () => {
+    for (const value of [1e308, -1e308, Number.MAX_VALUE, 1e-310, -1e-310, 5e-324]) {
+        assert.throws(() => check(cellRule(value)), /^Error: Conditional format 1: value is outside the number range of Excel/)
+        assert.throws(
+            () => check({ type: 'cellValue', range: 'A1:A3', operator: 'between', value: 0, value2: value, style: RED }),
+            /^Error: Conditional format 1: value2 is outside the number range of Excel/
+        )
+    }
+    const accepted = [0, 9.999999999999999e307, -9.999999999999999e307, 2.2250738585072014e-308, -2.2250738585072014e-308]
+    assert.deepEqual(formulas(await withRows(accepted.map(value => cellRule(value)))), accepted.map(String))
+    const scale = await withRows([{
+        type: 'colorScale', range: 'A1:A3', min: { type: 'num', value: 5e-324, color: '#f8696b' }, max: { type: 'num', value: Number.MAX_VALUE, color: '#63be7b' }
+    }])
+    assert.match(sheetXml(scale), /val="5e-324".*val="1.7976931348623157e\+308"/)
+})
+
 test('addSheet and the conversions fail before the first row of the sheet, and an old file stays', async () => {
     const wrong = [{ ...base, type: 'x' }] as never
     const file = path.join(workFolder, 'old.xlsx')

@@ -174,3 +174,20 @@ test('a shared formula index that is not a whole number gives BAD_VALUE, and a s
     }
     await fillObjects(`<row r="5">${inline('A5', '{{a}}')}</row><row r="9"><c r="B9"><f t="shared" ref="B9:B10">A9*2</f></c></row>`)
 })
+
+test('protected ranges move with the inserted rows, and a range on the area row grows', async () => {
+    const template = await openTemplate(workbook(
+        `<row r="2">${inline('A2', '{{a}}')}</row><row r="3"><c r="A3"><v>1</v></c></row>`,
+        '<protectedRanges><protectedRange sqref="A3" name="below"/><protectedRange sqref="A2" name="area"/></protectedRanges>'
+    ), { area: { sheet: 'Data', cell: 'A2' } })
+    try {
+        const sink = collect()
+        const writer = template.createWriter(sink.stream)
+        await writer.writeObjects([{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }])
+        await writer.end()
+        const sheet = strFromU8(unzipSync(sink.buffer())['xl/worksheets/sheet1.xml'])
+        assert.deepEqual(sheet.match(/<protectedRange [^>]*>/g), ['<protectedRange sqref="A6" name="below"/>', '<protectedRange sqref="A2:A5" name="area"/>'])
+    } finally {
+        await template.close()
+    }
+})

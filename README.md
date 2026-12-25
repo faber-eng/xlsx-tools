@@ -111,13 +111,14 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Many sheets | Yes, any tab order, also hidden sheets (`state`) | Yes, by name or index, with `state` | You write one sheet at a time. | [More than one sheet](#more-than-one-sheet) |
 | Sheet layout | Freeze rows, filter buttons, column widths, wrap, row height | No | The writer calculates widths from the first 1,000 rows. | [Sheet layout](#sheet-layout) |
 | Sheet protection | Yes, with an optional password, allowed actions and unlocked cells | No | It stops an accident. It is not security. | [Protect a sheet](#protect-a-sheet) |
+| Conditional formats | Cell value rules, color scales, data bars | No | 1,000 in each sheet. Open ranges such as `C2:C`. | [Conditional formats](#conditional-formats) |
 | Column width | Calculated from the content: wide characters count 2, the longest line, the text of the number format, the font size. A `colspan` cell does not count. `autoWidth: false` turns it off. `maxColumnWidth` sets the maximum. | No | 10 to 50 characters by default. Fixed widths always win. | [Column widths](#column-widths) |
 | Objects | `writeObjects` | `readObjects` | The keys come from the header row. | [Write objects](#write-objects) |
 | Small sheet in an array | No | `readRows(...).toArray()`, `readObjects(...).toArray()` | The whole sheet stays in memory. 100,000 rows by default (`maxRows`). | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | Outputs | A file, any `Writable` (HTTP response, S3), a `Buffer` | | | [Write a large table](#write-a-large-table) |
 | Limits for files from users | `maxCells` | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells`, `maxHtmlCells` (HTML input), `maxOutputBytes` (CSV and JSON) | The limits of text, cells and output have high defaults. Set low values on a server. | [Read files from users](#read-files-from-users) |
 
-Not supported: formula calculation, rich text, comments, conditional formats (planned, step 9), pivot tables, the browser. Also not supported: protection of the workbook structure, protected ranges and hidden formulas.
+Not supported: formula calculation, rich text, comments (planned, step 9), pivot tables, the browser. Of the conditional formats of Excel, only three types are supported. Also not supported: protection of the workbook structure, protected ranges and hidden formulas.
 
 ## Runtimes
 
@@ -964,6 +965,88 @@ The writer computes the hash of a password with 100,000 rounds of SHA-512. It do
 
 **Not supported:** protection of the workbook structure, protected ranges and hidden formulas.
 
+### Conditional formats
+
+The option `conditionalFormats` changes how cells look, from their value. Excel applies the rules, so they follow each later change of a value.
+
+```ts
+import { createXlsxWriter } from '@faber-eng/xlsx-tools'
+
+const writer = createXlsxWriter('sales.xlsx', {
+    conditionalFormats: [
+        { type: 'cellValue', range: 'B2:B', operator: 'greaterThan', value: 1000, style: { color: '#9c0006', backgroundColor: '#ffc7ce' } },
+        { type: 'colorScale', range: 'C2:C', min: { color: '#f8696b' }, mid: { type: 'percentile', value: 50, color: '#ffeb84' }, max: { color: '#63be7b' } },
+        { type: 'dataBar', range: 'D2:D', color: '#638ec6' }
+    ]
+})
+await writer.writeObjects([
+    { region: 'North', sales: 1500, score: 71, stock: 12 },
+    { region: 'South', sales: 800, score: 44, stock: 30 }
+])
+await writer.end()
+```
+
+| `type` | What it does | Settings |
+|---|---|---|
+| `cellValue` | A cell that matches the rule gets a style. | `range`, `operator`, `value`, `value2`, `style`, `stopIfTrue` |
+| `colorScale` | Each cell gets a fill color between 2 or 3 colors, from its value. | `range`, `min`, `mid`, `max` |
+| `dataBar` | Each cell gets a bar. A larger value gives a longer bar. | `range`, `color` |
+
+**Order.** The first rule of the list is the strongest. A rule has priority over the style of the cell.
+
+**Ranges.**
+
+| `range` | Cells |
+|---|---|
+| `'C2:E50'` | These cells. |
+| `'C2:C'`, `'C2:E'` | From row 2 to the last row of the sheet. The writer knows this row when it completes the sheet. |
+| `['A2:A', 'C2:C']` | A list of 1 to 64 ranges. |
+
+- The writer leaves out an open range that starts below the last row. It leaves out a rule with no range left.
+- A relative reference in a formula, such as `H1`, counts from the top left corner of the box around all ranges of the rule. With a list of ranges, use absolute references such as `$H$1`.
+
+**Operators** of `cellValue`:
+
+| `operator` | The rule matches a cell that is |
+|---|---|
+| `lessThan`, `lessThanOrEqual` | Less than `value`, or also equal to it. |
+| `greaterThan`, `greaterThanOrEqual` | More than `value`, or also equal to it. |
+| `equal`, `notEqual` | Equal to `value`, or not equal to it. |
+| `between` | From `value` to `value2`. |
+| `notBetween` | Outside of `value` to `value2`. |
+
+**Values.** `value` and `value2` are one of these:
+
+- A number.
+- A text of 255 characters at most. Excel ignores the case when it compares texts.
+- `true` or `false`.
+- A `Date` from 1900-03-01. It uses the `dateTimeZone` of the writer.
+- `{ formula: '$H$1' }`, with or without the leading `=`. A string without `formula` is always a text.
+
+**Style.** `style` has one or more of `color`, `backgroundColor`, `fontWeight` (`'normal'` or `'bold'`), `italic`, `underline` and `strike`. A color is hex text: `#rgb`, `#rrggbb` or `#aarrggbb`, with or without `#`. A color name is an `Error`. `stopIfTrue: true` stops the rules below this one for a cell that matches. Only `cellValue` has it.
+
+**Points** of `colorScale`. `min` and `max` are necessary, and `mid` is optional. Each point has a `color` and these settings:
+
+| `type` | `value` | Where |
+|---|---|---|
+| `'min'` | none | `min` only. It is the default there. |
+| `'max'` | none | `max` only. It is the default there. |
+| `'num'` | A number or a `Date` | Each point |
+| `'percent'` | A number | Each point |
+| `'percentile'` | A number from 0 to 100 | Each point |
+| `'formula'` | `{ formula }` | Each point |
+
+**Sheets and functions.** `createXlsxWriter` sets the rules of the first sheet, and `addSheet` sets the rules of a new sheet. `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` take the option too. Each new sheet of `sheetOverflow` gets the rules, with its own last row. The rules of a source file are not copied. The `convert` functions, `createStreamProcessor`, `createWriter` of a template and the command line do not have this option. The rules of a template move and grow with the area.
+
+Know these points:
+
+- **A formula from a stranger.** The library does not parse a formula. With a wrong formula, Excel can refuse to open the file. Do not put text from a person you do not trust into `{ formula }`. This is the same risk as with `formula()`.
+- **Limits of a formula.** Excel refuses a file with a text of more than 255 characters inside a formula. The file format specification forbids unions, array constants and references to other files in the newer form of a rule. Do not use them.
+- **Not supported:** icon sets, top 10 rules, text rules, formula rules, and the data bar of Excel 2010 (solid fill, negative axis).
+- **Data bars** look like the bars of Excel 2007. The bar has a gradient, and the smallest value still has a short bar.
+
+A sheet without rules costs nothing more.
+
 ### Write a CSV file
 
 `createCsvWriter` writes rows to a CSV file or to a `Writable`, for example an HTTP response. It writes each row at once, so memory stays flat for any number of rows.
@@ -1531,7 +1614,7 @@ The writer opens the output at once. Always call `end()` or `abort()`. An old fi
 | `sheetName` | `"Sheet1"` | The name of the first sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
 | `sheetState` | `'visible'` | The state of the first sheet: `'visible'`, `'hidden'` or `'veryHidden'`. The same values as `state` in `addSheet` and in `sheets` of the reader. |
 | `columnWidths` | none | The width of each column of the first sheet, in characters, from column A. For example `[8, 40]`. Each width is more than 0 and not more than 255. With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width. |
-| `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `protection` | none | See [Sheet layout options](#sheet-layout-options). |
+| `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `protection`, `conditionalFormats` | none | See [Sheet layout options](#sheet-layout-options). |
 | `autoWidth`, `maxColumnWidth` | unset, `50` | See [Sheet layout options](#sheet-layout-options) and [Column widths](#column-widths). |
 | `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. The writer also stops holding rows at the cell and character limits of the sample. See [Limits](#limits). |
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
@@ -1576,7 +1659,7 @@ Completes the open sheet and starts a new sheet. See [More than one sheet](#more
 |---|---|---|
 | `position` | after the last tab | The tab position, from 0. `0` puts the tab first. |
 | `state` | `'visible'` | `'visible'`, `'hidden'` or `'veryHidden'`. At least one sheet must stay visible. Another value is an `Error`. |
-| `columnWidths`, `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `autoWidth`, `maxColumnWidth`, `protection` | none | The layout of this sheet. See [Sheet layout](#sheet-layout). |
+| `columnWidths`, `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `autoWidth`, `maxColumnWidth`, `protection`, `conditionalFormats` | none | The layout of this sheet. See [Sheet layout](#sheet-layout). |
 | `expectedRows` | none | The number of data rows that you expect in this sheet. If the rows do not fit, the export stops. |
 
 #### Sheet layout options
@@ -1593,6 +1676,7 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 | `autoWidth` | unset | Unset: the writer calculates the width of each column, unless you set fixed widths. `false`: the writer calculates no width and holds back no rows. Fixed widths are still written. `true` with fixed widths: the writer writes the fixed widths. It calculates the other columns. A value that is not `true` or `false` is an error. |
 | `maxColumnWidth` | `50` | The largest calculated width, in characters, from 1 to 255. It does not change fixed widths. A value below 10 also sets the minimum width. Another value is an error. |
 | `protection` | none | `true`, or `{ password, allow }`. Sheet protection is not security. It stops an accident. Each person can remove it, and each program can read the cells. To protect the content, use `password`. See [Protect a sheet](#protect-a-sheet). |
+| `conditionalFormats` | none | A list of 1,000 rules at most: cell value rules, color scales and data bars. See [Conditional formats](#conditional-formats). |
 
 #### Cell input (`writeRows`)
 
@@ -1951,6 +2035,9 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `TypeError` | `addSheet` got the option `password`. | Give the password to `createXlsxWriter`. To protect the sheet from changes, use `protection.password`. |
 | | `TypeError` | `protection.password` is not a string of 1 to 255 UTF-16 units. | Give a valid password, or leave it out. |
 | | `Error` | A bad `protection`: not `true`, `false` or an object, an unknown key, an unknown name in `allow`, or a value that is not `true` or `false`. The same applies to `locked` of a column. | Change the option. |
+| | `Error` | A bad rule of `conditionalFormats`: an unknown key, type or operator, a bad range, value, style or color, or a limit of a rule. The message has the number of the rule. | Change the rule. |
+| | `Error` | More than 1,000 conditional formats on a sheet, or more than 1,048,576 characters in their formulas and texts. | Use fewer or shorter rules. |
+| | `WorkbookLimitError` (code `LIMIT`) | More than 10,000 conditional formats in a workbook. | Use fewer rules or sheets with rules. |
 | | `WorkbookLimitError` (code `LIMIT`) | An export with a password is larger than 2,097,152,000 bytes. | Write more than one file. |
 | | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword` or `outputPassword`. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
@@ -1968,6 +2055,12 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Text in a cell | 32,767 characters | fixed | The writer keeps the first 32,767 characters, also while it reads the HTML. |
 | Different cell styles in a file, with the unlocked styles of protected sheets | 65,490 | fixed | `Error` |
 | Password of a sheet (`protection.password`) | 1 to 255 UTF-16 units | fixed | `TypeError` |
+| Conditional formats on a sheet | 1,000 | fixed | `Error` |
+| Conditional formats in a workbook. The sheets of `sheetOverflow` count one time. | 10,000 | fixed | `WorkbookLimitError` |
+| Ranges in a conditional format | 64 | fixed | `Error` |
+| Formula in a conditional format | 8,192 characters (also the limit of Excel) | fixed | `Error` |
+| Text value in a conditional format | 255 characters (also the limit of Excel) | fixed | `Error` |
+| Formulas and texts of the conditional formats of a sheet | 1,048,576 characters | fixed | `Error` |
 | Number format | 255 characters | fixed | `Error` |
 | Merged cells in a sheet | 1,048,576 | fixed | `Error` |
 | Formula | 8,192 characters | fixed | `Error` |
@@ -2327,7 +2420,7 @@ The fills: `exceljs` used `duplicateRow` in chunks of 10,000 rows. `excelize` us
 
 - When writing, `exceljs` uses about the same time and CPU time as this library. The difference is in the memory: for 1,000,000 rows, this library uses 3 to 8 times less.
 - When reading, this library uses 4 to 6 times less CPU time than the `exceljs` streaming reader.
-- `exceljs` can do more than this library, for example cell comments and conditional formatting.
+- `exceljs` can do more than this library, for example cell comments and more types of conditional formatting.
 - This is one run on one setup. The data is simple. Your results can be different.
 
 ### How memory stays flat
@@ -2573,7 +2666,8 @@ Other agents can read the same file. It is a Markdown file.
 - [x] Step 9, first part: read files with a password
 - [x] Step 9, second part: write files with a password
 - [x] Step 9, third part: sheet protection
-- [ ] Step 9: comments, conditional formats and rich text
+- [x] Step 9, fourth part: conditional formats
+- [ ] Step 9: comments and rich text
 - [ ] Speed pass and API review
 - [ ] 1.0.0
 
@@ -2592,13 +2686,13 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9["9. Comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9["9. Comments,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b finished
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c finished
     class s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2

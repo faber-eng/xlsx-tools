@@ -17,13 +17,13 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9["9. Comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9["9. Comments,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b finished
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c finished
     class s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
@@ -55,7 +55,8 @@ flowchart TB
 - [x] Step 9, first part: read files that have a password to open, with the option `password`: AES for `.xlsx`, RC4 for `.xls`. The reader decrypts in blocks and writes no decrypted byte to the disk, so memory stays flat. A limit stops a file that asks for too many key rounds.
 - [x] Step 9, second part: write `.xlsx` files that need a password to open, with the option `password` (AES-256, SHA-512). Many companies send their reports with one. Memory stays flat, and the temporary files hold encrypted bytes only.
 - [x] Step 9, third part: sheet protection with an optional password, allowed actions and unlocked cells, with the option `protection`. It stops an accident. It is not security.
-- [ ] Step 9, the rest: comments, conditional formatting and rich text, because reports need these features.
+- [x] Step 9, fourth part: conditional formats with the option `conditionalFormats`: cell value rules, color scales and data bars. Ranges can end at the last row of a sheet.
+- [ ] Step 9, the rest: comments and rich text, because reports need these features.
 - [ ] A speed pass over the JavaScript code.
 - [ ] A review of the API.
 - [ ] 1.0.0.

@@ -15,6 +15,7 @@ Each version has these sections when they apply:
 
 - **Sheet protection.** The new option `protection` of `createXlsxWriter` and `addSheet` protects a sheet as "Protect Sheet" in Excel does, with an optional password and a list of allowed actions. `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` take it too. It stops an accident. It is not security. See "Protect a sheet" in the README.
 - Unlocked cells: `locked: false` in the style of a cell or in `columns`, and `data-locked="false"` in HTML.
+- **Conditional formats.** The new option `conditionalFormats` of `createXlsxWriter` and `addSheet` adds cell value rules, color scales and data bars to a sheet. A range such as `C2:C` ends at the last row of the sheet. `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` take it too. See "Conditional formats" in the README.
 
 ### Changed
 

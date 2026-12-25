@@ -13,6 +13,7 @@ import { ImageOptions, ImageSource, resolveImageOptions } from './image-types'
 import { parseCellReference } from './image-anchor'
 import { Budget, budgetOf } from './limits'
 import { AddChartOptions, ChartError, resolveChart } from './chart-types'
+import { ConditionalFormat, conditionalFormatPlan } from './conditional-formats'
 import { SheetProtection, protectionPlan } from './sheet-protection'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
@@ -53,6 +54,11 @@ export interface SheetLayout {
      * To protect the content, use `password`.
      */
     protection?: boolean | SheetProtection
+    /**
+     * Rules that change how cells look by their value: `cellValue`, `colorScale` and `dataBar`. The first rule is the strongest.
+     * The writer copies the list, so a later change has no effect. It does not parse a `formula`: do not give it text from a stranger.
+     */
+    conditionalFormats?: readonly ConditionalFormat[]
 }
 
 /** Set by `csvToXlsx` and `jsonToXlsx`: the writer then counts the cells of all rows against `maxCells`, not the HTML cells against `maxHtmlCells`. */
@@ -147,10 +153,10 @@ export interface ObjectColumn {
     listLastRow?: number
 }
 
-const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight', 'autoWidth', 'maxColumnWidth', 'protection'] as const
+const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight', 'autoWidth', 'maxColumnWidth', 'protection', 'conditionalFormats'] as const
 
 /** The options that the writer keeps. They have no password in a field that `util.inspect` shows. */
-type KeptOptions = Omit<XlsxWriterOptions, 'protection' | 'password'> & Pick<SheetLayoutOptions, 'protection'>
+type KeptOptions = Omit<XlsxWriterOptions, 'protection' | 'password' | 'conditionalFormats'> & Pick<SheetLayoutOptions, 'protection' | 'conditionalFormats'>
 
 function sheetLayout(options: SheetLayoutOptions, fallback: SheetLayoutOptions | undefined): SheetLayoutOptions {
     const layout: SheetLayoutOptions = {}
@@ -448,12 +454,13 @@ class StreamingXlsxWriter implements XlsxWriter {
             assertSheetState(options.state)
             if ((options as { password?: unknown }).password !== undefined) throw new TypeError('The password belongs to the workbook. Give it to createXlsxWriter. To protect this sheet from changes, use protection.password.')
             const protection = protectionPlan(options.protection) ?? (options.protection as false | undefined)
+            const conditionalFormats = conditionalFormatPlan(options.conditionalFormats, this.options.dateTimeZone, `the sheet "${name}"`)
             const finishedName = this.writer.openSheetName
             if (finishedName !== undefined && (this.openKeys.columns.size > 0 || this.openKeys.incomplete)) this.closedKeys.set(finishedName, this.openKeys)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
             await this.writer.completeSheet()
-            const layout = sheetLayout({ ...options, protection }, namesFirstSheet ? this.options : undefined)
+            const layout = sheetLayout({ ...options, protection, conditionalFormats }, namesFirstSheet ? this.options : undefined)
             this.writer.startSheet(name, { ...layout, position: options.position, state: options.state ?? (namesFirstSheet ? this.options.sheetState : undefined) })
             this.layout = new TableLayout(this.writer, this.options)
             this.headerWritten = false
@@ -551,10 +558,12 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     assertSheetState(options.sheetState)
     assertSheetLayout(options)
     resolveImageOptions(options)
-    const { password, protection, ...kept } = options
+    const { password, protection, conditionalFormats, ...kept } = options
     checkOutputPassword(password)
+    const sheet = options.sheetName === undefined ? 'the first sheet' : `the sheet "${options.sheetName}"`
+    const formatPlan = conditionalFormatPlan(conditionalFormats, options.dateTimeZone, sheet)
     const { [COUNT_ALL_CELLS]: countAll, maxCells } = options as { [COUNT_ALL_CELLS]?: boolean, maxCells?: number }
     const budget = countAll ? budgetOf(maxCells, 'maxCells') : budgetOf(options.maxHtmlCells, 'maxHtmlCells')
     const sink = openOutput(() => typeof output === 'string' ? openFileOutput(output) : new WritableSink(output), password, options.tempDir)
-    return new StreamingXlsxWriter(sink, { ...kept, protection: protectionPlan(protection) }, maxRows, budget)
+    return new StreamingXlsxWriter(sink, { ...kept, protection: protectionPlan(protection), conditionalFormats: formatPlan }, maxRows, budget)
 }

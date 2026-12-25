@@ -8,6 +8,7 @@ import { EncryptingSink } from './encrypted-sink'
 import type { SpoolCipher } from './spool-cipher'
 import { ChartDataSheet, chartPartXml } from './chart-part'
 import { ChartError, MAX_CHARTS, MAX_CHARTS_PER_SHEET, ResolvedChart } from './chart-types'
+import { ConditionalFormat, ConditionalFormatPlan, MAX_FORMATS_PER_WORKBOOK, conditionalFormatPlan, conditionalFormatXml } from './conditional-formats'
 import {
     DrawingSheet, IMAGE_PADDING, POINTS_PER_PIXEL, PixelSize, alignedOffset, cellAnchorXml, chartAnchorXml, drawingRelationshipsXml, fitBox, fitWidth, fixedAnchorXml,
     columnPixels, rowPixels, sheetRelationshipsXml, spanPixels
@@ -94,6 +95,7 @@ export interface SheetLayoutOptions {
     autoWidth?: boolean
     maxColumnWidth?: number
     protection?: boolean | SheetProtection | SheetProtectionPlan
+    conditionalFormats?: readonly ConditionalFormat[] | ConditionalFormatPlan
 }
 
 export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions {
@@ -306,6 +308,7 @@ interface OpenSheet {
     protection: SheetProtectionPlan | undefined
     passwordHash: Promise<string | Error> | undefined
     passwordAttributes: string | undefined
+    conditionalFormats: ConditionalFormatPlan | undefined
     maxRowHeight: number
     autoFilter: boolean
     headerRows: number
@@ -643,6 +646,8 @@ export class WorkbookStreamWriter {
     private readonly backgroundDeflate: boolean
     private readonly spoolCipher: SpoolCipher | undefined
     private readonly protectionHashes = new ProtectionHashes()
+    private readonly countedFormatPlans = new WeakSet<ConditionalFormatPlan>()
+    private conditionalFormatCount = 0
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
@@ -657,7 +662,8 @@ export class WorkbookStreamWriter {
             maxRowHeight: options.maxRowHeight,
             autoWidth: options.autoWidth,
             maxColumnWidth: options.maxColumnWidth,
-            protection: protectionPlan(options.protection)
+            protection: protectionPlan(options.protection),
+            conditionalFormats: conditionalFormatPlan(options.conditionalFormats, undefined, 'the first sheet')
         }
         this.widthSampleRows = Math.max(1, options.widthSampleRows ?? DEFAULT_WIDTH_SAMPLE_ROWS)
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
@@ -743,6 +749,8 @@ export class WorkbookStreamWriter {
         assertSheetPosition(position)
         assertSheetLayout(options)
         assertSheetState(options.state)
+        const conditionalFormats = conditionalFormatPlan(options.conditionalFormats, undefined, `the sheet "${name}"`)
+        if (conditionalFormats !== undefined) this.countConditionalFormats(conditionalFormats)
 
         this.closeSheet()
         this.createdSheets++
@@ -776,6 +784,7 @@ export class WorkbookStreamWriter {
             protection,
             passwordHash: protection?.passwordAttributes(this.protectionHashes, { get closed() { return writer.state === 'aborted' } }),
             passwordAttributes: undefined,
+            conditionalFormats,
             maxRowHeight: options.maxRowHeight ?? MAX_ROW_HEIGHT,
             autoFilter: options.autoFilter === true,
             headerRows: 0,
@@ -789,6 +798,15 @@ export class WorkbookStreamWriter {
         this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
         if (options.freezeRows) this.append(frozenPaneXml(options.freezeRows))
         if (immediateWidths) this.startSheetData(sheet)
+    }
+
+    /** The sheets that share a plan, as the sheets of `sheetOverflow` do, count one time. */
+    private countConditionalFormats(plan: ConditionalFormatPlan): void {
+        if (this.countedFormatPlans.has(plan)) return
+        const count = this.conditionalFormatCount + plan.formats.length
+        if (count > MAX_FORMATS_PER_WORKBOOK) throw new WorkbookLimitError(`A workbook can have ${MAX_FORMATS_PER_WORKBOOK} conditional formats at most.`)
+        this.conditionalFormatCount = count
+        this.countedFormatPlans.add(plan)
     }
 
     markHeaderRows(): void {
@@ -1195,6 +1213,10 @@ export class WorkbookStreamWriter {
             for (let index = 0; index < sheet.merges.length; index++) this.append(`<mergeCell ref="${sheet.merges.reference(index)}"/>`)
             this.append('</mergeCells>')
         }
+        const plan = sheet.conditionalFormats
+        if (plan !== undefined) {
+            for (let index = 0; index < plan.formats.length; index++) this.appendConditionalFormat(sheet, plan, index)
+        }
         this.finishSheetTail(sheet)
         return sheet
     }
@@ -1211,8 +1233,19 @@ export class WorkbookStreamWriter {
             }
             this.append('</mergeCells>')
         }
+        const plan = sheet.conditionalFormats
+        if (plan !== undefined) {
+            for (let index = 0; index < plan.formats.length; index++) {
+                this.appendConditionalFormat(sheet, plan, index)
+                if (this.queueFull) await this.flushed()
+            }
+        }
         this.finishSheetTail(sheet)
         return sheet
+    }
+
+    private appendConditionalFormat(sheet: OpenSheet, plan: ConditionalFormatPlan, index: number): void {
+        this.append(conditionalFormatXml(plan.formats[index], index + 1, sheet.record.rows, dxf => this.styles.dxfIndexOf(dxf)))
     }
 
     private finishSheetHead(sheet: OpenSheet): void {

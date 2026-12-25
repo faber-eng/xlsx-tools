@@ -122,6 +122,7 @@ export class StyleRegistry {
     private readonly indexByStyleKey = new Map<string, number>()
     private readonly numberFormatIds = new Map<string, number>()
     private readonly unlockedIndexes = new Map<number, number>()
+    private differentialFormats: InternedList | undefined
 
     get size(): number {
         return this.cellFormats.size
@@ -163,6 +164,17 @@ export class StyleRegistry {
         return unlocked
     }
 
+    /** The number of a `<dxf>` element, which a conditional format uses. Equal elements share one number. */
+    dxfIndexOf(dxf: string): number {
+        this.differentialFormats ??= new InternedList([])
+        return this.differentialFormats.indexOf(dxf)
+    }
+
+    private differentialFormatsXml(): string {
+        const formats = this.differentialFormats
+        return formats === undefined ? '' : `<dxfs count="${formats.size}">${formats.join()}</dxfs>`
+    }
+
     private add(cellFormat: string): number {
         if (this.cellFormats.size >= EXCEL_MAX_CELL_STYLES && !this.cellFormats.has(cellFormat)) {
             throw new Error(`The workbook has more than ${EXCEL_MAX_CELL_STYLES} different cell styles. Excel cannot open it. Use fewer different colors, fonts, borders, alignments or number formats.`)
@@ -201,6 +213,7 @@ export class StyleRegistry {
             + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
             + `<cellXfs count="${this.cellFormats.size}">${this.cellFormats.join()}</cellXfs>`
             + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+            + this.differentialFormatsXml()
             + '</styleSheet>'
     }
 }

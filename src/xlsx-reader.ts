@@ -13,8 +13,6 @@ import { detectSource, ENCODING_SNIFF_BYTES, OpenedSource, openSource, removeTem
 import { TsvWorkbookReader } from './tsv-reader'
 import { HtmlWorkbookReader } from './html-reader'
 import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
-import { findOdsContent } from './ods-package'
-import { OdsWorkbookReader } from './ods-reader'
 import { XlsWorkbookReader } from './xls-reader'
 import { Budget, budgetOf } from './limits'
 import { XlsxReadError } from './xlsx-read-error'
@@ -622,8 +620,15 @@ async function openZip(byteSource: ByteSource, budget: number | undefined, tempo
     const archive = await ZipArchive.open(byteSource)
     if (budget !== undefined) archive.limitInflatedBytes(budget)
     const registry: StreamRegistry = { streams: new Set(), closed: false }
-    const odsContent = await findOdsContent(archive, registry)
-    if (odsContent !== undefined) return await OdsWorkbookReader.open(archive, odsContent, registry, temporaryDirectory, text)
+    if (archive.find('mimetype') !== undefined || archive.find('content.xml') !== undefined) {
+        // Loaded at the first use, so that a program without .ods files does not pay for this code.
+        const { findOdsContent } = await import('./ods-package')
+        const odsContent = await findOdsContent(archive, registry)
+        if (odsContent !== undefined) {
+            const { OdsWorkbookReader } = await import('./ods-reader')
+            return await OdsWorkbookReader.open(archive, odsContent, registry, temporaryDirectory, text)
+        }
+    }
     return await WorkbookReader.load(archive, temporaryDirectory, text)
 }
 

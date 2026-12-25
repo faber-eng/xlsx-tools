@@ -23,7 +23,7 @@ Results of 0.30.1 against 0.29.1:
 
 - No FAIL in the instructions and in the peak memory.
 - `xlsx`, 100,000 rows, after other exports: NOT CLEAR, +2.7% (0.1% to 5.2%). In 6 of 16 runs the value is approximately 10% higher than in the other runs. Cause unknown.
-- An export that replaces an old file is slower (up to 47% more processor time and 87% more total time for 2,000 rows). This is the accepted cost of the disk wait. See [A failed export keeps the old output file](2026-12-23-keep-output.md).
+- An export that replaces an old file is slower (up to 47% more processor time and 87% more total time for 2,000 rows). This is the accepted cost of the safe replacement. For newer numbers, see below. See [A failed export keeps the old output file](2026-12-23-keep-output.md).
 - A program that never waits: +5.5% and +7.0% at 2,000 rows, +1.9% and +2.7% at 100,000 rows. In 0.30.0, the values at 2,000 rows were +3.2% and +3.3%. Cause unknown.
 
 Small files, 0.31.0 against 0.29.1 (2026-12-25):
@@ -31,9 +31,34 @@ Small files, 0.31.0 against 0.29.1 (2026-12-25):
 - The instruction count does not include the kernel and the helper threads of the garbage collector. It said +2.9% for `csv` with 2,000 rows in 0.31.0. The processor time in 100 pairs was more than 11% higher.
 - The cost came with 0.30.0. In the same test, 0.30.2 has +10.4% (+7.8% to +13.2%).
 - 0.31.0 fixes one cause: the library threw and caught three errors for each new file. Also, the new code for `.ods` files now loads only at the first `.ods` file, so that other programs do not pay for it.
-- After that, `csv` with 2,000 rows has +5.0% (+2.6% to +7.4%), approximately 0.15 ms for each file. `xlsx` with 100,000 rows has -1.2% (-4.1% to +1.6%).
-- **Accepted exception.** The owner accepted this cost on 2026-12-25, only for small `csv` exports. The base and the limit do not change. A new cost on top of it is not accepted. Later releases report this case against 0.29.1 and against 0.31.0.
+- After that, `csv` with 2,000 rows had +5.0% (+2.6% to +7.4%) in a first run of 100 rounds. A second run of 100 rounds gave +11.0% (+6.2% to +16.2%). The code was the same. The two runs do not agree, so the higher one is the number: approximately 11%, or 0.3 ms for each file. Both runs together give +7.5% (+5.0% to +10.0%).
+- Against 0.30.2, both runs together give -3.6% (-5.8% to -1.4%). The second run alone does not show a difference (-1.9%, -6.2% to +2.3%).
+- `xlsx` with 100,000 rows has -1.2% (-4.1% to +1.6%).
+- **Accepted exception.** The owner accepted approximately 11% on 2026-12-25, only for small `csv` exports. The base and the limit do not change. A new cost on top of it is not accepted. Later releases report this case against 0.29.1 and against 0.31.0.
 - The protection of the old file explains a part of the cost. The cause of the rest is not known. It is on the list of the speed pass.
-- From now on, each release also gets processor time in pairs for `csv` and `xlsx` with 2,000 rows. The user time and the system time are apart. The cost of one new file is in the report too.
+
+An export that replaces an old file, 2,000 rows, 0.31.0 against 0.29.1 (2026-12-25):
+
+- This cost is accepted since 0.30.0. It comes from the safe replacement: for each file 1 fsync, 1 rename, 1 fchmod, 3 opens, 3 closes and 6 statx calls more. 0.30.2 and 0.31.0 make the same calls.
+- The guard run gave up to +76% processor time and +118% total time. The second run gave these values. Later releases are compared with the second run.
+
+| Export | Processor time | Total time |
+|---|---|---|
+| template | +27% (+7% to +49%) | +50% (+26% to +78%) |
+| `.xlsx` to CSV | +36% (+22% to +52%) | +60% (+45% to +83%) |
+| CSV to `.xlsx` | +33% (+23% to +45%) | +68% (+53% to +85%) |
+| `csv` | +15% (-6% to +36%), not clear | +67% (+29% to +115%) |
+
+- For `.xlsx` to CSV, the second measurement of 0.29.1 was 9% below the first one. So the time of this case gives no safe answer. The count of file calls and the instruction count gave the answer.
+- The same code of 0.30.2 costs more in these runs than in its own report. The cause is not known.
+
+The guard after 0.31.0 (agreed with the reviewer). The base, the limit and the rule for a FAIL stay.
+
+1. The guard starts when the reviewer passes the code. The report is valid for the measured code. A change of documents or tests needs no new run.
+2. The release before is always one of the measured versions.
+3. `csv` and `xlsx` with 2,000 rows get one run with 100 rounds, with user time and system time apart. The rules for each answer are written before the start. The other exports have the instruction count and the count of file calls.
+4. For an export that replaces an old file, PASS or FAIL is against the release before. A result above the upper end of the processor time in the table is also a FAIL.
+5. Large files have the instruction count and the peak memory, and no time in pairs. The report also has the file calls of each export (`strace -c -f`) and the number of big collections (`--trace-gc`) for `xlsx` with 100,000 rows. A changed count must have a cause in the diff.
+6. The full list of release conditions is agreed when the reviewer passes the code. After that, a new condition comes only from a new FAIL, a fault in the code or a security risk.
 
 The programs and the reports are in `xlsx-tools-infra/bench/cost-guard`.

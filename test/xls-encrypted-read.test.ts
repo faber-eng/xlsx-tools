@@ -94,7 +94,7 @@ function sources(bytes: Buffer): [string, () => XlsxSource][] {
 }
 
 function libraryFolders(): string[] {
-    return fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('xlsx-tools-read-'))
+    return fs.readdirSync(os.tmpdir()).filter(name => /^xlsx-tools-read-[A-Za-z0-9]{6}$/.test(name))
 }
 
 test('the fixtures of Excel and LibreOffice open', async () => {

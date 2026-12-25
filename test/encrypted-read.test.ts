@@ -22,10 +22,11 @@ import { cpuTimed } from './support/cpu-time'
 
 const PASSWORD = 'p\u00e4ss \u20ac \u{1F600}'
 const FIXED = 'VelvetSweatshop'
-const LIBRARY_PREFIXES = ['xlsx-tools-read-', 'xlsx-tools-ods-', 'xlsx-tools-text-', 'xlsx-tools-images-', 'xlsx-tools-drawings-']
+/** Bun runs all test files in one process, and the folders of other tests can start with the same words. */
+const LIBRARY_FOLDER = /^xlsx-tools-(read|ods|text|images|drawings)-[A-Za-z0-9]{6}$/
 
 function libraryFolders(directory = os.tmpdir()): string[] {
-    return fs.readdirSync(directory).filter(name => LIBRARY_PREFIXES.some(prefix => name.startsWith(prefix)))
+    return fs.readdirSync(directory).filter(name => LIBRARY_FOLDER.test(name))
 }
 
 /** Rows with text that does not compress well, so the package has more than one block of 64 KiB. */

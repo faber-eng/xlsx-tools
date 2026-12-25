@@ -17,7 +17,9 @@ const MAX_BUFFER_MEGABYTES = 12
 const XLS_ROWS = 65536
 const XLS_COLUMNS = 60
 const NO_BUN = isBun && 'Bun has no --max-old-space-size'
-const child = path.join(__dirname, 'support', 'encrypted-memory-child.ts')
+/** The child loads the built library. The TypeScript compiler of ts-node would take a large part of its heap. */
+const library = path.join(__dirname, '..', 'dist', 'index.js')
+const child = path.join(__dirname, 'support', 'encrypted-memory-child.js')
 
 interface ChildResult {
     rows: number
@@ -27,8 +29,7 @@ interface ChildResult {
 
 async function readInSmallHeap(file: string): Promise<ChildResult> {
     const output = await new Promise<string>((resolve, reject) => {
-        execFile(process.execPath, ['--max-old-space-size=48', '-r', 'ts-node/register/transpile-only', child, file, 'secret'],
-            { cwd: path.join(__dirname, '..') },
+        execFile(process.execPath, ['--max-old-space-size=48', '--expose-gc', child, library, file, 'secret'],
             (error, stdout, stderr) => error === null ? resolve(stdout) : reject(new Error(stderr.substring(0, 2000))))
     })
     return JSON.parse(output) as ChildResult

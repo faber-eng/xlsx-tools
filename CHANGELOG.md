@@ -9,6 +9,23 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.31.0 (2026-12-25)
+
+### Added
+
+- **Read `.ods` files.** `openWorkbook`, `readRows`, `readObjects`, the conversions and the command line now read OpenDocument spreadsheets, for example from LibreOffice Calc. Memory use stays flat. The reader gives values and the results of formulas. It does not give the formulas, and it does not open files with a password. See "Read an .ods file" in the README.
+
+### Changed
+
+- `workbook.format` and the type `WorkbookFormat` have the new value `'ods'`. If your code has a `switch` over all formats, add a case.
+- An `.ods` file caused an error before. It now opens.
+- Two error messages for files that are not a workbook now name `.ods`. The codes did not change.
+
+### Fixed
+
+- A SpreadsheetML file with a date before 1900 gave a wrong value. For example, `0050-06-01` gave a date in 1950. Such a date now stays text, because Excel has no number for it. The dates 1899-12-30 and 1899-12-31 still hold a time only.
+- **A new output file costs less processor time.** Since 0.30.0, the library made and caught three errors for each new file. This was a cost for programs that write many small files. A smaller cost stays: small CSV files still need more processor time than in 0.29.1.
+
 ## 0.30.2 (2026-12-25)
 
 Update to this version if you open files from users.

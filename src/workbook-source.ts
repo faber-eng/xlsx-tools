@@ -38,10 +38,13 @@ export interface OpenedSource {
 const COMPOUND_FILE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
 const OLD_BIFF_IDS = [0x0009, 0x0209, 0x0409, 0x0809]
 const FIX_IT = 'Open the file in Excel and save it as .xlsx.'
+const ODS_OFFICE_NAMESPACE = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0'
 
 export const NOT_WORKBOOK_MESSAGE =
-    'The file is not a workbook. The reader opens .xlsx files, .xls files (Excel 97-2003), HTML tables, SpreadsheetML 2003 files and tab-separated text.'
-export const XML_NOT_SPREADSHEETML_MESSAGE = `The file is an XML file, but not a SpreadsheetML 2003 workbook. ${FIX_IT}`
+    'The file is not a workbook. The reader opens .xlsx files, .xls files (Excel 97-2003), .ods files, HTML tables, SpreadsheetML 2003 files and tab-separated text.'
+export const XML_NOT_SPREADSHEETML_MESSAGE =
+    'The file is an XML file, but not a SpreadsheetML 2003 workbook. Open the file in a spreadsheet program and save it as .xlsx or .ods.'
+export const FLAT_ODS_MESSAGE = 'The file is a flat OpenDocument file (.fods). Open it in LibreOffice and save it as .ods.'
 export const XLSX_WORKBOOK_PART_MESSAGE =
     'The file is the workbook part (xl/workbook.xml) of an .xlsx file. It has no cells. Open the .xlsx file that contains it.'
 export const CSV_MESSAGE = 'The file is comma-separated or semicolon-separated text, not a workbook. Use csvToXlsx, or the command convert with --from csv.'
@@ -326,6 +329,7 @@ function textSource(head: Buffer, requested: TextEncoding | undefined): Detected
                 if (isXlsxWorkbookPart(lower)) throw new XlsxReadError('UNSUPPORTED', XLSX_WORKBOOK_PART_MESSAGE)
                 format = 'spreadsheetml'
             }
+            else if (element.name === 'document' && lower.includes(ODS_OFFICE_NAMESPACE)) throw new XlsxReadError('UNSUPPORTED', FLAT_ODS_MESSAGE)
             else if (HTML_ELEMENTS.has(element.name) || element.doctype === 'html') format = 'html'
         } else if (lower.includes('urn:schemas-microsoft-com:office:spreadsheet')) {
             format = 'spreadsheetml'

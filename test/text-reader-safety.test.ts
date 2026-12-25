@@ -139,7 +139,8 @@ test('text readers import no file or network modules', () => {
     const forbidden = ['fs', 'http', 'https', 'net', 'tls', 'dgram', 'url', 'child_process', 'dns', 'http2', 'worker_threads', 'vm', 'zlib', 'os']
     const parsers = [
         'xml-scanner', 'html-tokenizer', 'html-entities', 'html-number-formats', 'html-table-rows', 'html-reader', 'spreadsheetml-index',
-        'spreadsheetml-rows', 'spreadsheetml-reader', 'tsv-reader', 'text-cell-typing', 'row-queue', 'text-range', 'read-values'
+        'spreadsheetml-rows', 'spreadsheetml-reader', 'tsv-reader', 'text-cell-typing', 'row-queue', 'text-range', 'read-values',
+        'namespace-scanner', 'ods-index', 'ods-package', 'ods-rows', 'ods-text', 'ods-values', 'ods-reader'
     ]
     for (const name of parsers) {
         const source = fs.readFileSync(path.join(sourceDirectory, `${name}.ts`), 'utf8')
@@ -159,7 +160,7 @@ test('text readers import no file or network modules', () => {
         const usesNetwork = /from ['"](?:node:)?(?:http|https|net|tls|dgram|child_process|dns|http2|worker_threads)['"]/.test(source)
         assert.ok(!usesNetwork, `${base} imports a network module`)
         if (/from ['"](?:node:)?fs['"]/.test(source) && !allowed.includes(base)) {
-            assert.ok(['byte-sink', 'csv-to-xlsx', 'json-to-xlsx', 'text-source', 'text-output', 'xlsx-target', 'zip-reader', 'xlsx-writer', 'workbook-writer', 'native-deflate', 'xlsx-reader', 'drawing-part', 'image-store', 'same-file', 'file-output'].includes(base), `${base} imports fs`)
+            assert.ok(['byte-sink', 'csv-to-xlsx', 'json-to-xlsx', 'text-source', 'text-output', 'xlsx-target', 'zip-reader', 'xlsx-writer', 'workbook-writer', 'native-deflate', 'xlsx-reader', 'drawing-part', 'image-store', 'same-file', 'file-output', 'ods-content'].includes(base), `${base} imports fs`)
         }
     }
 })

@@ -3,8 +3,8 @@ import { XlsxReadError } from './xlsx-read-error'
 
 export const MAX_XML_TOKEN_CHARS = 1048576
 export const MAX_XML_DEPTH = 256
-const MAX_ATTRIBUTES = 1024
-const REUSED_ATTRIBUTE_SLOTS = 16
+export const MAX_ATTRIBUTES = 1024
+export const REUSED_ATTRIBUTE_SLOTS = 16
 /** The most namespace declarations that all open elements together can have. Excel files have fewer than 50. */
 export const MAX_NAMESPACE_BINDINGS = 1024
 /** The most characters of the prefixes and addresses of these declarations together. */
@@ -121,7 +121,7 @@ function isXmlChar(code: number): boolean {
     return code === 9 || code === 10 || code === 13
 }
 
-function isSpace(code: number): boolean {
+export function isSpace(code: number): boolean {
     return code === 32 || code === 10 || code === 13 || code === 9
 }
 
@@ -137,16 +137,16 @@ function localName(name: string): string {
  * so a block that makes many rows does not fill the row queue.
  */
 export class XmlScanner {
-    private pending = ''
-    private pendingOffset = 0
-    private depth = 0
+    protected pending = ''
+    protected pendingOffset = 0
+    protected depth = 0
     private started = false
-    private stopped = false
+    protected stopped = false
     private isPaused = false
-    private skipName: string | undefined
+    protected skipName: string | undefined
     private skipDepth = 0
-    private start = 0
-    private finish = 0
+    protected start = 0
+    protected finish = 0
     private readonly attributes = new XmlAttributes()
     private readonly rawDecoder: ((view: string) => string) | undefined
     private readonly strict: boolean
@@ -164,7 +164,7 @@ export class XmlScanner {
     private seenSet: Set<string> | undefined
     private tag = ''
 
-    constructor(private readonly handler: XmlHandler, private readonly partName: string, options: XmlScannerOptions = {}) {
+    constructor(protected readonly handler: XmlHandler, protected readonly partName: string, options: XmlScannerOptions = {}) {
         this.rawDecoder = options.rawDecoder
         this.strict = options.strict === true
         this.pendingOffset = options.baseOffset ?? 0
@@ -236,7 +236,12 @@ export class XmlScanner {
         }
     }
 
-    private checkAttributeTwice(name: string): void {
+    protected clearSeenNames(): void {
+        this.seenNames.length = 0
+        if (this.seenSet !== undefined && this.seenSet.size > 0) this.seenSet.clear()
+    }
+
+    protected checkAttributeTwice(name: string): void {
         const seen = this.seenNames
         if (seen.length < LINEAR_ATTRIBUTE_NAMES) {
             for (let index = 0; index < seen.length; index++) {
@@ -285,11 +290,11 @@ export class XmlScanner {
         this.skipDepth = this.depth - 1
     }
 
-    private fail(message: string): never {
+    protected fail(message: string): never {
         throw new XlsxReadError('BAD_XML', `${this.partName} is not valid XML: ${message}`)
     }
 
-    private tooDeep(): never {
+    protected tooDeep(): never {
         throw new XlsxReadError('LIMIT', `${this.partName} has elements nested more than ${MAX_XML_DEPTH} levels deep.`)
     }
 
@@ -338,6 +343,7 @@ export class XmlScanner {
             } else if (buffer.charCodeAt(position) !== 60) {
                 const next = buffer.indexOf('<', position)
                 if (next === -1) break
+                this.checkToken(next - position)
                 if (this.strict) {
                     if (this.depth === 0) this.checkOutsideRoot(buffer, position, next)
                     this.checkUntil(buffer.substring(position, next), ']]>', 'text has the characters ]]>')
@@ -363,16 +369,21 @@ export class XmlScanner {
         }
         this.pendingOffset += position
         this.pending = position < length ? buffer.substring(position) : ''
-        if (this.pending.length > MAX_XML_TOKEN_CHARS) {
-            this.fail(`a token is longer than ${MAX_XML_TOKEN_CHARS} characters`)
-        }
+        if (this.pending.length > MAX_XML_TOKEN_CHARS) this.tokenTooLong()
     }
 
-    private raw(text: string): string {
+    protected tokenTooLong(): never {
+        this.fail(`a token is longer than ${MAX_XML_TOKEN_CHARS} characters`)
+    }
+
+    /** `NamespaceScanner` checks each complete token. This scanner checks only a token that is not complete at the end of a block. */
+    protected checkToken(_chars: number): void {}
+
+    protected raw(text: string): string {
         return this.rawDecoder === undefined ? text : this.rawDecoder(text)
     }
 
-    private skipScan(buffer: string, from: number, length: number): number {
+    protected skipScan(buffer: string, from: number, length: number): number {
         const target = this.skipName as string
         let position = from
         for (;;) {
@@ -421,7 +432,7 @@ export class XmlScanner {
     }
 
     /** Finds the end of a start tag. A `>` inside a quoted attribute value does not end it, as in `scanStartTag`. Returns -1 when the tag is not complete. */
-    private endOfStartTag(buffer: string, from: number, length: number): number {
+    protected endOfStartTag(buffer: string, from: number, length: number): number {
         let afterEquals = false
         for (let index = from; index < length; index++) {
             const code = buffer.charCodeAt(index)
@@ -440,7 +451,7 @@ export class XmlScanner {
         return -1
     }
 
-    private scanMarkup(buffer: string, position: number, length: number): number {
+    protected scanMarkup(buffer: string, position: number, length: number): number {
         if (position + 1 >= length) return -1
         const kind = buffer.charCodeAt(position + 1)
         if (kind === 47) {
@@ -518,10 +529,9 @@ export class XmlScanner {
             if (!validName || !isNameStart(buffer.charCodeAt(position + 1))) this.fail('an element or attribute name is not valid')
             if (this.depth === 0 && this.rootSeen) this.fail('the part has more than one root element')
             if (this.declared.length > 0) this.declared.length = 0
-            this.seenNames.length = 0
+            this.clearSeenNames()
             this.attributePrefixes.length = 0
             this.prefixedAttributes.length = 0
-            if (this.seenSet !== undefined && this.seenSet.size > 0) this.seenSet.clear()
             if (qualified.length > MAX_ELEMENT_NAME_CHARS) {
                 throw new XlsxReadError('LIMIT', `${this.partName} has an element name longer than ${MAX_ELEMENT_NAME_CHARS} characters`)
             }
@@ -642,7 +652,7 @@ export class XmlScanner {
         return stack[stack.length - 1].uri
     }
 
-    private checkDeclaration(prefix: string, uri: string): void {
+    protected checkDeclaration(prefix: string, uri: string): void {
         const valid = prefix === 'xml'
             ? uri === XML_NAMESPACE
             : prefix !== 'xmlns' && uri !== XML_NAMESPACE && uri !== XMLNS_NAMESPACE && (uri !== '' || prefix === '')
@@ -677,7 +687,7 @@ export class XmlScanner {
         return prefix === 'xml' || this.bound.has(prefix)
     }
 
-    private unbound(): never {
+    protected unbound(): never {
         throw new XlsxReadError('BAD_XML', `${this.partName} has an element or attribute with a prefix that is not bound`)
     }
 
@@ -694,7 +704,7 @@ export class XmlScanner {
         declared.length = 0
     }
 
-    private decode(text: string): string {
+    protected decode(text: string): string {
         if (text.indexOf('&') === -1) return text
         let result = ''
         let last = 0

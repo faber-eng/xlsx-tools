@@ -131,7 +131,7 @@ await writer.writeChunk(summaryRowsHtml)
 - Maximum 1,048,576 rows in each sheet, with the header. Past the limit, the writer throws `SheetRowLimitError`. Set `expectedRows` to fail before the first write. Use `addSheet` to continue in a new sheet.
 - Column widths come from the first 1,000 rows (`widthSampleRows`), at most 131,072 cells or 1,048,576 characters. To set each width, use `columnWidths: [8, 40]` in `createXlsxWriter` or `addSheet`. The unit is characters, as in Excel.
 - A row with no cells is not written. For an empty row, write one empty cell.
-- The library writes `.xlsx` files. It reads `.xlsx` files, Excel 97-2003 `.xls` files, and the HTML tables, SpreadsheetML 2003 files and tab-separated text that programs save with an `.xls` name. It does not write `.xls` files. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
+- The library writes `.xlsx` files. It reads `.xlsx` files, Excel 97-2003 `.xls` files, `.ods` files (LibreOffice), and the HTML tables, SpreadsheetML 2003 files and tab-separated text that programs save with an `.xls` name. It does not write `.xls` or `.ods` files. It does not calculate formulas: use `data-formula` and Excel calculates them, or calculate totals in the loop or in SQL.
 
 ## Read files
 
@@ -146,7 +146,7 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 ```
 
 - `source` is a file path, a `Buffer`, a `Uint8Array` or a `Readable`. The reader copies a `Readable` to a temporary file on disk, with no size limit unless you set `maxSourceBytes`. It removes the file at the end, on `break` and on error.
-- The reader finds the format from the first bytes, not from the file name. `openWorkbook(source).format` is `'xlsx'`, `'xls'`, `'html'`, `'spreadsheetml'` or `'tsv'`.
+- The reader finds the format from the first bytes, not from the file name. `openWorkbook(source).format` is `'xlsx'`, `'xls'`, `'ods'`, `'html'`, `'spreadsheetml'` or `'tsv'`.
 - Use `for await` for a large sheet. `readRows(...).toArray({ maxRows })` and `readObjects(...).toArray({ maxRows })` collect a small sheet in an array. The whole sheet stays in memory. `maxRows` is 100,000 by default, from 1 to 1,048,576. Past it, the reader closes the source and throws `XlsxReadError` with the code `LIMIT`. `workbook.rows()` and `workbook.objects()` have `toArray` too. For a small lookup sheet and a large data sheet, open the workbook one time. Put the small sheet in a `Map` with `toArray()`. Then stream the large sheet.
 - `openWorkbook(source)` gives `sheets` (`name`, `index`, `state`, `type`), `rows(sheet?)`, `objects(sheet?)` and `close()`. Call `close()` in `finally`.
 - Options: `sheet` (name or index, default the first), `formulas` (default false, see below), `dates` (default true), `dateTimeZone` (`'local'` by default, `'utc'`), `blankRows` (default false), `types` (default true, see below) and `maxSharedStringBytes` (default 256 MiB). `readObjects` also takes `headerRow`.
@@ -160,6 +160,7 @@ for await (const order of readObjects('in.xlsx')) { /* keys from the header row 
 - A formula cell gives its saved result. For the formula text, see "Read formulas" below.
 - A row has no trailing empty cells. `readObjects` skips rows with no value, and names an empty header with the column letter and a duplicate header `name_2`.
 - Limits throw `XlsxReadError` (`error.code`). They are 1,048,576 characters for one XML token, 1,000,000 cell styles, 20,000 zip entries and 4,096 sheets. A row has 16,384 cells and 33,554,432 characters of text at most. The shared string table has its own size limit. The reader does not open files with a password (`ENCRYPTED`).
+- `.ods` files give the results of formulas, not the formulas. Use `dates: false` for durations: 36 hours is `1.5`. Call `close()` on a workbook from `openWorkbook`, because an `.ods` file with many sheets can use a temporary file.
 - `.xls` files are BIFF8 only (Excel 97-2003). A sheet has 65,536 rows and 256 columns at most. A damaged file causes `BAD_XLS`.
 - These files cause `UNSUPPORTED`: Excel 5.0 and 95 files, Excel 2.x to 4.x files and UTF-32 text. XML files that are not SpreadsheetML and HTML pages with no table also cause it. Text in `iso-2022-jp`, UTF-32 or any encoding that is not in the next list also causes it. The reader reads UTF-8, UTF-16, Shift_JIS, EUC-JP, GBK, GB18030, Big5 and EUC-KR. It reads all WHATWG single-byte encodings too, for example windows-1250 to windows-1258, ISO-8859-2 to -16 and KOI8-R. For a tab-separated file in one of the legacy encodings, set the `encoding` option (`readRows(path, { encoding: 'shift_jis' })`). The order is: byte order mark, `encoding`, `<meta charset>` or XML declaration, sniff. A byte that cannot be decoded becomes U+FFFD. A label that the reader does not know is a `TypeError`. The command line option is `--encoding <label>`. So does comma-separated text. Tell the user to save the file as `.xlsx`. For comma-separated text, use `csvToXlsx`.
 - HTML: each `<table>` is one sheet (`Table1`, `Table2`, ...). A table in a cell is its own sheet. `colspan` and `rowspan` give `null` cells. `<br>` is a line feed in the same cell. White space and `&nbsp;` collapse. An empty cell is `null`. The reader never loads an external file. The main file of an Excel "Web Page" has frames and causes `UNSUPPORTED`. Read `sheet001.htm` in the folder next to it.
@@ -182,7 +183,7 @@ for await (const row of readRows('in.xlsx', { formulas: true })) {
 ```
 
 - With `formulas: true`, a formula cell is a `FormulaValue` with `formula` (A1, no leading `=`), `result` (the saved value, `null` when none) and `array` (the range, for an array formula only). The row type is `CellValue | FormulaValue`. With no option, the type and the output do not change.
-- `.xlsx` and SpreadsheetML give formulas. `.xls`, HTML and tab-separated text accept the option and give plain values. A data table cell gives its result.
+- `.xlsx` and SpreadsheetML give formulas. `.xls`, `.ods`, HTML and tab-separated text accept the option and give plain values. A data table cell gives its result.
 - The reader makes the text of each shared formula for its own cell. A reference with `$` does not move.
 - Limits: 8,192 characters in `.xlsx`, 32,768 in SpreadsheetML (also for the converted A1 text), 65,536 shared masters and 32 MiB of shared data. The text counts against `maxTextChars`. A shared formula with no master, a bad `ref` or a bad array range cause `BAD_VALUE`. A shifted shared formula over 8,192 characters causes `LIMIT`. The reader gives rows in blocks of 4,194,304 characters of text at most. A limit causes `LIMIT`.
 - Write back: `writeRows` and `writeObjects` accept a `FormulaValue` and write a live formula with its result. An array formula needs `array`: a cell or a range such as `C2:C4`, with the formula in its top left cell. A range has 1,048,576 cells at most. Ranges cannot overlap, and no formula can be inside a range. Write the other cells of the range yourself, as plain values. A cell cannot have a `FormulaValue` and `formula`.
@@ -207,7 +208,7 @@ await xlsToXlsx('old.xls', 'new.xlsx')                                   // valu
 - JSON to `.xlsx`: an array of objects or NDJSON (`format: 'auto'`). The columns come from the first object, in text order. A later object with a new key causes `UNKNOWN_KEY`. Use `objectColumns` or `extraKeys: 'ignore'` when the objects differ. `types` is false by default.
 - `.xlsx` to CSV: `delimiter`, `eol`, `bom`, `escapeFormulas` (use it when people open the CSV in a spreadsheet program and the text comes from users), and the reader options. Each row has its own number of fields. A date is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`.
 - Limits throw `ConvertError` (`error.code`, `error.record`): 32,767 characters in a CSV field, 16,384 fields in a record, 16 MiB for a JSON object (`maxRecordBytes`), 64 levels of JSON nesting. A full sheet throws `SheetRowLimitError`, or with `sheetOverflow: 'newSheet'` the output continues on `Sheet1 (2)`.
-- `.xls` to `.xlsx`: `xlsToXlsx` copies the values of one sheet (`sheet`, `sheetName`, `header`, `sheetOverflow`). It copies no formulas, styles or other sheets. `xlsxToCsv` and `xlsxToJson` also read `.xls` files.
+- `.xls` to `.xlsx`: `xlsToXlsx` copies the values of one sheet (`sheet`, `sheetName`, `header`, `sheetOverflow`). It copies no formulas, styles or other sheets. `xlsxToCsv` and `xlsxToJson` also read `.xls` and `.ods` files.
 - Command line: `xlsx-tools convert in.xlsx out.csv`, `xlsx-tools convert old.xls new.xlsx`, `xlsx-tools convert big.xlsx - --to ndjson`, `xlsx-tools sheets in.xlsx`. Exit codes: 0 done, 1 conversion error, 2 usage error.
 
 ## Write CSV

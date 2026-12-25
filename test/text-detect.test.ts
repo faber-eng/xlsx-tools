@@ -163,7 +163,7 @@ test('the workbook part of an .xlsx file fails with UNSUPPORTED', async () => {
 test('other XML root fails with M-XML', async () => {
     const error = await failureOf(Buffer.from('<?xml version="1.0"?><data><item/></data>'))
     assert.equal(error.code, 'UNSUPPORTED')
-    assert.equal(error.message, 'The file is an XML file, but not a SpreadsheetML 2003 workbook. Open the file in Excel and save it as .xlsx.')
+    assert.equal(error.message, 'The file is an XML file, but not a SpreadsheetML 2003 workbook. Open the file in a spreadsheet program and save it as .xlsx or .ods.')
 })
 
 test('text before the html tag is html', async () => {
@@ -189,7 +189,7 @@ test('comma text fails with M-CSV', async () => {
 test('binary noise fails with NOT_ZIP', async () => {
     const error = await failureOf(Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]))
     assert.equal(error.code, 'NOT_ZIP')
-    assert.equal(error.message, 'The file is not a workbook. The reader opens .xlsx files, .xls files (Excel 97-2003), HTML tables, SpreadsheetML 2003 files and tab-separated text.')
+    assert.equal(error.message, 'The file is not a workbook. The reader opens .xlsx files, .xls files (Excel 97-2003), .ods files, HTML tables, SpreadsheetML 2003 files and tab-separated text.')
     assert.equal((await failureOf(Buffer.alloc(0))).code, 'NOT_ZIP')
 })
 

@@ -14,16 +14,16 @@ const EXIT_USAGE_ERROR = 2
 type Format = 'xlsx' | 'workbook' | 'csv' | 'tsv' | 'json' | 'ndjson'
 
 const FORMAT_NAMES: Record<string, Format> = {
-    xlsx: 'xlsx', xls: 'workbook', html: 'workbook', xml: 'workbook', spreadsheetml: 'workbook', csv: 'csv', tsv: 'tsv', json: 'json', ndjson: 'ndjson'
+    xlsx: 'xlsx', xls: 'workbook', ods: 'workbook', html: 'workbook', xml: 'workbook', spreadsheetml: 'workbook', csv: 'csv', tsv: 'tsv', json: 'json', ndjson: 'ndjson'
 }
-const FORMAT_LIST = 'xlsx, xls, html, xml, spreadsheetml, csv, tsv, json or ndjson'
+const FORMAT_LIST = 'xlsx, xls, ods, html, xml, spreadsheetml, csv, tsv, json or ndjson'
 const EXTENSIONS: Record<string, Format> = {
-    '.xlsx': 'xlsx', '.xls': 'workbook', '.htm': 'workbook', '.html': 'workbook', '.xml': 'workbook',
+    '.xlsx': 'xlsx', '.xls': 'workbook', '.ods': 'workbook', '.ots': 'workbook', '.fods': 'workbook', '.htm': 'workbook', '.html': 'workbook', '.xml': 'workbook',
     '.csv': 'csv', '.tsv': 'tsv', '.json': 'json', '.ndjson': 'ndjson', '.jsonl': 'ndjson'
 }
 const DELIMITER_NAMES: Record<string, string> = { tab: '\t', '\\t': '\t', comma: ',', semicolon: ';', pipe: '|' }
 
-const HELP = `xlsx-tools: convert .xlsx files, .xls files, HTML tables, SpreadsheetML 2003 files and tab-separated text to and from CSV and JSON. Memory use stays flat.
+const HELP = `xlsx-tools: convert .xlsx files, .xls files, .ods files, HTML tables, SpreadsheetML 2003 files and tab-separated text to and from CSV and JSON. Memory use stays flat.
 
 Usage:
   xlsx-tools convert <input> <output> [options]
@@ -33,20 +33,20 @@ Usage:
 
 Commands:
   convert   Convert a file. The formats come from the file extensions:
-            .xlsx, .xls, .htm, .html, .xml, .csv, .tsv, .json, .ndjson and .jsonl.
+            .xlsx, .xls, .ods, .ots, .htm, .html, .xml, .csv, .tsv, .json, .ndjson and .jsonl.
             You can convert a workbook to CSV or JSON, CSV or JSON to .xlsx, and a workbook to .xlsx.
-            A workbook is an .xlsx file, an .xls file (Excel 97-2003, BIFF8, no password), an HTML table file,
-            a SpreadsheetML 2003 file (.xml) or a tab-separated text file with the name .xls.
+            A workbook is an .xlsx file, an .xls file (Excel 97-2003, BIFF8, no password), an OpenDocument spreadsheet
+            (.ods or .ots, no password), an HTML table file, a SpreadsheetML 2003 file (.xml) or a tab-separated text file with the name .xls.
             The tool finds the format from the first bytes, not from the name.
             For a .txt file with tabs, use --from xls.
-            The tool does not write .xls, HTML or XML files.
+            The tool does not write .xls, .ods, HTML or XML files. It does not read flat .fods files.
             A conversion from CSV to JSON is not supported. Convert to .xlsx first.
             Use - for standard input or standard output. Then --from or --to is required.
   sheets    Print one line for each sheet: index, name, state and type, separated by tabs.
 
 Options for all conversions:
-  --from <format>            xlsx, xls, html, xml, spreadsheetml, csv, tsv, json or ndjson. Overrides the extension of the input.
-                             The names xls, html, xml and spreadsheetml all mean a workbook file.
+  --from <format>            xlsx, xls, ods, html, xml, spreadsheetml, csv, tsv, json or ndjson. Overrides the extension of the input.
+                             The names xls, ods, html, xml and spreadsheetml all mean a workbook file.
   --to <format>              The same list. Overrides the extension of the output.
   --sheet <name|index>       The sheet to read from a workbook file. An HTML file has the sheets Table1, Table2 and so on. The default is the first worksheet.
                              For an .xlsx output from CSV or JSON, this is the name of the sheet.
@@ -242,6 +242,7 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
     if (to === 'workbook') {
         const target = (values.to ?? path.extname(output)).replace(/^\./, '').toLowerCase()
         if (target === 'xls') fail('The tool does not write .xls files. Use .xlsx for the output.')
+        if (target === 'ods' || target === 'ots' || target === 'fods') fail('The tool does not write .ods files. Use .xlsx, CSV or JSON for the output.')
         fail('The tool does not write HTML or XML files. Use .xlsx, CSV or JSON for the output.')
     }
     if (from === 'xlsx' && to === 'xlsx') fail('The input and the output are both .xlsx. Convert to CSV or JSON, or from CSV or JSON.')

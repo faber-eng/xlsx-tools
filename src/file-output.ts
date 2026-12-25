@@ -60,7 +60,10 @@ interface Target {
     direct: boolean
 }
 
+/** `statSync` with `throwIfNoEntry: false` also hides ENOTDIR on Linux, and `lstatSync` does not. A thrown error for each new file costs time. */
 function statIfPresent(file: string): fs.Stats | undefined {
+    const entry = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (entry === undefined || !entry.isSymbolicLink()) return entry
     try {
         return fs.statSync(file)
     } catch (error) {
@@ -86,8 +89,8 @@ function assertTrustedLink(link: string, owner: number): void {
 
 function linkTarget(file: string): string | undefined {
     try {
-        const stat = fs.lstatSync(file)
-        if (!stat.isSymbolicLink()) return undefined
+        const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+        if (stat === undefined || !stat.isSymbolicLink()) return undefined
         assertTrustedLink(file, stat.uid)
         return fs.readlinkSync(file)
     } catch (error) {

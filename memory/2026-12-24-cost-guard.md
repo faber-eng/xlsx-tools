@@ -26,4 +26,14 @@ Results of 0.30.1 against 0.29.1:
 - An export that replaces an old file is slower (up to 47% more processor time and 87% more total time for 2,000 rows). This is the accepted cost of the disk wait. See [A failed export keeps the old output file](2026-12-23-keep-output.md).
 - A program that never waits: +5.5% and +7.0% at 2,000 rows, +1.9% and +2.7% at 100,000 rows. In 0.30.0, the values at 2,000 rows were +3.2% and +3.3%. Cause unknown.
 
+Small files, 0.31.0 against 0.29.1 (2026-12-25):
+
+- The instruction count does not include the kernel and the helper threads of the garbage collector. It said +2.9% for `csv` with 2,000 rows in 0.31.0. The processor time in 100 pairs was more than 11% higher.
+- The cost came with 0.30.0. In the same test, 0.30.2 has +10.4% (+7.8% to +13.2%).
+- 0.31.0 fixes one cause: the library threw and caught three errors for each new file. Also, the new code for `.ods` files now loads only at the first `.ods` file, so that other programs do not pay for it.
+- After that, `csv` with 2,000 rows has +5.0% (+2.6% to +7.4%), approximately 0.15 ms for each file. `xlsx` with 100,000 rows has -1.2% (-4.1% to +1.6%).
+- **Accepted exception.** The owner accepted this cost on 2026-12-25, only for small `csv` exports. The base and the limit do not change. A new cost on top of it is not accepted. Later releases report this case against 0.29.1 and against 0.31.0.
+- The protection of the old file explains a part of the cost. The cause of the rest is not known. It is on the list of the speed pass.
+- From now on, each release also gets processor time in pairs for `csv` and `xlsx` with 2,000 rows. The user time and the system time are apart. The cost of one new file is in the report too.
+
 The programs and the reports are in `xlsx-tools-infra/bench/cost-guard`.

@@ -1,6 +1,10 @@
 import * as zlib from 'zlib'
 import { Writable } from 'stream'
 import { createXlsxWriter, openTemplate, openWorkbook } from '../../index'
+import { findOdsContent, readOdsIndex } from '../../src/ods-package'
+import { OdsWorkbookReader } from '../../src/ods-reader'
+import { BufferByteSource, StreamRegistry, ZipArchive } from '../../src/zip-reader'
+import { ODS_DECLARATIONS } from './build-ods'
 
 const ITEMS = 1200
 const PADDING = ' '.repeat(65536)
@@ -133,7 +137,18 @@ function* fallingAttributes(): Iterable<string> {
     yield `<sheetData><row r="1">${inline('value')}</row></sheetData></worksheet>`
 }
 
-type Kind = 'open' | 'row' | 'formulas' | 'objects' | 'template' | 'fill' | 'html-write'
+const ODS_ROW = '<table:table table:name="A"><table:table-row>'
+const ODS_ROW_END = '</table:table-row></table:table>'
+
+function odsFile(before: string, item: (index: number) => string, after?: string): Promise<Buffer> {
+    const body = '<office:body><office:spreadsheet>'
+    const start = `<office:document-content ${ODS_DECLARATIONS}>`
+    const end = '</office:spreadsheet></office:body></office:document-content>'
+    if (after !== undefined) return zip({ 'content.xml': spread(start + body + before, item, after + end) })
+    return zip({ 'content.xml': before === '' ? spread(start + body, item, end) : spread(start + before, item, `</office:automatic-styles>${body}${end}`) })
+}
+
+type Kind = 'open' | 'row' | 'formulas' | 'objects' | 'template' | 'fill' | 'ods-index' | 'ods-row' | 'html-write'
 
 const cases: Record<string, [Kind, () => Promise<Buffer>]> = {
     'xlsx sheet names': ['open', () => workbook({
@@ -160,6 +175,12 @@ const cases: Record<string, [Kind, () => Promise<Buffer>]> = {
     'HTML style classes': ['row', () => plain(spread('<html><head>', index => `<style>.a-long-class-name-${index}{mso-number-format:"yyyy\\-mm\\-dd"}</style>`, '</head><body><table><tr><td>1</td></tr></table></body></html>'))],
     'HTML cells': ['row', () => plain(spread('<html><body><table><tr>', index => `<td>${text(index)}</td>`, '</tr></table></body></html>'))],
     'HTML one cell of many pieces': ['row', () => plain(spread('<html><body><table><tr><td>', index => `<b>a-long-word-without-spaces-${index}</b>`, '</td></tr></table></body></html>'))],
+    'ods cells': ['ods-row', () => odsFile(ODS_ROW, index => `<table:table-cell><text:p>${text(index)}</text:p></table:table-cell>`, ODS_ROW_END)],
+    'ods string values and dates that stay text': ['ods-row', () => odsFile(ODS_ROW, index => index % 2 === 0
+        ? `<table:table-cell office:value-type="string" office:string-value="${text(index)}"/>` : `<table:table-cell office:value-type="date" office:date-value="${text(index)}"/>`, ODS_ROW_END)],
+    'ods one cell of many pieces': ['ods-row', () => odsFile(`${ODS_ROW}<table:table-cell><text:p>`, index => `<text:span>a-long-word-without-spaces-${index}</text:span>\n`, `</text:p></table:table-cell>${ODS_ROW_END}`)],
+    'ods sheet names': ['ods-index', () => odsFile('', index => `<table:table table:name="${text(index)}"/>`)],
+    'ods hidden styles': ['ods-index', () => odsFile('<office:automatic-styles>', index => `<style:style style:name="${text(index)}" style:family="table"><style:table-properties table:display="false"/></style:style>`)],
     'template content types': ['template', () => workbook({
         'xl/worksheets/sheet1.xml': `${sheetStart}<row r="1">${inline('{{key}}')}</row>${sheetEnd}`,
         '[Content_Types].xml': spread(typesStart, index => `<Override PartName="/xl/lowercase/part${index}.xml" ContentType="application/x-lowercase-type-${index}"/>`, '</Types>')
@@ -192,6 +213,16 @@ function keptMegabytes(): number {
 
 async function read(kind: Kind, file: Buffer): Promise<unknown> {
     if (kind === 'template') return openTemplate(file)
+    if (kind === 'ods-index' || kind === 'ods-row') {
+        const registry: StreamRegistry = { streams: new Set(), closed: false }
+        const archive = await ZipArchive.open(new BufferByteSource(file))
+        const entry = await findOdsContent(archive, registry)
+        if (entry === undefined) throw new Error('not an .ods file')
+        if (kind === 'ods-index') return readOdsIndex(archive, entry, registry)
+        const workbook = await OdsWorkbookReader.open(archive, entry, registry, undefined, undefined)
+        for await (const row of workbook.rows(0)) return [workbook, row]
+        throw new Error('The file has no row')
+    }
     if (kind === 'fill') {
         const template = await openTemplate(file, { maxUncompressedBytes: 1073741824 })
         const writer = template.createWriter(new Writable({ write(_chunk, _encoding, done) { done() } }))

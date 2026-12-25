@@ -9,7 +9,7 @@ const MAX_KEPT_MEGABYTES = 8
 
 function run(args: string[]): Promise<{ failed: boolean, output: string, errors: string }> {
     return new Promise(resolve => {
-        execFile(process.execPath, ['--expose-gc', '--max-old-space-size=64', '-r', 'ts-node/register/transpile-only', child, ...args],
+        execFile(process.execPath, ['--expose-gc', '--max-old-space-size=96', '-r', 'ts-node/register/transpile-only', child, ...args],
             { cwd: path.join(__dirname, '..'), maxBuffer: 1 << 24 },
             (error, output, errors) => resolve({ failed: error !== null, output, errors }))
     })

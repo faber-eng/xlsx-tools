@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [The .ods reader](memory/2026-12-25-ods-reader.md) - Values and results of formulas, no formulas. The value attributes win over the text. A repeat is a number. A temporary file for a loop over many sheets.
 - [A kept text owns its characters](memory/2026-12-25-own-text.md) - A substring of 13 characters or more keeps its full block in V8. Use `ownText`, `appendText` and `BlockTexts` in `src/own-text.ts`.
 - [The cost guard](memory/2026-12-24-cost-guard.md) - Each release is compared with 0.29.1, not with the release before it. The limit is 4% more instructions. Only the owner moves the base.
 - [A failed export keeps the old output file](memory/2026-12-23-keep-output.md) - Temporary file and rename in `src/file-output.ts`. The mode never grows, access lists get lost, one commit point.

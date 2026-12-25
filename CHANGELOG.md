@@ -24,7 +24,7 @@ Each version has these sections when they apply:
 ### Fixed
 
 - A SpreadsheetML file with a date before 1900 gave a wrong value. For example, `0050-06-01` gave a date in 1950. Such a date now stays text, because Excel has no number for it. The dates 1899-12-30 and 1899-12-31 still hold a time only.
-- **A new output file costs less processor time.** Since 0.30.0, the library made and caught three errors for each new file. This was a cost for programs that write many small files.
+- **A new output file costs less processor time.** Since 0.30.0, the library made and caught three errors for each new file. This was a cost for programs that write many small files. A smaller cost stays: small CSV files still need more processor time than in 0.29.1.
 
 ## 0.30.2 (2026-12-25)
 

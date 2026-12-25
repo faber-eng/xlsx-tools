@@ -15,8 +15,8 @@ import { HtmlWorkbookReader } from './html-reader'
 import { SpreadsheetMlWorkbookReader } from './spreadsheetml-reader'
 import { openAccess, XlsWorkbookReader } from './xls-reader'
 import { CompoundFile } from './cfb-reader'
-import { EncryptedSource } from './encrypted-source'
-import { checkPassword } from './office-password'
+import type { EncryptedSource } from './encrypted-source'
+import { checkPassword } from './password-rules'
 import { Budget, budgetOf } from './limits'
 import { XlsxReadError } from './xlsx-read-error'
 import { MAX_SHEETS } from './workbook-limits'
@@ -637,7 +637,8 @@ async function openCompoundFile(opened: OpenedSource, budget: number | undefined
     try {
         const file = await CompoundFile.open(access)
         if (file.encryption === undefined) return await XlsWorkbookReader.open(opened, access, file, budget, text, password)
-        source = await EncryptedSource.open(access, file, password)
+        const encrypted = await import('./encrypted-source')
+        source = await encrypted.EncryptedSource.open(access, file, password)
         return await openZip(source, budget, opened.temporaryDirectory, text, true)
     } catch (error) {
         await (source ?? access).close()

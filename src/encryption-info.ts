@@ -1,10 +1,10 @@
 import { NamespaceAttributes, NamespaceHandler, NamespaceScanner, NO_NAMESPACE } from './namespace-scanner'
 import { ownText } from './own-text'
+import { damagedEncryption } from './password-rules'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const MAX_ENCRYPTION_INFO_BYTES = 65536
 export const MAX_SPIN_COUNT = 1000000
-export const STANDARD_SPIN_COUNT = 50000
 const MAX_KEY_ENCRYPTORS = 16
 const MAX_SALT_BYTES = 64
 const MIN_VALUE_BYTES = 16
@@ -69,10 +69,6 @@ export interface StandardEncryption {
 }
 
 export type EncryptionInfo = AgileEncryption | StandardEncryption
-
-export function damagedEncryption(): XlsxReadError {
-    return new XlsxReadError('BAD_ZIP', 'The encrypted file is damaged, or a program changed it after the encryption.')
-}
 
 function unsupported(name: string): XlsxReadError {
     const shown = ownText(name.substring(0, MAX_SHOWN_CHARS))

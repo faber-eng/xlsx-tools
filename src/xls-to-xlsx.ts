@@ -1,6 +1,6 @@
 import { Writable } from 'stream'
 import { mentionLeftover } from './file-output'
-import { checkPassword, passwordNeededError } from './office-password'
+import { checkPassword, passwordNeededError } from './password-rules'
 import { CellValue, dateToSerial } from './cell-values'
 import { assertDestination } from './text-output'
 import { CellInput, EXCEL_MAX_COLUMNS, PACKED_ROW, PackedRowInput, RowInput } from './table-layout'

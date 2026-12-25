@@ -53,7 +53,8 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/random-access.ts` | `RandomAccess` with one file handle (`FileRandomAccess`) or a buffer (`BufferRandomAccess`). |
 | `src/cfb-reader.ts` | `CompoundFile`: the header, the FAT, the directory and the stream chunks of an `.xls` container. Every table has a limit. |
 | `src/encryption-info.ts` | The parser of the `EncryptionInfo` stream of an encrypted `.xlsx` file (agile and standard), with all limits. |
-| `src/office-password.ts` | The check of a password, the key derivation in slices and the decrypt of the segments of an encrypted `.xlsx` package. |
+| `src/password-rules.ts` | The check of a password and its errors. Each program loads this file. The code that decrypts a package loads at the first file with a password (`encrypted-source.ts`). |
+| `src/office-password.ts` | The key derivation in slices and the decrypt of the segments of an encrypted `.xlsx` package. |
 | `src/encrypted-source.ts` | `EncryptedSource`: the plain bytes of an encrypted package. It checks the HMAC at the open and the hash of each block before it decrypts it. |
 | `src/xls-encryption.ts` | The `FILEPASS` record of an `.xls` file, the keys of RC4 and RC4 CryptoAPI, and the check of the password. |
 | `src/xls-decryptor.ts` | RC4 and `XlsDecryptor`, which decrypts the Workbook stream between the compound file and the record reader. |

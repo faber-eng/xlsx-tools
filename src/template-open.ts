@@ -1,6 +1,5 @@
 import { compileFormula } from './formula-references'
 import { CompoundFile } from './cfb-reader'
-import { EncryptedSource } from './encrypted-source'
 import { openAccess } from './xls-reader'
 import { DateStyleFlags } from './read-styles'
 import { TemplateError } from './template-error'
@@ -108,7 +107,8 @@ async function templateByteSource(opened: OpenedSource, password: string | undef
     try {
         const file = await CompoundFile.open(access)
         if (file.encryption === undefined) throw notTemplate(detected.format)
-        return await EncryptedSource.open(access, file, password)
+        const encrypted = await import('./encrypted-source')
+        return await encrypted.EncryptedSource.open(access, file, password)
     } catch (error) {
         await access.close()
         throw error

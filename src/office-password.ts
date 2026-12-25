@@ -1,11 +1,8 @@
 import { createDecipheriv, createHash, hash as hashOnce, timingSafeEqual } from 'crypto'
-import { AgileEncryption, damagedEncryption, EncryptionInfo, OfficeHash, StandardEncryption, STANDARD_SPIN_COUNT } from './encryption-info'
+import type { AgileEncryption, EncryptionInfo, OfficeHash, StandardEncryption } from './encryption-info'
+import { checkPassword, damagedEncryption, passwordNeededError, passwordsToTry, STANDARD_SPIN_COUNT, wrongPasswordError } from './password-rules'
 import { XlsxReadError } from './xlsx-read-error'
 
-/** Excel encrypts an .xls workbook that has only a protected structure with this password, and the .xlsx that a person saves from it. */
-export const FIXED_PASSWORD = 'VelvetSweatshop'
-export const MAX_FIXED_PASSWORD_SPIN = 100000
-export const MAX_PASSWORD_UNITS = 255
 export const ROUNDS_PER_SLICE = 4096
 export const SEGMENT_BYTES = 4096
 
@@ -34,33 +31,6 @@ export interface StandardPackageKey {
 }
 
 export type PackageKey = AgilePackageKey | StandardPackageKey
-
-export function checkPassword(password: unknown, option = 'password'): asserts password is string {
-    if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_UNITS) {
-        throw new TypeError(`${option} must be a string of 1 to ${MAX_PASSWORD_UNITS} UTF-16 units`)
-    }
-    if (/\p{Surrogate}/u.test(password)) throw new TypeError(`${option} must not have a lone surrogate`)
-}
-
-/** Without this check, JavaScript code gets a file without protection and no error. */
-export function refuseOutputPassword(options: object): void {
-    if ((options as { password?: unknown }).password === undefined) return
-    throw new TypeError('This version cannot set a password on a file that it writes. Remove the option "password".')
-}
-
-export function passwordsToTry(spinCount: number, password: string | undefined): string[] {
-    const passwords = password === undefined ? [] : [password]
-    if (spinCount <= MAX_FIXED_PASSWORD_SPIN && password !== FIXED_PASSWORD) passwords.push(FIXED_PASSWORD)
-    return passwords
-}
-
-export function passwordNeededError(option = 'password'): XlsxReadError {
-    return new XlsxReadError('ENCRYPTED', `The file has a password. Give it with the option "${option}".`)
-}
-
-export function wrongPasswordError(): XlsxReadError {
-    return new XlsxReadError('WRONG_PASSWORD', 'The password is wrong.')
-}
 
 /**
  * Gives the key of the package, or throws `ENCRYPTED` (no password given) or `WRONG_PASSWORD`. It throws `CLOSED` when `stop.closed`

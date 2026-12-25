@@ -322,14 +322,15 @@ test('the command line does not write .ods files and refuses .fods input', () =>
     assert.match(result.stderr, /flat OpenDocument file \(\.fods\).*\[UNSUPPORTED\]/)
 })
 
-test('the .ods code loads at the first .ods file, and not before', () => {
+test('the code for .ods files and for encrypted packages loads at the first such file, and not before', () => {
     const fixtures = path.join(__dirname, 'fixtures', 'read')
-    const files = [path.join(fixtures, 'excel.xlsx'), path.join(fixtures, 'excel.xls'), path.join(fixtures, 'ods', 'libreoffice-types.ods')]
+    const files = [path.join(fixtures, 'excel.xlsx'), path.join(fixtures, 'excel.xls'), path.join(fixtures, 'password', 'excel-structure.xlsx'), path.join(fixtures, 'ods', 'libreoffice-types.ods')]
     const child = spawnSync(process.execPath, [
-        '-r', 'ts-node/register/transpile-only', path.join(__dirname, 'support', 'ods-late-load-child.ts'), ...files
+        '-r', 'ts-node/register/transpile-only', path.join(__dirname, 'support', 'late-load-child.ts'), ...files
     ], { encoding: 'utf8', cwd: path.join(__dirname, '..'), timeout: 120000 })
     assert.equal(child.status, 0, child.stderr)
-    const [start, xlsx, xls, ods] = JSON.parse(child.stdout.trim())
-    assert.deepEqual([start, xlsx, xls], [0, 0, 0])
-    assert.ok(ods > 0)
+    const [start, xlsx, xls, encrypted, ods] = JSON.parse(child.stdout.trim())
+    assert.deepEqual([start, xlsx, xls], [[0, 0, 0], [0, 0, 0], [0, 0, 0]])
+    assert.deepEqual(encrypted, [0, 2, 1])
+    assert.ok(ods[0] > 0)
 })

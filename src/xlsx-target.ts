@@ -1,7 +1,7 @@
 import { Writable } from 'stream'
 import { absolutePath } from './absolute-path'
 import { ConvertError } from './convert-error'
-import { refuseOutputPassword } from './office-password'
+import { refuseOutputPassword } from './password-rules'
 import { RowInput } from './table-layout'
 import { XlsxWriteResult, XlsxWriter, XlsxWriterOptions, createXlsxWriter } from './xlsx-writer'
 

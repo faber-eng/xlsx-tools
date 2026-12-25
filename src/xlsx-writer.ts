@@ -1,4 +1,4 @@
-import { refuseOutputPassword } from './office-password'
+import { refuseOutputPassword } from './password-rules'
 import { mentionLeftover, openFileOutput } from './file-output'
 import { FormulaValue, ImageValue, LinkValue } from './object-values'
 import { Writable } from 'stream'

@@ -1,4 +1,4 @@
-import { damagedEncryption } from './encryption-info'
+import { damagedEncryption } from './password-rules'
 import { RandomAccess, READ_BLOCK_BYTES, ShortReadError } from './random-access'
 import { XlsxReadError } from './xlsx-read-error'
 import { StreamRegistry } from './zip-reader'

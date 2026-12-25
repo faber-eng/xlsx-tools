@@ -1,5 +1,5 @@
 import { createHash, hash as hashOnce, timingSafeEqual } from 'crypto'
-import { checkPassword, passwordNeededError, passwordsToTry, wrongPasswordError } from './office-password'
+import { checkPassword, passwordNeededError, passwordsToTry, wrongPasswordError } from './password-rules'
 import { XlsxReadError } from './xlsx-read-error'
 import { Rc4 } from './xls-decryptor'
 

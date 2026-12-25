@@ -3,9 +3,8 @@ import * as assert from 'node:assert/strict'
 import { createHash, createHmac, timingSafeEqual } from 'crypto'
 import { inspect } from 'util'
 import { AgileEncryption, packagePlainSize, parseEncryptionInfo } from '../src/encryption-info'
-import {
-    checkPassword, clearPackageKey, decryptSegments, FIXED_PASSWORD, PackageKey, passwordsToTry, segmentIv, spinPasswordHash, unlockPackage
-} from '../src/office-password'
+import { clearPackageKey, decryptSegments, PackageKey, segmentIv, spinPasswordHash, unlockPackage } from '../src/office-password'
+import { checkPassword, FIXED_PASSWORD, passwordsToTry } from '../src/password-rules'
 import { XlsxReadError } from '../src/xlsx-read-error'
 import { agileInfo, buildAgile, buildStandard, DEFAULT_PLAIN, EncryptedStreams } from './support/build-encrypted'
 

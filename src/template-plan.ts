@@ -1,6 +1,7 @@
 import type { CompiledFormula } from './formula-references'
 import type { ZipArchive, StreamRegistry } from './zip-reader'
 import type { DateStyleFlags } from './read-styles'
+import type { RunFont } from './rich-text'
 
 export const MAX_PLACEHOLDER_STRINGS = 16384
 export const MAX_TEMPLATE_ROW_CHARS = 1048576
@@ -118,6 +119,7 @@ export interface TemplateStylesPlan {
     hasNumberFormats: boolean
     dates: DateStyleFlags
     rawXf: Map<number, RawXf>
+    fonts: RunFont[]
 }
 
 export interface TemplateSheetPlan {

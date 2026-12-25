@@ -13,7 +13,7 @@ import { XlsxReadError } from './xlsx-read-error'
 import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
 import { BATCH_CELLS, BATCH_CHARS, assertSheetName } from './workbook-writer'
 
-export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells' | 'password'>, Omit<ReadOptions, 'blankRows' | 'password'>, Omit<OpenWorkbookOptions, 'password'> {
+export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells' | 'password' | 'richText'>, Omit<ReadOptions, 'blankRows' | 'password'>, Omit<OpenWorkbookOptions, 'password'> {
     /**
      * The password of an encrypted .xlsx or .xls source, 1 to 255 UTF-16 units. A source without encryption opens too, and the function then ignores the password.
      * The new file does not get this password.

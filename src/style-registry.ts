@@ -26,7 +26,7 @@ export interface CellStyle {
 }
 
 export const DEFAULT_FONT_SIZE = 11
-const DEFAULT_FONT_NAME = 'Calibri'
+export const DEFAULT_FONT_NAME = 'Calibri'
 const NO_FILL = '<fill><patternFill patternType="none"/></fill>'
 
 const emptyBorder = '<border><left/><right/><top/><bottom/><diagonal/></border>'

@@ -4,10 +4,12 @@ import { mentionLeftover, openFileOutput } from './file-output'
 import { CellTypingOptions } from './cell-values'
 import { CompiledFormula, compileFormula, shiftFormula } from './formula-references'
 import { parseHtmlRows } from './html-rows'
+import { HtmlRichText, htmlRichText } from './html-runs'
 import { HtmlInput } from './html-template'
 import { Budget, budgetOf } from './limits'
 import { MergeList, MAX_MERGES_PER_SHEET } from './merge-list'
 import { ImageValue } from './object-values'
+import { RichTextValue, RunFont, assertRichTextOption, cellRunFont, richCellXml } from './rich-text'
 import { TemplateError } from './template-error'
 import { OpenTemplateOptions, analyzeAreas, splitAreaKey, areaSignature, buildTemplateBase, checkActiveContent, deriveAreas, singleMarkers } from './template-open'
 import { HiddenNames, PlanArea, PlanSet, sheetMentionKeys } from './template-plan-set'
@@ -53,6 +55,11 @@ export interface TemplateWriterOptions extends CellTypingOptions {
      * Past the limit, the writer throws a `WorkbookLimitError` with the code `LIMIT`, and an existing output file does not change. The default is 500,000,000. `Infinity` sets no limit.
      */
     maxHtmlCells?: number
+    /**
+     * `true`: inline tags such as `<b>` and `<span style="color:red">` in a cell of HTML input give parts of the text their own format.
+     * The default is `false`.
+     */
+    richText?: boolean
     /** A function that receives progress messages. */
     logger?: (message: string) => void
     /**
@@ -136,7 +143,25 @@ class StyleDeriver {
     readonly xfs: string[] = []
     readonly formats: { id: number, code: string }[] = []
 
+    private readonly runFonts = new Map<number, RunFont>()
+
     constructor(private readonly plan: TemplatePlan) {}
+
+    /** The font of a cell style of the template. */
+    runFont(style: number): RunFont {
+        let font = this.runFonts.get(style)
+        if (font === undefined) {
+            const styles = this.plan.styles
+            const attributes = styles?.rawXf.get(style)?.attributes
+            let fontId = 0
+            for (let index = 0; attributes !== undefined && index < attributes.length; index++) {
+                if (attributes[index][0] === 'fontId') fontId = Number(attributes[index][1])
+            }
+            font = styles?.fonts[fontId] ?? cellRunFont(undefined)
+            this.runFonts.set(style, font)
+        }
+        return font
+    }
 
     derive(base: number, formatCode: string): number {
         const styles = this.plan.styles
@@ -239,6 +264,7 @@ class AreaFill {
     private readonly rowName: string
     private readonly tags: CellTags
     private readonly prefixed: boolean
+    private readonly runPrefix: string
     private readonly bodies: (string | undefined)[]
     private readonly columnKeys: (string | undefined)[]
     private readonly keyLookup: KeyLookup
@@ -258,6 +284,7 @@ class AreaFill {
         this.rowName = rowTag.name
         this.tags = cellTags(rowTag.childPrefix)
         this.prefixed = rowTag.childPrefix !== ''
+        this.runPrefix = this.prefixed ? `${rowTag.childPrefix}:` : ''
         this.bodies = plan.cells.map(cell => cell.body === undefined ? undefined : prefixElements(cell.body, rowTag.childPrefix))
         this.columnKeys = new Array(this.width)
         for (const [key, slots] of plan.keySlots) {
@@ -318,12 +345,16 @@ class AreaFill {
             const reference = columnName(template.column - 1) + rowNumber
             const given = template.column >= plan.firstColumn && template.column <= plan.lastColumn ? cells[template.column - plan.firstColumn] : undefined
             if (isKeep(given)) xml += this.templateCellXml(template, position, reference, index)
-            else xml += this.cellXml(reference, this.owner.styles.styleFor(template.style, given as GridCell), given as GridCell)
+            else xml += this.cellXml(reference, template.style, given as GridCell)
         }
         return `${this.prefix}${rowNumber}${this.suffix}${xml}</${this.rowName}>`
     }
 
-    private cellXml(reference: string, style: number, cell: GridCell): string {
+    private cellXml(reference: string, templateStyle: number, cell: GridCell): string {
+        const styles = this.owner.styles
+        const style = styles.styleFor(templateStyle, cell)
+        const runs = cell.extra?.runs
+        if (runs !== undefined) return richCellXml(reference, style, cell.value as string, runs, styles.runFont(templateStyle), this.runPrefix)
         return this.prefixed ? prefixedCellXml(reference, style, cell, this.tags) : cellXml(reference, style, cell)
     }
 
@@ -350,7 +381,8 @@ class AreaFill {
         for (let index = 0; index < cells.length; index++) {
             const cell = cells[index]
             if (cell.image !== undefined || cell.value instanceof ImageValue) throw new TemplateError('UNSUPPORTED_FEATURE', 'Pictures in the rows of a template are not supported yet.')
-            if ((cell.value === null || cell.value === undefined || cell.value === '') && cell.formula === undefined && cell.link === undefined) {
+            const empty = cell.value === null || cell.value === undefined || cell.value === '' || (cell.value instanceof RichTextValue && cell.value.text === '')
+            if (empty && cell.formula === undefined && cell.link === undefined) {
                 if (copy === undefined) copy = cells.slice()
                 copy[index] = { ...cell, value: KEEP, type: 'text' }
             }
@@ -432,7 +464,7 @@ class AreaHandle implements TemplateAreaWriter {
     }
 
     writeChunk(html: HtmlInput): Promise<void> {
-        return this.owner.writeToArea(this.index, fill => fill.addRows(parseHtmlRows(html), this.owner.htmlBudget))
+        return this.owner.writeToArea(this.index, fill => fill.addRows(this.owner.htmlRows(html), this.owner.htmlBudget))
     }
 }
 
@@ -444,6 +476,7 @@ class FillWriter implements TemplateWriter {
     private startedOutput: TemplateOutput | undefined
     private knownPlan: TemplatePlan | undefined
     private closeReason: Error | undefined
+    private readonly htmlRichText: HtmlRichText | undefined
     private archive!: ZipArchive
     private readonly registry: StreamRegistry = { streams: new Set(), closed: false }
     private fills: (AreaFill | undefined)[] = []
@@ -470,6 +503,7 @@ class FillWriter implements TemplateWriter {
         this.typing = { detectNumbers: options.detectNumbers, dateTimeZone: options.dateTimeZone }
         this.maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
         this.log = options.logger ?? (() => {})
+        this.htmlRichText = htmlRichText(options.richText, this.log)
         this.values = options.values ?? {}
         this.planPromise.then(plan => { this.knownPlan = plan }, () => {})
         for (let index = 0; index < names.length; index++) this.handles.push(new AreaHandle(this, index))
@@ -575,6 +609,10 @@ class FillWriter implements TemplateWriter {
         return this.names.slice()
     }
 
+    htmlRows(html: HtmlInput): RowInput[] {
+        return parseHtmlRows(html, false, this.htmlRichText)
+    }
+
     writeToArea(index: number, operation: (fill: AreaFill) => Promise<void>): Promise<void> {
         return this.guard(async () => {
             await this.activate(index)
@@ -605,7 +643,7 @@ class FillWriter implements TemplateWriter {
             await this.ensureStarted()
             const index = this.requireSingleArea()
             await this.activate(index)
-            await (this.fills[index] as AreaFill).addRows(parseHtmlRows(html), this.htmlBudget)
+            await (this.fills[index] as AreaFill).addRows(this.htmlRows(html), this.htmlBudget)
         })
     }
 
@@ -994,6 +1032,7 @@ export class XlsxTemplate {
         const htmlBudget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         const { password, ...kept } = options
         checkOutputPassword(password)
+        assertRichTextOption(options.richText)
         const target = typeof output === 'string' ? absolutePath(output) : output
         this.assertNotTemplateFile(target)
         const values = options.values ?? {}
@@ -1004,6 +1043,9 @@ export class XlsxTemplate {
             if (!Object.prototype.hasOwnProperty.call(values, key) || values[key] === undefined) {
                 throw new TemplateError('MISSING_VALUE',
                     `The template has a {{${key}}} cell outside the area, and createWriter got no value for it. Fix: pass { values: { ${key}: ... } } to createWriter, or remove the cell from the template.`)
+            }
+            if (values[key] instanceof RichTextValue) {
+                throw new TemplateError('UNSUPPORTED_FEATURE', `The value of {{${key}}} is rich text. Rich text in a cell outside the area is not supported yet. Fix: give a plain value.`)
             }
         }
         const planPromise = this.planFor(choices)

@@ -645,7 +645,7 @@ export async function analyzeAreas(base: TemplateBase, choices: AreaChoice[]): P
         await scanPart(archive, base.stylesPart, registry, scan)
         styles = {
             part: archive.find(base.stylesPart)!.name, cellXfCount: scan.cellXfCount, maxNumberFormatId: scan.maxNumberFormatId,
-            hasNumberFormats: scan.hasNumberFormats, dates: scan.dates as DateStyleFlags, rawXf: scan.rawXf
+            hasNumberFormats: scan.hasNumberFormats, dates: scan.dates as DateStyleFlags, rawXf: scan.rawXf, fonts: scan.fonts
         }
     }
 

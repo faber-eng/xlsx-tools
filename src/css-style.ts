@@ -1,3 +1,4 @@
+import type { RunProperties } from './rich-text'
 import { BorderStyle, CellStyle } from './style-registry'
 
 const namedColors: Record<string, string> = {
@@ -216,4 +217,45 @@ export function parseCellStyle(styleAttribute: string | undefined, classAttribut
     }
 
     return Object.keys(styles).length > 0 ? styles : undefined
+}
+
+/** The settings of the `style` attribute of an inline tag in a cell. A value that a run cannot have is ignored. */
+export function parseRunStyle(styleAttribute: string): RunProperties {
+    const properties: RunProperties = {}
+    for (const declaration of styleAttribute.split(';')) {
+        const separator = declaration.indexOf(':')
+        if (separator < 0) continue
+        const property = declaration.slice(0, separator).trim().toLowerCase()
+        const value = declaration.slice(separator + 1).replace(/!important/i, '').trim().toLowerCase()
+        switch (property) {
+            case 'color': {
+                const color = parseColor(value)
+                if (color) properties.color = color
+                break
+            }
+            case 'font-weight':
+                if (value === 'bold' || value === 'bolder' || parseInt(value) >= 600) properties.bold = true
+                else if (value === 'normal' || parseInt(value) < 600) properties.bold = false
+                break
+            case 'font-style':
+                if (value === 'italic' || value === 'oblique') properties.italic = true
+                else if (value === 'normal') properties.italic = false
+                break
+            case 'text-decoration':
+            case 'text-decoration-line':
+                if (/\bnone\b/.test(value)) {
+                    properties.underline = false
+                    properties.strike = false
+                }
+                if (/\bunderline\b/.test(value)) properties.underline = true
+                if (/\bline-through\b/.test(value)) properties.strike = true
+                break
+            case 'font-size': {
+                const fontSize = parseInt(value)
+                if (fontSize >= 1 && fontSize <= MAX_FONT_SIZE) properties.fontSize = fontSize
+                break
+            }
+        }
+    }
+    return properties
 }

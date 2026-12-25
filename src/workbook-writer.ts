@@ -22,6 +22,7 @@ import type { SheetState } from './xlsx-reader'
 import { EXCEL_MAX_COLUMNS, MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
+import { RUN_FIELDS, cellRunFont, largestRunSize, richCellXml, runSizes } from './rich-text'
 import type { PackedColumns } from './table-layout'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VERTICAL_ALIGNS, VerticalAlign } from './style-registry'
 import { cellValueWidth } from './column-width'
@@ -40,6 +41,7 @@ const MAX_QUEUED_BYTES = 128 * 1024
 const MERGES_BETWEEN_CHECKS = 1024
 const LARGE_PART_BYTES = 256 * 1024
 const ROW_PIECE_LENGTH = 256 * 1024
+const SAMPLE_CHARS_PER_RUN = 16
 const MIN_ROW_HEIGHT = 15
 export const MAX_ROW_HEIGHT = 409.5
 const DEFAULT_COLUMN_WIDTH = 8.43
@@ -54,6 +56,8 @@ const MAX_DIGIT_WIDTH = 6
 export interface CellExtra {
     /** The writer writes no `<c>` element for this cell. */
     omitted?: boolean
+    /** The runs of a text cell, as `RunList` gives them. */
+    runs?: Uint32Array
 }
 
 export interface GridCell {
@@ -76,6 +80,8 @@ function sampleCharacters(cells: GridCell[]): number {
         const cell = cells[index]
         if (typeof cell.value === 'string') characters += cell.value.length
         if (cell.formula !== undefined) characters += cell.formula.length
+        const runs = cell.extra?.runs
+        if (runs !== undefined) characters += runs.length / RUN_FIELDS * SAMPLE_CHARS_PER_RUN
     }
     return characters
 }
@@ -592,6 +598,21 @@ export function rowHeightForWidths(
         if (height >= maxRowHeight) return maxRowHeight
     }
     return Math.min(height, maxRowHeight)
+}
+
+/** The height that the runs with a font larger than the font of their cell need. */
+function runRowHeight(cells: GridCell[], widths: readonly (number | undefined)[] | undefined, columns: readonly (ColumnOptions | undefined)[], maxRowHeight: number): number {
+    let height = 0
+    for (let index = 0; index < cells.length; index++) {
+        const cell = cells[index]
+        const runs = cell.extra?.runs
+        if (runs === undefined) continue
+        const fontSize = largestRunSize(runs)
+        if (fontSize <= (cell.style?.fontSize ?? DEFAULT_FONT_SIZE)) continue
+        const sized = [{ value: cell.value, style: { ...cell.style, fontSize } }]
+        height = Math.max(height, widths === undefined ? rowHeight(sized, maxRowHeight) : rowHeightForWidths(sized, widths, columns, maxRowHeight, [index]))
+    }
+    return height
 }
 
 export function columnWidths(rows: GridCell[][], maxCharacters = MAX_COLUMN_CHARACTERS, packedRows?: readonly (PackedColumns | undefined)[]): number[] {
@@ -1334,12 +1355,16 @@ export class WorkbookStreamWriter {
         let height = sheet.rowWidths
             ? rowHeightForWidths(cells, sheet.rowWidths, sheet.columnOverrides, sheet.maxRowHeight)
             : rowHeight(cells, sheet.maxRowHeight)
+        if (runSizes.used) height = Math.max(height, runRowHeight(cells, sheet.rowWidths, sheet.columnOverrides, sheet.maxRowHeight))
         const hasImages = this.images !== undefined && this.rowHasImages(cells)
         if (hasImages) height = Math.min(Math.max(height, this.imageRowHeight(sheet, cells)), sheet.maxRowHeight)
         let xml = `<row r="${rowIndex + 1}" ht="${height}" customHeight="1">`
         for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
             const cell = cells[columnIndex]
-            if (cell.extra !== undefined && cell.extra.omitted === true) continue
+            if (cell.extra !== undefined) {
+                if (cell.extra.omitted !== true) xml = this.appendExtraCell(sheet, cell, rowIndex, columnIndex, xml)
+                continue
+            }
             const reference = cellReference(rowIndex, columnIndex)
             const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
             if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2, lastRow: cell.listLastRow }
@@ -1352,6 +1377,20 @@ export class WorkbookStreamWriter {
         }
         this.append(xml + '</row>')
         if (hasImages) this.anchorRowImages(sheet, cells, rowIndex, height)
+    }
+
+    /** The row loop sends a cell with `extra` here. It gives the part of the row that is not appended yet. */
+    private appendExtraCell(sheet: OpenSheet, cell: GridCell, rowIndex: number, columnIndex: number, pending: string): string {
+        const reference = cellReference(rowIndex, columnIndex)
+        const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
+        if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2, lastRow: cell.listLastRow }
+        const runs = cell.extra?.runs
+        const xml = pending + (runs === undefined
+            ? cellXml(reference, styleIndex, cell)
+            : richCellXml(reference, styleIndex, cell.value as string, runs, cellRunFont(cell.style)))
+        if (xml.length < ROW_PIECE_LENGTH) return xml
+        this.append(xml)
+        return ''
     }
 
     private rowHasImages(cells: GridCell[]): boolean {

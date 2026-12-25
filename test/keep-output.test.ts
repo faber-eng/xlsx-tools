@@ -308,6 +308,35 @@ test('a folder, a missing folder and a path that ends with a slash fail before a
     assert.deepEqual(fs.readdirSync(folder), ['inside'])
 })
 
+test('a path through a file gives ENOTDIR, also behind a link', onPosix, () => {
+    const { folder, target } = oldReport()
+    const through = path.join(target, 'new.xlsx')
+    assert.throws(() => openFileOutput(through), { code: 'ENOTDIR' })
+    const link = path.join(newFolder(), 'link.xlsx')
+    fs.symlinkSync(through, link)
+    assert.throws(() => openFileOutput(link), { code: 'ENOTDIR' })
+    assertOldFileAlone(folder, target)
+})
+
+test('a new file causes no error inside the library', withPatch, async () => {
+    let thrown = 0
+    const counted = (name: 'statSync' | 'lstatSync'): Patch => {
+        const original = realFs[name] as (...values: unknown[]) => unknown
+        return {
+            on: realFs, name, value: (...values: unknown[]) => {
+                try {
+                    return original(...values)
+                } catch (error) {
+                    thrown++
+                    throw error
+                }
+            }
+        }
+    }
+    await patched([counted('statSync'), counted('lstatSync')], () => writeAndClose(path.join(newFolder(), 'new.xlsx')))
+    assert.equal(thrown, 0)
+})
+
 test('a read-only old file stops the export at the start', { skip: isRoot ? 'root can write to each file' : false }, () => {
     const { folder, target } = oldReport()
     fs.chmodSync(target, 0o444)

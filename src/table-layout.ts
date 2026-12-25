@@ -97,6 +97,8 @@ function assertRoom(budget: Budget, cells: number): void {
     if (budget.used + cells > budget.limit) throw cellLimitError(budget)
 }
 
+const OMITTED = { omitted: true } as const
+
 function isEmptyCell(cell: GridCell): boolean {
     return (cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined && cell.image === undefined
 }
@@ -105,7 +107,7 @@ function sparseCells(cells: (GridCell | undefined)[]): GridCell[] {
     const result: GridCell[] = new Array(cells.length)
     for (let index = 0; index < cells.length; index++) {
         const cell = cells[index]
-        result[index] = cell === undefined || isEmptyCell(cell) ? { value: null, omitted: true } : cell
+        result[index] = cell === undefined || isEmptyCell(cell) ? { value: null, extra: OMITTED } : cell
     }
     return result
 }

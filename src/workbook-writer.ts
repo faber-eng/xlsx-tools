@@ -50,6 +50,12 @@ const MIN_COLUMN_CHARACTERS = 10
 const MAX_COLUMN_CHARACTERS = 50
 const MAX_DIGIT_WIDTH = 6
 
+/** What only a few cells have. The row loop looks at it one time for each cell, so a new field here costs nothing for a normal cell. */
+export interface CellExtra {
+    /** The writer writes no `<c>` element for this cell. */
+    omitted?: boolean
+}
+
 export interface GridCell {
     value: string | number | boolean | null
     style?: CellStyle
@@ -58,8 +64,7 @@ export interface GridCell {
     errorResult?: boolean
     listFormula?: string
     listLastRow?: number
-    /** The writer writes no `<c>` element for this cell. */
-    omitted?: boolean
+    extra?: CellExtra
     image?: PlacedImage
     imageColumns?: number
     spanColumns?: number
@@ -1334,7 +1339,7 @@ export class WorkbookStreamWriter {
         let xml = `<row r="${rowIndex + 1}" ht="${height}" customHeight="1">`
         for (let columnIndex = 0; columnIndex < cells.length; columnIndex++) {
             const cell = cells[columnIndex]
-            if (cell.omitted === true) continue
+            if (cell.extra !== undefined && cell.extra.omitted === true) continue
             const reference = cellReference(rowIndex, columnIndex)
             const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
             if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2, lastRow: cell.listLastRow }

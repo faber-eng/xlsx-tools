@@ -390,13 +390,13 @@ test('nobody else can read the temporary file of a private report during the exp
 })
 
 function withOwner(target: string, uid: number, gid: number): Patch {
-    const original = realFs.statSync
-    const statSync = (file: string, options?: fs.StatSyncOptions) => {
+    const original = realFs.lstatSync
+    const lstatSync = (file: string, options?: fs.StatSyncOptions) => {
         const stat = original(file, options) as fs.Stats
         if (file === target) Object.assign(stat, { uid, gid })
         return stat
     }
-    return { on: realFs, name: 'statSync', value: statSync }
+    return { on: realFs, name: 'lstatSync', value: lstatSync }
 }
 
 test('the bits get smaller when the group or the owner cannot stay', withPatchOnPosix, async () => {
@@ -479,7 +479,7 @@ test('a sticky folder with a file of a different user stops the export at the st
     fs.chmodSync(folder, 0o1777)
     const statSync = realFs.statSync
     const otherOwner = (file: string, options?: fs.StatSyncOptions) => Object.assign(statSync(file, options) as fs.Stats, { uid: 4242 })
-    await patched([{ on: realFs, name: 'statSync', value: otherOwner }, { on: process, name: 'geteuid', value: () => 1000 }], () => {
+    await patched([{ on: realFs, name: 'statSync', value: otherOwner }, withOwner(target, 4242, 4242), { on: process, name: 'geteuid', value: () => 1000 }], () => {
         assert.throws(() => openFileOutput(target), (error: NodeJS.ErrnoException) => error.code === 'EPERM' && error.message.includes('sticky'))
     })
     assertOldFileAlone(folder, target)

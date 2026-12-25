@@ -58,7 +58,7 @@ The guard after 0.31.0 (agreed with the reviewer). The base, the limit and the r
 2. The release before is always one of the measured versions.
 3. `csv` and `xlsx` with 2,000 rows get one run with 100 rounds, with user time and system time apart. The rules for each answer are written before the start. The other exports have the instruction count and the count of file calls.
 4. For an export that replaces an old file, PASS or FAIL is against the release before. A result above the upper end of the processor time in the table is also a FAIL.
-5. Large files have the instruction count and the peak memory, and no time in pairs. The report also has the file calls of each export (`strace -c -f`) and the number of big collections (`--trace-gc`) for `xlsx` with 100,000 rows. A changed count must have a cause in the diff.
+5. Large files have the instruction count and the peak memory, and no time in pairs. The report also has the file calls of each export (`strace -c -f`) and the number of big collections (`--trace-gc`) for `xlsx` with 100,000 rows. A changed count must have a cause in the diff. `xlsx` with 100,000 rows after other exports has no instruction count any more. It was NOT CLEAR in three releases, and the cause is not known. The number of big collections replaces it.
 6. The full list of release conditions is agreed when the reviewer passes the code. After that, a new condition comes only from a new FAIL, a fault in the code or a security risk.
 
 The programs and the reports are in `xlsx-tools-infra/bench/cost-guard`.

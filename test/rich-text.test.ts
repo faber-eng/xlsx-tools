@@ -255,6 +255,15 @@ test('a text that the writer changes to a number, a formula or a link has no run
     assert.doesNotMatch(await oneCell(formula('B1', 'x')), /<r>/)
 })
 
+test('a link on rich text shows the same text as a link on plain text', async () => {
+    const link = 'https://example.com'
+    for (const text of ['1.50', '007', '', 'go']) {
+        for (const options of [{}, { detectNumbers: true }]) {
+            assert.equal(await oneCell(richText([{ text, bold: true }]), { link }, options), await oneCell(text, { link }, options))
+        }
+    }
+})
+
 test('each inline tag gives its format', async () => {
     const tags: [string, string][] = [['b', 'b'], ['strong', 'b'], ['i', 'i'], ['em', 'i'], ['u', 'u'], ['ins', 'u'], ['s', 'strike'], ['strike', 'strike'], ['del', 'strike'], ['sub', 'sub'], ['sup', 'sup'], ['B', 'b']]
     for (const [tag, mark] of tags) assert.deepEqual(await htmlMarks(`a<${tag}>b</${tag}>c`), [['', 'a'], [mark, 'b'], ['', 'c']], tag)

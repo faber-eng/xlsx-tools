@@ -344,7 +344,8 @@ export class TableLayout {
             cell.formula = normalizeFormula(input.formula as string, rowIndex + 1)
             if (cell.extra !== undefined) cell.extra = undefined
         } else if (target !== undefined) {
-            const shown = typeof input.value === 'string' ? input.value : cell.value
+            const given = input.value instanceof RichTextValue ? input.value.text : input.value
+            const shown = typeof given === 'string' ? given : cell.value
             const text = shown === null || shown === '' ? target : String(shown)
             return { value: text, style: linkStyle(cell.style), formula: linkFormula(target, text, rowIndex + 1) }
         }

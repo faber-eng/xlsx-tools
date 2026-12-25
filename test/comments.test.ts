@@ -254,6 +254,17 @@ test('an empty text makes no comment and no part', async () => {
     assert.deepEqual(Object.keys(parts(file)).filter(name => /comment|vml|_rels\/sheet/.test(name)), [])
 })
 
+test('a skipped picture leaves its text in a cell with a comment', async () => {
+    const file = await written({}, async writer => {
+        await writer.writeChunk('<tr><td data-comment="n"><img src="data:image/png;base64,AAAA" alt="no picture"></td></tr>')
+        await writer.writeChunk('<tr><td data-comment="n">own<img src="data:image/png;base64,AAAA" alt="no picture"></td></tr>')
+    })
+    const sheet = parts(file)['xl/worksheets/sheet1.xml']
+    assert.equal(sheet.split('no picture').length, 2)
+    assert.match(sheet, /own/)
+    assert.equal(notes(file).length, 2)
+})
+
 test('each size limit: 20 and 1000 pixels work, and the box has the size', async () => {
     const sizes = [20, 21, 999, 1000]
     const file = await written({ columnWidths: [10] }, writer => writer.writeRows(sizes.map(size => row(noted(1, { text: 'n', width: size, height: size })))))

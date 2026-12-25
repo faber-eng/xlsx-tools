@@ -2021,6 +2021,20 @@ An `.xls` file with shared strings (one sheet of 65,536 rows):
 | SheetJS `readFile` | 5.86 s | 5.95 s | 349 MB | 3.16 s | 3.20 s | 248 MB |
 | SheetJS with `dense: true` | 4.50 s | 4.60 s | 325 MB | 2.06 s | 2.10 s | 226 MB |
 
+#### Read speed of .ods files
+
+Each input has 10,000,000 cells: text and numbers in 10 columns. The part `content.xml` has approximately 1.4 GB in each `.ods` file. This run is of version 0.31.0 on the same bench box: 1 CPU, 2 GB of memory, Node.js 26, the median of 5 rounds.
+
+| Input | Action | Node.js time | CPU | Peak RSS |
+|---|---|---|---|---|
+| `.ods`, 1 sheet of 1,000,000 rows | Open | 11.3 s | 11.1 s | 100 MB |
+| `.ods`, 1 sheet of 1,000,000 rows | Open and read all rows | 47.4 s | 47.3 s | 105 MB |
+| `.ods`, 20 sheets of 50,000 rows | Open and read the last sheet | 14.6 s | 14.6 s | 158 MB |
+| `.ods`, 20 sheets of 50,000 rows | Open and read all sheets | 56.4 s | 55.7 s | 163 MB |
+| The cells of the first file as SpreadsheetML | Open and read all rows | 18.6 s | 18.3 s | 89 MB |
+
+An `.ods` file has no list of its sheets, so the open reads all of `content.xml` one time. The time of the open grows with the size of the file, also when you read only the first rows. The memory does not grow with the number of rows. The same cells in `.ods` need approximately 2.6 times the CPU time of SpreadsheetML. An `.xlsx` file has a list of its sheets, so its open does not read the rows.
+
 #### Read speed of HTML and SpreadsheetML
 
 The input has 1,048,576 rows of 10 cells (text, numbers, a date and a boolean).

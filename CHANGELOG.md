@@ -9,6 +9,17 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.34.0 (2026-12-25)
+
+### Added
+
+- **Sheet protection.** The new option `protection` of `createXlsxWriter` and `addSheet` protects a sheet as "Protect Sheet" in Excel does, with an optional password and a list of allowed actions. `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` take it too. It stops an accident. It is not security. See "Protect a sheet" in the README.
+- Unlocked cells: `locked: false` in the style of a cell or in `columns`, and `data-locked="false"` in HTML.
+
+### Changed
+
+- A value of `columns[].locked` that is not `true` or `false` is an `Error`. Older versions ignored the field.
+
 ## 0.33.0 (2026-12-26)
 
 ### Added

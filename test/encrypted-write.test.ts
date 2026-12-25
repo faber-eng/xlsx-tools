@@ -726,7 +726,7 @@ test('addSheet refuses each password value before the sheet starts', async () =>
         const writer = createXlsxWriter(output, { password: PASSWORD })
         await writer.writeRows([{ cells: [{ value: 1 }] }])
         await assert.rejects(writer.addSheet('Second', { password: value } as object), {
-            name: 'TypeError', message: 'The password belongs to the workbook. Give it to createXlsxWriter.'
+            name: 'TypeError', message: 'The password belongs to the workbook. Give it to createXlsxWriter. To protect this sheet from changes, use protection.password.'
         })
         assert.equal(output.chunks.length, 0)
     }

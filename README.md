@@ -110,13 +110,14 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Templates | Fill a marked row of a styled file, single values, several areas, totals above the rows | No | Charts, pictures, tables and formulas stay. The memory does not grow with the rows. | [Fill a template](#fill-a-template) |
 | Many sheets | Yes, any tab order, also hidden sheets (`state`) | Yes, by name or index, with `state` | You write one sheet at a time. | [More than one sheet](#more-than-one-sheet) |
 | Sheet layout | Freeze rows, filter buttons, column widths, wrap, row height | No | The writer calculates widths from the first 1,000 rows. | [Sheet layout](#sheet-layout) |
+| Sheet protection | Yes, with an optional password, allowed actions and unlocked cells | No | It stops an accident. It is not security. | [Protect a sheet](#protect-a-sheet) |
 | Column width | Calculated from the content: wide characters count 2, the longest line, the text of the number format, the font size. A `colspan` cell does not count. `autoWidth: false` turns it off. `maxColumnWidth` sets the maximum. | No | 10 to 50 characters by default. Fixed widths always win. | [Column widths](#column-widths) |
 | Objects | `writeObjects` | `readObjects` | The keys come from the header row. | [Write objects](#write-objects) |
 | Small sheet in an array | No | `readRows(...).toArray()`, `readObjects(...).toArray()` | The whole sheet stays in memory. 100,000 rows by default (`maxRows`). | [Collect a small sheet with toArray](#collect-a-small-sheet-with-toarray) |
 | Outputs | A file, any `Writable` (HTTP response, S3), a `Buffer` | | | [Write a large table](#write-a-large-table) |
 | Limits for files from users | `maxCells` | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells`, `maxHtmlCells` (HTML input), `maxOutputBytes` (CSV and JSON) | The limits of text, cells and output have high defaults. Set low values on a server. | [Read files from users](#read-files-from-users) |
 
-Not supported: formula calculation, rich text, comments, protection, conditional formats (planned, step 9), pivot tables, the browser.
+Not supported: formula calculation, rich text, comments, conditional formats (planned, step 9), pivot tables, the browser. Also not supported: protection of the workbook structure, protected ranges and hidden formulas.
 
 ## Runtimes
 
@@ -899,6 +900,70 @@ await writer.end()
 
 On the command line, see [Command line](#command-line).
 
+### Protect a sheet
+
+The option `protection` protects a sheet against changes, as "Protect Sheet" in Excel does. A person can then change the unlocked cells only.
+
+```ts
+import { createXlsxWriter } from '@faber-eng/xlsx-tools'
+
+const writer = createXlsxWriter('budget.xlsx', {
+    protection: { password: 'edit', allow: { sort: true, autoFilter: true, formatColumns: true } },
+    autoFilter: true
+})
+await writer.writeObjects([{ name: 'Rent', amount: 1200 }, { name: 'Power', amount: 90 }], [
+    { key: 'name', header: 'Name' },
+    { key: 'amount', header: 'Amount', style: { locked: false } }
+])
+await writer.end()
+```
+
+**Sheet protection is not security.** It stops an accident. Each person can remove it, and each program can read the cells. To protect the content, use `password`. The option `protection.password` and the option `password` are different: see [Write a file with a password](#write-a-file-with-a-password).
+
+- **Value.** `true` protects without a password. `false` and `undefined` do not protect. An object can have `password` and `allow`.
+- **Password.** `protection.password` has 1 to 255 UTF-16 units. Excel asks for it when a person removes the protection. It does not stop a person who opens the file. `undefined` protects without a password. `null` and `''` cause a `TypeError`.
+- **One sheet.** Each sheet has its own protection. `createXlsxWriter` sets it for the first sheet, and `addSheet` for a new sheet. `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` take the option too, and each new sheet of `sheetOverflow` gets it. The protection of a source sheet is not copied.
+- **Other functions.** The `convert` functions, `createStreamProcessor`, `createWriter` of a template and the command line do not have this option.
+
+All actions of `allow` are `false` by default, except the two that select cells.
+
+| Name in `allow` | With `true`, a person can |
+|---|---|
+| `formatCells`, `formatColumns`, `formatRows` | Format cells, columns or rows. |
+| `insertColumns`, `insertRows`, `insertHyperlinks` | Insert columns, rows or links. |
+| `deleteColumns`, `deleteRows` | Take out columns or rows. |
+| `sort` | Sort a range of unlocked cells. |
+| `autoFilter` | Use the filter buttons. |
+| `pivotTables` | Use pivot tables. |
+| `editObjects`, `editScenarios` | Change pictures, charts and other objects, or scenarios. |
+| `selectLockedCells`, `selectUnlockedCells` | Select these cells. The default is `true`. |
+
+To unlock cells, use one of these:
+
+| Cells | How |
+|---|---|
+| One cell of `writeRows` | `style: { locked: false }` |
+| The data cells of a column of `writeObjects` | `style: { locked: false }` in the column |
+| A column of the sheet | `columns: [{ locked: false }]` |
+| A cell or a row of HTML | `data-locked="false"` on `<td>`, `<th>` or `<tr>` |
+
+- A cell has priority over its row, and a row has priority over its column. `locked: true` and `data-locked="true"` lock a cell again.
+- `locked` has an effect only on a sheet with `protection`.
+- `columns` unlocks the cells that the writer makes in the column, also the header cell. A cell that the writer does not write stays locked, for example a cell below the last row.
+- Unlock all columns of a merged cell. With one locked column in it, Excel takes a new value but does not clear the cell.
+
+Sort and filter:
+
+- Excel sorts a range on a protected sheet only when each cell of the range is unlocked. `allow: { sort: true }` alone is often not enough.
+- The filter buttons do not work on a protected sheet without `allow: { autoFilter: true }`.
+- With `selectUnlockedCells: false`, Excel does not let a person select any cell.
+
+A filled template keeps the protection of the template and the unlocked cells of the marked row.
+
+The writer computes the hash of a password with 100,000 rounds of SHA-512. It does this one time for sheets that follow each other with the same password. A sheet without protection costs nothing more.
+
+**Not supported:** protection of the workbook structure, protected ranges and hidden formulas.
+
 ### Write a CSV file
 
 `createCsvWriter` writes rows to a CSV file or to a `Writable`, for example an HTTP response. It writes each row at once, so memory stays flat for any number of rows.
@@ -1466,7 +1531,7 @@ The writer opens the output at once. Always call `end()` or `abort()`. An old fi
 | `sheetName` | `"Sheet1"` | The name of the first sheet. Use 1 to 31 characters, without `[ ] : * ? / \`. |
 | `sheetState` | `'visible'` | The state of the first sheet: `'visible'`, `'hidden'` or `'veryHidden'`. The same values as `state` in `addSheet` and in `sheets` of the reader. |
 | `columnWidths` | none | The width of each column of the first sheet, in characters, from column A. For example `[8, 40]`. Each width is more than 0 and not more than 255. With this option, the writer does not calculate the widths and does not hold back rows. Columns after the last width get the Excel default width. |
-| `columns`, `freezeRows`, `autoFilter`, `maxRowHeight` | none | See [Sheet layout options](#sheet-layout-options). |
+| `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `protection` | none | See [Sheet layout options](#sheet-layout-options). |
 | `autoWidth`, `maxColumnWidth` | unset, `50` | See [Sheet layout options](#sheet-layout-options) and [Column widths](#column-widths). |
 | `widthSampleRows` | `1000` | The number of rows that set the column widths, when you do not set `columnWidths`. The writer also stops holding rows at the cell and character limits of the sample. See [Limits](#limits). |
 | `expectedRows` | none | The number of data rows that you expect in the first sheet. If the rows do not fit in one sheet, the writer stops before it writes data. |
@@ -1511,7 +1576,7 @@ Completes the open sheet and starts a new sheet. See [More than one sheet](#more
 |---|---|---|
 | `position` | after the last tab | The tab position, from 0. `0` puts the tab first. |
 | `state` | `'visible'` | `'visible'`, `'hidden'` or `'veryHidden'`. At least one sheet must stay visible. Another value is an `Error`. |
-| `columnWidths`, `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `autoWidth`, `maxColumnWidth` | none | The layout of this sheet. See [Sheet layout](#sheet-layout). |
+| `columnWidths`, `columns`, `freezeRows`, `autoFilter`, `maxRowHeight`, `autoWidth`, `maxColumnWidth`, `protection` | none | The layout of this sheet. See [Sheet layout](#sheet-layout). |
 | `expectedRows` | none | The number of data rows that you expect in this sheet. If the rows do not fit, the export stops. |
 
 #### Sheet layout options
@@ -1520,13 +1585,14 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 
 | Option | Default | What it does |
 |---|---|---|
-| `columns` | none | Settings for each column, from column A. `width` is the width in characters, from more than 0 to 255. `wrap: false` keeps the text on one line, and the text does not make the row higher. `verticalAlign` is `top`, `center` or `bottom`. Use `undefined` for a column without settings. |
+| `columns` | none | Settings for each column, from column A. `width` is the width in characters, from more than 0 to 255. `wrap: false` keeps the text on one line, and the text does not make the row higher. `verticalAlign` is `top`, `center` or `bottom`. `locked: false` unlocks the cells of the column on a protected sheet. Use `undefined` for a column without settings. |
 | `columnWidths` | none | The width of each column, from column A. A `width` in `columns` replaces the same entry. |
 | `freezeRows` | `0` | The number of top rows that stay on the screen when you scroll. Use the number of header rows. |
 | `autoFilter` | `false` | Adds filter buttons to the last header row. The filter covers all columns and all rows of the sheet. |
 | `maxRowHeight` | `409.5` | The maximum row height in points, from 15 to 409.5. |
 | `autoWidth` | unset | Unset: the writer calculates the width of each column, unless you set fixed widths. `false`: the writer calculates no width and holds back no rows. Fixed widths are still written. `true` with fixed widths: the writer writes the fixed widths. It calculates the other columns. A value that is not `true` or `false` is an error. |
 | `maxColumnWidth` | `50` | The largest calculated width, in characters, from 1 to 255. It does not change fixed widths. A value below 10 also sets the minimum width. Another value is an error. |
+| `protection` | none | `true`, or `{ password, allow }`. Sheet protection is not security. It stops an accident. Each person can remove it, and each program can read the cells. To protect the content, use `password`. See [Protect a sheet](#protect-a-sheet). |
 
 #### Cell input (`writeRows`)
 
@@ -1535,7 +1601,7 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 | `value` | The value: `string`, `number`, `boolean`, `Date`, `null`, or a `FormulaValue`. A `FormulaValue` writes a live formula with its saved result. Use it without `formula`. |
 | `type` | The type of the value. In a header row, the type applies to the column. See [Numbers and dates](#numbers-and-dates). |
 | `colspan`, `rowspan` | The number of columns and rows to merge. See [Merged cells](#merged-cells). |
-| `style` | The style of the cell, for example `{ numberFormat: '#,##0.00' }`. See [Styles](#styles). `verticalAlign` must be `top`, `center` or `bottom`. Another value is an `Error`. |
+| `style` | The style of the cell, for example `{ numberFormat: '#,##0.00' }`. See [Styles](#styles). `verticalAlign` must be `top`, `center` or `bottom`. Another value is an `Error`. `locked: false` unlocks the cell on a protected sheet. |
 | `formula` | An Excel formula, with or without the leading `=`. `value` is the saved result. |
 | `link` | A link target: `http`, `https`, `mailto`, `ftp`, `file`, or `#Sheet2!A1` for a cell. |
 | `list` | In a header cell: the items of a dropdown list for the data rows of the column. |
@@ -1882,7 +1948,9 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `TypeError` | `maxTextChars`, `maxCells`, `maxHtmlCells` or `maxOutputBytes` is not a number of 0 or more. | Give a number, or `Infinity`. |
 | | `TypeError` | The option `password`, `sourcePassword` or `outputPassword` is not a string of 1 to 255 UTF-16 units. | Give a valid password. |
 | | `TypeError` | The password of an output is `VelvetSweatshop`. | Use a different password. |
-| | `TypeError` | `addSheet` got the option `password`. | Give the password to `createXlsxWriter`. |
+| | `TypeError` | `addSheet` got the option `password`. | Give the password to `createXlsxWriter`. To protect the sheet from changes, use `protection.password`. |
+| | `TypeError` | `protection.password` is not a string of 1 to 255 UTF-16 units. | Give a valid password, or leave it out. |
+| | `Error` | A bad `protection`: not `true`, `false` or an object, an unknown key, an unknown name in `allow`, or a value that is not `true` or `false`. The same applies to `locked` of a column. | Change the option. |
 | | `WorkbookLimitError` (code `LIMIT`) | An export with a password is larger than 2,097,152,000 bytes. | Write more than one file. |
 | | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword` or `outputPassword`. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
@@ -1898,7 +1966,8 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Columns in a row | 16,384 | fixed | A `colspan` stops at the last column. A cell after it causes an `Error`. |
 | Fields in a row of `createCsvWriter` | 16,384 | fixed | `ConvertError` `TOO_MANY_FIELDS` |
 | Text in a cell | 32,767 characters | fixed | The writer keeps the first 32,767 characters, also while it reads the HTML. |
-| Different cell styles in a file | 65,490 | fixed | `Error` |
+| Different cell styles in a file, with the unlocked styles of protected sheets | 65,490 | fixed | `Error` |
+| Password of a sheet (`protection.password`) | 1 to 255 UTF-16 units | fixed | `TypeError` |
 | Number format | 255 characters | fixed | `Error` |
 | Merged cells in a sheet | 1,048,576 | fixed | `Error` |
 | Formula | 8,192 characters | fixed | `Error` |
@@ -2503,7 +2572,8 @@ Other agents can read the same file. It is a Markdown file.
 - [x] Step 8: read `.ods` files
 - [x] Step 9, first part: read files with a password
 - [x] Step 9, second part: write files with a password
-- [ ] Step 9: protection, comments, conditional formats and rich text
+- [x] Step 9, third part: sheet protection
+- [ ] Step 9: comments, conditional formats and rich text
 - [ ] Speed pass and API review
 - [ ] 1.0.0
 
@@ -2522,13 +2592,13 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9["9. Protection, comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9["9. Comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a finished
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b finished
     class s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2

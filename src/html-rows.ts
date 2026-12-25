@@ -88,10 +88,18 @@ function imageSide(text: string | undefined): number | undefined {
     return side >= 1 && side <= MAX_IMAGE_SIDE ? side : undefined
 }
 
-function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: boolean): CellInput {
+function parseStyle(attributes: HtmlAttributes, readsLocked: boolean): CellStyle | undefined {
+    const style = parseCellStyle(attributes.get('style'), attributes.get('class'))
+    if (!readsLocked) return style
+    const locked = attributes.get('data-locked')?.trim().toLowerCase()
+    if (locked !== 'false' && locked !== 'true') return style
+    return { ...style, locked: locked === 'true' }
+}
+
+function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: boolean, readsLocked: boolean): CellInput {
     const attributes = draft.attributes
     const type = attributes.get('data-type')?.trim().toLowerCase()
-    const cellStyle = inheritStyle(rowStyle, parseCellStyle(attributes.get('style'), attributes.get('class')))
+    const cellStyle = inheritStyle(rowStyle, parseStyle(attributes, readsLocked))
     const input: CellInput = {
         value: detach(attributes.get('data-value') ?? draft.text.trim(), large),
         colspan: parseInt(attributes.get('colspan') ?? '1'),
@@ -131,7 +139,7 @@ function imageAttributes(attributes: HtmlAttributes): Record<string, string> {
     return image
 }
 
-class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
+export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     wantsText = false
     readonly pauseRequested = false
     readonly tracker = new HtmlTableTracker(this)
@@ -144,7 +152,7 @@ class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     private inCaption = false
     private rowAttributes: HtmlAttributes | undefined
 
-    constructor(private readonly large: boolean, private readonly emit: (row: RowInput) => void) {}
+    constructor(private readonly large: boolean, private readonly emit: (row: RowInput) => void, private readonly readsLocked = false) {}
 
     startTag(name: string, attributes: HtmlAttributes | undefined, offset: number): void {
         if (name === 'tr') this.rowAttributes = attributes
@@ -182,7 +190,7 @@ class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     rowOpen(depth: number): void {
         if (depth !== 1) return
         const attributes = this.rowAttributes
-        this.row = { cells: [], style: attributes === undefined ? undefined : parseCellStyle(attributes.get('style'), attributes.get('class')), onlyHeaderCells: true, overflowed: false }
+        this.row = { cells: [], style: attributes === undefined ? undefined : parseStyle(attributes, this.readsLocked), onlyHeaderCells: true, overflowed: false }
     }
 
     rowClose(depth: number): void {
@@ -210,7 +218,7 @@ class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
         this.cell = undefined
         const row = this.row
         if (cell === undefined || row === undefined || row.overflowed) return
-        row.cells.push(toCellInput(cell, row.style, this.large))
+        row.cells.push(toCellInput(cell, row.style, this.large, this.readsLocked))
         if (row.cells.length <= EXCEL_MAX_COLUMNS) return
         row.overflowed = true
         const cells = row.cells
@@ -228,11 +236,12 @@ function writerError(error: unknown): unknown {
     return new Error(error.message, { cause: error })
 }
 
-export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => void): ParsedHtmlTables {
+/** With `readsLocked`, the attribute `data-locked` sets the lock of a cell. Only a protected sheet needs it. */
+export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => void, readsLocked = false): ParsedHtmlTables {
     const html = String(input)
     const rows: RowInput[] = []
     const emit = onRow ?? (row => { rows.push(row) })
-    const builder = new HtmlRowsBuilder(html.length > LARGE_HTML_LENGTH, emit)
+    const builder = new HtmlRowsBuilder(html.length > LARGE_HTML_LENGTH, emit, readsLocked)
     const firstTag = firstTableTagName(html)
     try {
         if (firstTag !== undefined && firstTag !== 'table') {
@@ -251,6 +260,6 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
     return { rows, tableCount: builder.tableCount }
 }
 
-export function parseHtmlRows(input: HtmlInput): RowInput[] {
-    return parseHtmlTables(input).rows
+export function parseHtmlRows(input: HtmlInput, readsLocked = false): RowInput[] {
+    return parseHtmlTables(input, undefined, readsLocked).rows
 }

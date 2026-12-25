@@ -13,6 +13,7 @@ import { ImageOptions, ImageSource, resolveImageOptions } from './image-types'
 import { parseCellReference } from './image-anchor'
 import { Budget, budgetOf } from './limits'
 import { AddChartOptions, ChartError, resolveChart } from './chart-types'
+import { SheetProtection, protectionPlan } from './sheet-protection'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
 import {
@@ -44,6 +45,14 @@ export interface SheetLayout {
     autoWidth?: boolean
     /** The largest calculated width, in characters, from 1 to 255. The default is 50. Fixed widths do not change. */
     maxColumnWidth?: number
+    /**
+     * Protects the sheet against changes, as "Protect Sheet" in Excel does. `true` protects without a password. `false` and
+     * `undefined` do not protect. Unlock cells with `style: { locked: false }`, `columns` or `data-locked="false"`.
+     *
+     * Sheet protection is not security. It stops an accident. Each person can remove it, and each program can read the cells.
+     * To protect the content, use `password`.
+     */
+    protection?: boolean | SheetProtection
 }
 
 /** Set by `csvToXlsx` and `jsonToXlsx`: the writer then counts the cells of all rows against `maxCells`, not the HTML cells against `maxHtmlCells`. */
@@ -138,9 +147,12 @@ export interface ObjectColumn {
     listLastRow?: number
 }
 
-const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight', 'autoWidth', 'maxColumnWidth'] as const
+const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight', 'autoWidth', 'maxColumnWidth', 'protection'] as const
 
-function sheetLayout(options: SheetLayout, fallback: SheetLayout | undefined): SheetLayoutOptions {
+/** The options that the writer keeps. They have no password in a field that `util.inspect` shows. */
+type KeptOptions = Omit<XlsxWriterOptions, 'protection' | 'password'> & Pick<SheetLayoutOptions, 'protection'>
+
+function sheetLayout(options: SheetLayoutOptions, fallback: SheetLayoutOptions | undefined): SheetLayoutOptions {
     const layout: SheetLayoutOptions = {}
     for (const key of LAYOUT_KEYS) {
         const value = options[key] ?? fallback?.[key]
@@ -295,7 +307,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private readonly htmlBudget: Budget | undefined
     private readonly rowBudget: Budget | undefined
 
-    constructor(sink: ByteSink, private readonly options: XlsxWriterOptions, private readonly maxRows: number, budget: Budget | undefined) {
+    constructor(sink: ByteSink, private readonly options: KeptOptions, private readonly maxRows: number, budget: Budget | undefined) {
         this.htmlBudget = budget
         if (budget?.name === 'maxCells') this.rowBudget = budget
         this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows, backgroundDeflate: options.backgroundCompression === true })
@@ -318,7 +330,7 @@ class StreamingXlsxWriter implements XlsxWriter {
         this.headerWritten = true
         await this.guard(async () => {
             const isHtml = typeof header === 'string' || header instanceof HtmlFragment
-            const rows = asHeaderRows(isHtml ? parseHtmlRows(header) : header)
+            const rows = asHeaderRows(isHtml ? parseHtmlRows(header, this.writer.protectsSheet) : header)
             assertExpectedRows(this.expectedRows === undefined ? undefined : this.expectedRows + rows.length, this.maxRows)
             await this.addRows(rows, isHtml ? this.htmlBudget : this.rowBudget)
             this.writer.markHeaderRows()
@@ -364,7 +376,7 @@ class StreamingXlsxWriter implements XlsxWriter {
 
     async writeChunk(html: HtmlInput): Promise<void> {
         this.dataWritten = true
-        await this.guard(() => this.addRows(parseHtmlRows(html), this.htmlBudget))
+        await this.guard(() => this.addRows(parseHtmlRows(html, this.writer.protectsSheet), this.htmlBudget))
     }
 
     async addImage(source: ImageSource, options: AddImageOptions): Promise<void> {
@@ -434,13 +446,14 @@ class StreamingXlsxWriter implements XlsxWriter {
             if (this.closed) throw new Error('The writer is closed')
             assertExpectedRows(options.expectedRows, this.maxRows)
             assertSheetState(options.state)
-            if ((options as { password?: unknown }).password !== undefined) throw new TypeError('The password belongs to the workbook. Give it to createXlsxWriter.')
+            if ((options as { password?: unknown }).password !== undefined) throw new TypeError('The password belongs to the workbook. Give it to createXlsxWriter. To protect this sheet from changes, use protection.password.')
+            const protection = protectionPlan(options.protection) ?? (options.protection as false | undefined)
             const finishedName = this.writer.openSheetName
             if (finishedName !== undefined && (this.openKeys.columns.size > 0 || this.openKeys.incomplete)) this.closedKeys.set(finishedName, this.openKeys)
             const namesFirstSheet = this.writer.totalRowCount === 0 && this.writer.sheetCount === 0
             this.layout.finish()
             await this.writer.completeSheet()
-            const layout = sheetLayout(options, namesFirstSheet ? this.options : undefined)
+            const layout = sheetLayout({ ...options, protection }, namesFirstSheet ? this.options : undefined)
             this.writer.startSheet(name, { ...layout, position: options.position, state: options.state ?? (namesFirstSheet ? this.options.sheetState : undefined) })
             this.layout = new TableLayout(this.writer, this.options)
             this.headerWritten = false
@@ -538,10 +551,10 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     assertSheetState(options.sheetState)
     assertSheetLayout(options)
     resolveImageOptions(options)
-    const { password, ...kept } = options
+    const { password, protection, ...kept } = options
     checkOutputPassword(password)
     const { [COUNT_ALL_CELLS]: countAll, maxCells } = options as { [COUNT_ALL_CELLS]?: boolean, maxCells?: number }
     const budget = countAll ? budgetOf(maxCells, 'maxCells') : budgetOf(options.maxHtmlCells, 'maxHtmlCells')
     const sink = openOutput(() => typeof output === 'string' ? openFileOutput(output) : new WritableSink(output), password, options.tempDir)
-    return new StreamingXlsxWriter(sink, kept, maxRows, budget)
+    return new StreamingXlsxWriter(sink, { ...kept, protection: protectionPlan(protection) }, maxRows, budget)
 }

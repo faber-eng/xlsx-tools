@@ -6,6 +6,7 @@ import { CellImage } from './image-types'
 import { Budget, cellLimitError } from './limits'
 import { FormulaValue } from './object-values'
 import { CellStyle } from './style-registry'
+import { EXCEL_MAX_COLUMNS } from './workbook-limits'
 import { EXCEL_MAX_ROWS, GridCell } from './workbook-writer'
 
 export interface CellInput {
@@ -80,7 +81,7 @@ interface OpenRowspan {
     style?: CellStyle
 }
 
-export const EXCEL_MAX_COLUMNS = 16384
+export { EXCEL_MAX_COLUMNS }
 
 function spanSize(value: number | undefined): number {
     return value !== undefined && Number.isFinite(value) && value >= 1 ? Math.floor(value) : 1

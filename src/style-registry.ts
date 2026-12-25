@@ -21,6 +21,8 @@ export interface CellStyle {
     verticalAlign?: VerticalAlign
     /** Underlines the text. A cell with a link is underlined by default. */
     underline?: boolean
+    /** `false` lets a person change the cell on a sheet with `protection`. The default is `true`. Without protection it has no effect. */
+    locked?: boolean
 }
 
 export const DEFAULT_FONT_SIZE = 11
@@ -61,6 +63,10 @@ class InternedList {
 
     get size(): number {
         return this.items.length
+    }
+
+    at(index: number): string {
+        return this.items[index]
     }
 
     has(item: string): boolean {
@@ -115,6 +121,7 @@ export class StyleRegistry {
     private readonly cellFormats = new InternedList(['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'])
     private readonly indexByStyleKey = new Map<string, number>()
     private readonly numberFormatIds = new Map<string, number>()
+    private readonly unlockedIndexes = new Map<number, number>()
 
     get size(): number {
         return this.cellFormats.size
@@ -139,13 +146,28 @@ export class StyleRegistry {
         const cellFormat = `<xf numFmtId="${numberFormatId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"`
             + ` applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${applyNumberFormat}>`
             + `<alignment horizontal="${horizontal}" vertical="${vertical}" wrapText="${wrapText}"/></xf>`
-        if (this.cellFormats.size >= EXCEL_MAX_CELL_STYLES && !this.cellFormats.has(cellFormat)) {
-            throw new Error(`The workbook has more than ${EXCEL_MAX_CELL_STYLES} different cell styles. Excel cannot open it. Use fewer different colors, fonts, borders, alignments or number formats.`)
-        }
-        const index = this.cellFormats.indexOf(cellFormat)
+        const index = this.add(cellFormat)
         if (this.indexByStyleKey.size >= MAX_CACHED_STYLE_KEYS) this.indexByStyleKey.clear()
         this.indexByStyleKey.set(key, index)
         return index
+    }
+
+    /** The same style with an unlocked cell. `index` is a number that `indexOf` gave. */
+    unlockedIndexOf(index: number): number {
+        const cached = this.unlockedIndexes.get(index)
+        if (cached !== undefined) return cached
+        const unlocked = this.add(this.cellFormats.at(index)
+            .replace('><alignment', ' applyProtection="1"><alignment')
+            .replace('</xf>', '<protection locked="0"/></xf>'))
+        this.unlockedIndexes.set(index, unlocked)
+        return unlocked
+    }
+
+    private add(cellFormat: string): number {
+        if (this.cellFormats.size >= EXCEL_MAX_CELL_STYLES && !this.cellFormats.has(cellFormat)) {
+            throw new Error(`The workbook has more than ${EXCEL_MAX_CELL_STYLES} different cell styles. Excel cannot open it. Use fewer different colors, fonts, borders, alignments or number formats.`)
+        }
+        return this.cellFormats.indexOf(cellFormat)
     }
 
     private numberFormatId(numberFormat: string | undefined): number {

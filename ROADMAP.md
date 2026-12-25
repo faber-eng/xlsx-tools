@@ -17,14 +17,14 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9d["9. Done: rich text"] --> s9["9. Comments"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9d["9. Done: rich text"] --> s9["9. Done: comments"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c,s9d finished
-    class s9,sp,s10 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c,s9d,s9 finished
+    class sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2
@@ -57,7 +57,7 @@ flowchart TB
 - [x] Step 9, third part: sheet protection with an optional password, allowed actions and unlocked cells, with the option `protection`. It stops an accident. It is not security.
 - [x] Step 9, fourth part: conditional formats with the option `conditionalFormats`: cell value rules, color scales and data bars. Ranges can end at the last row of a sheet.
 - [x] Step 9, fifth part: rich text in a cell, with `richText()` and, for HTML, the option `richText: true`.
-- [ ] Step 9, the rest: comments, because reports need them.
+- [x] Step 9, sixth part: comments on cells, with `comment()` and the HTML attribute `data-comment`.
 - [ ] A speed pass over the JavaScript code.
 - [ ] A review of the API.
 - [ ] 1.0.0.

@@ -16,6 +16,8 @@ import { WorkbookStreamWriter, assertSheetLayout } from './src/workbook-writer'
 
 export { createXlsxWriter } from './src/xlsx-writer'
 export { formula, image, link } from './src/object-values'
+export { comment } from './src/comments'
+export type { CommentNote, CommentValue } from './src/comments'
 export { richText } from './src/rich-text'
 export type { RichTextRun, RichTextValue } from './src/rich-text'
 export { FormulaValue } from './src/object-values'

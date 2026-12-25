@@ -3,8 +3,9 @@ import { ArrayAreas, ArrayBounds, parseArrayBounds } from './array-areas'
 import { isErrorResult, linkFormula, linkStyle, listFormula, normalizeArrayRange, normalizeFormula, safeLink } from './cell-features'
 import { ResolvedImageCell } from './image-cells'
 import { CellImage } from './image-types'
+import { CommentValue, ResolvedNote } from './comments'
 import { Budget, cellLimitError } from './limits'
-import { FormulaValue } from './object-values'
+import { FormulaValue, LinkValue } from './object-values'
 import { RichTextValue } from './rich-text'
 import { CellStyle } from './style-registry'
 import { EXCEL_MAX_COLUMNS } from './workbook-limits'
@@ -14,8 +15,9 @@ export interface CellInput {
     /**
      * A `FormulaValue` from the reader or from `formula()` writes a live formula with its result. Use it without `formula`.
      * A value from `richText()` writes a text with parts that have their own format.
+     * A value from `comment()` writes a value with a note.
      */
-    value: CellValue | FormulaValue | RichTextValue
+    value: CellValue | FormulaValue | RichTextValue | CommentValue
     /** The type of the value. In a header row, the type applies to the column. */
     type?: CellType
     colspan?: number
@@ -104,7 +106,7 @@ function assertRoom(budget: Budget, cells: number): void {
 const OMITTED = { omitted: true } as const
 
 function isEmptyCell(cell: GridCell): boolean {
-    return (cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined && cell.image === undefined
+    return (cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined && cell.image === undefined && cell.extra === undefined
 }
 
 function sparseCells(cells: (GridCell | undefined)[]): GridCell[] {
@@ -175,11 +177,18 @@ export class TableLayout {
             while (columnSpan < requestedColumns && cells[column + columnSpan] === undefined) columnSpan++
             if (columnSpan > 1 && budget !== undefined) assertRoom(budget, column + columnSpan)
 
-            const formulaValue = input.value instanceof FormulaValue ? input.value : undefined
-            const resolved = formulaValue === undefined ? input : this.unpackFormula(input, formulaValue, rowIndex)
+            let given = input
+            let note: ResolvedNote | undefined
+            if (input.value instanceof CommentValue) {
+                note = input.value.note
+                given = this.unpackComment(input, input.value, rowIndex)
+            }
+            const formulaValue = given.value instanceof FormulaValue ? given.value : undefined
+            const resolved = formulaValue === undefined ? given : this.unpackFormula(given, formulaValue, rowIndex)
             const cell = row.header ? this.headerCell(resolved, rowIndex, column, columnSpan) : this.bodyCell(resolved, rowIndex, column, formulaValue)
             if (formulaValue !== undefined) this.markFormula(cell, formulaValue, column)
             if (cell.formula !== undefined) this.placeFormula(cell, rowIndex, column)
+            if (note !== undefined) cell.extra = { ...cell.extra, comment: note }
             const placed = (input as ResolvedImageCell).resolvedImage
             if (placed !== undefined) {
                 cell.image = placed
@@ -272,6 +281,13 @@ export class TableLayout {
         for (const span of this.openRowspans.splice(0)) {
             this.mergeRowspan(span, lastRow)
         }
+    }
+
+    private unpackComment(input: CellInput, commented: CommentValue, rowIndex: number): CellInput {
+        const value = commented.value
+        if (!(value instanceof LinkValue)) return { ...input, value }
+        if (input.link !== undefined) throw new Error(`The cell in row ${rowIndex + 1} has a link value and a link. Use one of them.`)
+        return { ...input, value: value.text, link: value.url }
     }
 
     private unpackFormula(input: CellInput, formulaValue: FormulaValue, rowIndex: number): CellInput {

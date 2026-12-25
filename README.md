@@ -102,6 +102,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Cell types | Numbers, dates, true/false: declare them in the header, or give typed values | `string`, `number`, `boolean`, `Date`, `null` | Values are text by default. Dates before 1900-03-01 stay text. | [Numbers and dates](#numbers-and-dates) |
 | Styles from CSS | Yes | No | Background, color, font size and weight, alignment, borders, wrap. 65,490 different styles in each file. | [Styles](#styles) |
 | Rich text | `richText()`, or HTML with `richText: true` | The plain text | Bold, italic, underline, strikethrough, color, size, superscript and subscript. 1,024 runs in a cell. | [Rich text](#rich-text) |
+| Comments | `comment()`, or HTML with `data-comment` | No | The notes of Excel, with an author and a box size. 65,536 in each workbook. | [Comments](#comments) |
 | Merged cells | Yes, from `colspan` and `rowspan` | No | 1,048,576 in each sheet. A `rowspan` continues across batches. | [Merged cells](#merged-cells) |
 | Formulas | Yes, also array formulas | Yes, with `formulas: true` (`.xlsx`, SpreadsheetML) | 8,192 characters. The library does not calculate formulas. | [Read formulas](#read-formulas) |
 | Links | Yes (`HYPERLINK` formula) | The cell text | `http`, `https`, `mailto`, `ftp`, `file`, `#Sheet!A1`. 255 characters. | [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists) |
@@ -119,7 +120,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Outputs | A file, any `Writable` (HTTP response, S3), a `Buffer` | | | [Write a large table](#write-a-large-table) |
 | Limits for files from users | `maxCells` | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells`, `maxHtmlCells` (HTML input), `maxOutputBytes` (CSV and JSON) | The limits of text, cells and output have high defaults. Set low values on a server. | [Read files from users](#read-files-from-users) |
 
-Not supported: formula calculation, comments (planned, step 9), pivot tables, the browser. Of the conditional formats of Excel, only three types are supported. Also not supported: protection of the workbook structure, protected ranges and hidden formulas.
+Not supported: formula calculation, threaded comments, the read of comments, pivot tables, the browser. Of the conditional formats of Excel, only three types are supported. Also not supported: protection of the workbook structure, protected ranges and hidden formulas.
 
 ## Runtimes
 
@@ -499,6 +500,42 @@ Know these points:
 - **HTML open tags.** A cell can have 256 open format tags. The writer ignores the next ones.
 - **The reader gives the plain text** of such a cell.
 - **Not supported:** a font name, a line height, lists and links in a part of a text. A `{{key}}` cell of a template outside the area takes no rich text: the writer throws `TemplateError` with the code `UNSUPPORTED_FEATURE`.
+
+### Comments
+
+A comment is a note on a cell. Excel shows a red mark in the cell and shows the note when the pointer is on it. Use `comment(value, note)`.
+
+```ts
+import { createXlsxWriter, comment } from '@faber-eng/xlsx-tools'
+
+const writer = createXlsxWriter('review.xlsx')
+await writer.writeObjects([
+    { name: 'Ann', total: comment(42, { text: 'Check this value', author: 'Ann', width: 240, height: 120 }) }
+])
+await writer.writeChunk('<tr><td data-comment="Paid late">Bob</td><td>17</td></tr>')
+await writer.end()
+```
+
+The value can be a text, a number, a boolean, a date, `formula()`, `link()` or `richText()`. You can use `comment` in `writeRows`, `writeObjects` and `writeHeader`. The note is a text, a `richText` value, or an object with these settings:
+
+| Setting | HTML attribute | Value |
+|---|---|---|
+| `text` | `data-comment` | A string or a `richText` value. It is necessary. The HTML attribute takes plain text. |
+| `author` | `data-comment-author` | A name, 255 characters at most |
+| `width` | `data-comment-width` | The width of the box in CSS pixels, from 20 to 1,000. The default is 160. |
+| `height` | `data-comment-height` | The height of the box in CSS pixels, from 20 to 1,000. The default is 80. |
+| `visible` | none | `true` shows the note all the time. The default is `false`. |
+
+Know these points:
+
+- **An empty text makes no comment.**
+- **The call copies the note.** A later change of your object has no effect.
+- **On a merged area**, the comment is on the first cell.
+- **A run of `richText` without a format** has the default font of the workbook.
+- **A bad size** makes `comment()` throw an `Error`. From HTML, the writer uses the default size and tells the `logger` one time.
+- **The box moves with its cell** and keeps its size. In the last rows of a sheet it moves up. At the last columns it goes to the left of the cell.
+- **Limits.** A workbook has 65,536 comments and 67,108,864 characters of comment text at most. A sheet has 1,024 different authors at most. The writer keeps the first 32,767 characters of a text. See [Limits](#limits).
+- **Not supported:** threaded comments, a picture or a color of the box, comments on a chart, and comments in a template writer. The reader and the conversions do not read comments.
 
 ### Merged cells
 
@@ -1600,6 +1637,7 @@ The options and the exit codes are in [Command line options](#command-line-optio
 |---|---|---|---|
 | `createXlsxWriter` | Function | Makes a writer for one `.xlsx` file. It writes HTML, rows or objects in parts. | [createXlsxWriter](#createxlsxwriteroutput-options) |
 | `richText`, `RichTextRun`, `RichTextValue` | Function, type, type | Make a cell with parts of a text that have their own format. | [Rich text](#rich-text) |
+| `comment`, `CommentNote`, `CommentValue` | Function, type, type | Put a note on the value of a cell. | [Comments](#comments) |
 | `convert`, `convertToFile`, `convertToBuffer`, `convertStream` | Function | Write a small HTML table to a file or a `Buffer`. | [Functions for small tables](#functions-for-small-tables) |
 | `createStreamProcessor` | Function | The batch API of version 0.4. Old API. | [createStreamProcessor](#createstreamprocessoroutputpath-options) |
 | `html`, `escapeHtml`, `HtmlFragment` | Function, function, class | A template function that escapes values, a function that escapes one value, and the type of an `html` result. | [html and escapeHtml](#html-and-escapehtmlvalue) |
@@ -1731,7 +1769,7 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 
 | Field | Meaning |
 |---|---|
-| `value` | The value: `string`, `number`, `boolean`, `Date`, `null`, a `FormulaValue`, or a [`richText`](#rich-text) value. A `FormulaValue` writes a live formula with its saved result. Use it without `formula`. |
+| `value` | The value: `string`, `number`, `boolean`, `Date`, `null`, a `FormulaValue`, a [`richText`](#rich-text) value, or a [`comment`](#comments) value. A `FormulaValue` writes a live formula with its saved result. Use it without `formula`. |
 | `type` | The type of the value. In a header row, the type applies to the column. See [Numbers and dates](#numbers-and-dates). |
 | `colspan`, `rowspan` | The number of columns and rows to merge. See [Merged cells](#merged-cells). |
 | `style` | The style of the cell, for example `{ numberFormat: '#,##0.00' }`. See [Styles](#styles). `verticalAlign` must be `top`, `center` or `bottom`. Another value is an `Error`. `locked: false` unlocks the cell on a protected sheet. |
@@ -2088,6 +2126,8 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `Error` | More than 1,000 conditional formats on a sheet, or more than 1,048,576 characters in their formulas and texts. | Use fewer or shorter rules. |
 | | `WorkbookLimitError` (code `LIMIT`) | More than 10,000 conditional formats in a workbook. | Use fewer rules or sheets with rules. |
 | | `WorkbookLimitError` (code `LIMIT`) | An export with a password is larger than 2,097,152,000 bytes. | Write more than one file. |
+| | `WorkbookLimitError` (code `LIMIT`) | More than 65,536 comments or 67,108,864 characters of comment text in a workbook, or more than 1,024 different comment authors on a sheet. | Use fewer or shorter comments, or fewer authors. |
+| | `Error` | A bad value of `comment()`: an image or a comment, an unknown setting, or a bad type or size. | Change the value or the note. |
 | | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword` or `outputPassword`. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
@@ -2105,6 +2145,12 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Runs in a rich text cell | 1,024 | fixed | `richText` throws an `Error`. In HTML, the rest of the text has the format of the cell. |
 | Open format tags in an HTML rich text cell | 256 | fixed | The writer ignores the next tags. |
 | Font size of a run | 1 to 409 points | fixed | `richText` throws an `Error`. In HTML, the writer ignores the size. |
+| Comments in a workbook | 65,536 | fixed | `WorkbookLimitError` `LIMIT` |
+| Text of all comments in a workbook | 67,108,864 characters | fixed | `WorkbookLimitError` `LIMIT` |
+| Text of a comment | 32,767 characters | fixed | The writer keeps the first 32,767 characters. |
+| Name of a comment author | 255 characters | fixed | The writer keeps the first 255 characters. |
+| Different comment authors on a sheet | 1,024 | fixed | `WorkbookLimitError` `LIMIT` |
+| Width and height of a comment box | 20 to 1,000 pixels | `width`, `height` | `Error`. From HTML, the default size. |
 | Different cell styles in a file, with the unlocked styles of protected sheets | 65,490 | fixed | `Error` |
 | Password of a sheet (`protection.password`) | 1 to 255 UTF-16 units | fixed | `TypeError` |
 | Conditional formats on a sheet | 1,000 | fixed | `Error` |
@@ -2472,7 +2518,7 @@ The fills: `exceljs` used `duplicateRow` in chunks of 10,000 rows. `excelize` us
 
 - When writing, `exceljs` uses about the same time and CPU time as this library. The difference is in the memory: for 1,000,000 rows, this library uses 3 to 8 times less.
 - When reading, this library uses 4 to 6 times less CPU time than the `exceljs` streaming reader.
-- `exceljs` can do more than this library, for example cell comments and more types of conditional formatting.
+- `exceljs` can do more than this library, for example the read of cell comments and more types of conditional formatting.
 - This is one run on one setup. The data is simple. Your results can be different.
 
 ### How memory stays flat
@@ -2720,7 +2766,7 @@ Other agents can read the same file. It is a Markdown file.
 - [x] Step 9, third part: sheet protection
 - [x] Step 9, fourth part: conditional formats
 - [x] Step 9, fifth part: rich text in a cell
-- [ ] Step 9: comments
+- [x] Step 9, sixth part: comments on cells
 - [ ] Speed pass and API review
 - [ ] 1.0.0
 
@@ -2739,14 +2785,14 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9d["9. Done: rich text"] --> s9["9. Comments"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9d["9. Done: rich text"] --> s9["9. Done: comments"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c,s9d finished
-    class s9,sp,s10 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c,s9d,s9 finished
+    class sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2

@@ -33,6 +33,8 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/conditional-formats.ts` | The check and copy of the option `conditionalFormats`, and the `conditionalFormatting` element of each rule. `style-registry.ts` holds the `dxf` elements. |
 | `src/rich-text.ts` | `richText`, the runs of a rich text as numbers, and the XML of a rich text cell. |
 | `src/html-runs.ts` | The format tags of an HTML cell with the option `richText`, and the runs that they make. |
+| `src/comments.ts` | `comment`, the note of a cell, and the comments of one sheet: the text, the authors, the box anchor and the VML part. |
+| `src/spooled-text.ts` | A list of XML pieces that goes to a temporary file when it is large. Drawings and comments use it. With a password, the file is encrypted. |
 | `src/image-header.ts` | `ImageHeaderParser`: reads the type and size of a PNG, JPEG or GIF from its header, in chunks. Never decodes pixels. |
 | `src/image-types.ts` | Image option types, `ImageError` and its codes, the defaults of the limits. |
 | `src/image-store.ts` | `ImageStore`: streams each image to a temporary file, SHA-256 dedupe, the tables and the limits. |
@@ -156,6 +158,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 - `test/escaped-text.test.ts` tests text of the form `_xHHHH_` in each place that the library writes. `test/excel/make-escaped-fixtures.ts` and `check-escaped.ps1` compare the texts in Excel. They need Excel and do not run with `npm test`.
 - `test/conditional-formats.test.ts` tests conditional formats. `test/excel/make-conditional-fixtures.ts` and `check-conditional.ps1` check the rules and the colors in Excel. They need Excel and do not run with `npm test`.
 - `test/rich-text.test.ts` and `rich-text-memory.test.ts` test rich text. `test/excel/make-rich-text-fixtures.ts` and `check-rich-text.ps1` compare the font of each part in Excel. They need Excel and do not run with `npm test`.
+- `test/comments.test.ts` and `comments-memory.test.ts` test comments. `test/excel/make-comment-fixtures.ts` and `check-comments.ps1` check the text, the author and the box in Excel. They need Excel and do not run with `npm test`.
 - `test/zip-writer.test.ts` tests the zip writer: CRC-32 values, round trips with `src/zip-reader.ts` and `fflate` (a `devDependency`, used by many tests to unzip), UTF-8 names, empty entries, and the Zip64 records. `test/html-rows.test.ts` tests the HTML input of the writer.
 - `test/xml-rewriter.test.ts` tests the rewriter with many block sizes. `test/zip-raw.test.ts` tests the raw copy of zip entries and the zip checks of a template. `test/formula-insert-rows.test.ts` tests `insertRows` against an independent oracle and the corpus `test/formula-insert-rows-corpus.json`.
 - `test/template-fuzz.test.ts` mutates five template seeds (XML parts and the zip) and fills each mutant. `TEMPLATE_FUZZ_ITERATIONS` sets the count (default 2,000), `TEMPLATE_FUZZ_DUMP` the folder for a failing input.

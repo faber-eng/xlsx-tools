@@ -37,20 +37,29 @@ Small files, 0.31.0 against 0.29.1 (2026-12-25):
 - **Accepted exception.** The owner accepted approximately 11% on 2026-12-25, only for small `csv` exports. The base and the limit do not change. A new cost on top of it is not accepted. Later releases report this case against 0.29.1 and against 0.31.0.
 - The protection of the old file explains a part of the cost. The cause of the rest is not known. It is on the list of the speed pass.
 
-Small files, 0.32.0 and 0.33.0 (2026-12-26, one run of 99 rounds with all versions):
+Small files, 0.32.0 to 0.34.0 (2026-12-26, one run of 99 rounds with all versions):
 
 | Case | Version | Against 0.29.1 | Against 0.31.0 |
 |---|---|---|---|
 | `csv` | 0.31.0 | +6.6% (+4.3% to +9.0%) | |
 | `csv` | 0.32.0 | +5.1% (+3.1% to +7.2%) | -1.3% (-3.2% to +0.7%) |
 | `csv` | 0.33.0 | +5.7% (+3.3% to +8.2%) | -0.5% (-2.9% to +1.9%) |
+| `csv` | 0.34.0 | +5.6% (+3.1% to +8.3%) | -0.7% (-3.1% to +1.9%) |
 | `xlsx` | 0.31.0 | +5.6% (+3.9% to +7.2%) | |
 | `xlsx` | 0.32.0 | +5.0% (+3.3% to +6.9%) | -0.8% (-2.2% to +0.7%) |
 | `xlsx` | 0.33.0 | +5.7% (+3.8% to +7.5%) | +0.3% (-1.6% to +2.1%) |
+| `xlsx` | 0.34.0 | +6.1% (+4.1% to +8.2%) | +0.5% (-1.5% to +2.5%) |
 
 - **Small `xlsx` files have no accepted exception.** Their cost is in the published 0.31.0 and is above the limit. The report of 0.31.0 did not show it, because its 20 rounds could not see a cost of this size. It is on the list of the speed pass.
 - The cost probably came with the safe replacement in 0.30.0, as for `csv`: the system time is +37% for `xlsx` and +36% for `csv`. Not measured.
 - Compare each later version with 0.31.0 too, not only with the version before it. Small steps must not add up.
+
+Two things that the guard did not show (2026-12-26):
+
+- **The start of a process grows.** The guard subtracts the start (Node.js and the load of the library). Against 0.29.1 it is +2.1% in 0.32.0, +5.6% in 0.33.0 and +6.5% in 0.34.0. Each report now has this number. The start value of `xlsx` with 100,000 rows also has two groups. So each report has a second calculation with one start value for all versions.
+- **`.xls` to `.xlsx` with 60,000 rows lost a gain.** 0.31.0 was 4.1% below 0.29.1. 0.34.0 is +7.2% (+4.0% to +10.5%) against 0.31.0 and +2.9% (-0.1% to +5.9%) against 0.29.1. Cause not found.
+
+Both are on the list of the speed pass. The code that writes files with a password must load only at the first password, before 1.0.0.
 
 The shorter rule (2026-12-26): one measurement for each release, and no second run to find a cause. A published cost that does not grow does not hold a release. The rule is in `AGENTS.md`.
 

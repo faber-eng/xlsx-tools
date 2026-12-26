@@ -3,6 +3,7 @@ export type XlsxReadErrorCode =
     | 'BAD_ZIP'
     | 'BAD_XLS'
     | 'ENCRYPTED'
+    | 'WRONG_PASSWORD'
     | 'MISSING_PART'
     | 'BAD_XML'
     | 'BAD_VALUE'

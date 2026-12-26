@@ -35,7 +35,7 @@ export function odsView(block: Buffer): string {
 }
 
 function refuseEncrypted(): never {
-    throw new XlsxReadError('ENCRYPTED', 'The .ods file is encrypted. The reader does not open files with a password.')
+    throw new XlsxReadError('ENCRYPTED', 'The .ods file is encrypted. The reader cannot open it, with or without a password.')
 }
 
 /** The `content.xml` entry of an OpenDocument spreadsheet, or `undefined` when the zip file is not OpenDocument. Another OpenDocument type is an error. */

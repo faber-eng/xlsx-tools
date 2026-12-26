@@ -1,14 +1,22 @@
 # Builds the Excel fixtures for the .xls reader tests. It needs Excel (COM). CI does not run it: the files are committed.
 # Usage: powershell -File make-xls-fixtures.ps1
+# The files must hold no name of a person and no path of a user, so Excel saves them in a neutral folder first.
 
 $ErrorActionPreference = 'Stop'
 $directory = $PSScriptRoot
+$neutral = Join-Path $env:PUBLIC 'xlsx-tools-fixtures'
 $xlExcel8 = 56
 $xlOpenXMLWorkbook = 51
 
+function Save-File($workbook, $name, $format, $password) {
+    $workbook.RemoveDocumentInformation(99)
+    $saved = Join-Path $neutral $name
+    if ($password) { $workbook.SaveAs($saved, $format, $password) } else { $workbook.SaveAs($saved, $format) }
+}
+
 function Save-Both($workbook, $name) {
-    $workbook.SaveAs((Join-Path $directory "$name.xls"), $xlExcel8)
-    $workbook.SaveAs((Join-Path $directory "$name.xlsx"), $xlOpenXMLWorkbook)
+    Save-File $workbook "$name.xls" $xlExcel8
+    Save-File $workbook "$name.xlsx" $xlOpenXMLWorkbook
 }
 
 function Fill-Data($workbook) {
@@ -78,7 +86,10 @@ function Fill-Data($workbook) {
 $excel = New-Object -ComObject Excel.Application
 $excel.Visible = $false
 $excel.DisplayAlerts = $false
+$userName = $excel.UserName
+New-Item -ItemType Directory -Path $neutral | Out-Null
 try {
+    $excel.UserName = 'fixture'
     $workbook = $excel.Workbooks.Add()
     Fill-Data $workbook
     Save-Both $workbook 'excel'
@@ -98,10 +109,13 @@ try {
 
     $workbook = $excel.Workbooks.Add()
     $workbook.Worksheets.Item(1).Range('A1').Value2 = 'secret'
-    $workbook.SaveAs((Join-Path $directory 'excel-password.xls'), $xlExcel8, 'secret')
-    $workbook.SaveAs((Join-Path $directory 'excel-password.xlsx'), $xlOpenXMLWorkbook, 'secret')
+    Save-File $workbook 'excel-password.xls' $xlExcel8 'secret'
+    Save-File $workbook 'excel-password.xlsx' $xlOpenXMLWorkbook 'secret'
     $workbook.Close($false)
+    Copy-Item -Path (Join-Path $neutral '*') -Destination $directory -Force
 } finally {
+    $excel.UserName = $userName
     $excel.Quit()
+    Remove-Item -Recurse -Force $neutral
     [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
 }

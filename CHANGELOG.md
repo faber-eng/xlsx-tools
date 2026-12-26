@@ -9,6 +9,26 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.32.0 (2026-12-26)
+
+### Added
+
+- **Read files with a password.** The new option `password` opens encrypted `.xlsx` files (AES) and `.xls` files (RC4). `openWorkbook`, `readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `openTemplate` take it. In `xlsToXlsx`, the option has the name `sourcePassword`. Memory use stays flat, and the reader writes no decrypted byte to the disk. The output of a conversion or a template fill has no password. See "Read a file with a password" in the README.
+- The command line takes the password from `--password-file <file>` or from the variable `XLSX_TOOLS_PASSWORD`. It has no `--password` option, because other users of the computer can see the arguments of a process.
+- The error code `WRONG_PASSWORD`.
+
+### Changed
+
+- `XlsxReadError` has the new code `WRONG_PASSWORD`. If your code has a `switch` over all codes, add a case.
+- A file that has only a protected structure, and no password to open, caused `ENCRYPTED` before. It now opens.
+- The message of `ENCRYPTED` for `.xls` and `.xlsx` files now names the option `password`.
+- An option `password` in a function that writes a workbook, for example `csvToXlsx` or `createXlsxWriter`, causes a `TypeError`. The library ignored it before, so JavaScript code could get a file without protection and no error.
+- An `.xls` file with XOR obfuscation now causes `UNSUPPORTED` and not `ENCRYPTED`. Save it again in Excel.
+
+### Fixed
+
+- The open of a very large compound file now gives the event loop a turn. Timers and requests of a server do not wait until the open ends.
+
 ## 0.31.0 (2026-12-25)
 
 ### Added

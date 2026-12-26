@@ -1,4 +1,4 @@
-import { before, test } from 'node:test'
+import { after, before, test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { spawnSync } from 'child_process'
 import * as fs from 'fs'
@@ -13,8 +13,16 @@ function numberRows(count: number): string {
     return rows
 }
 
+const madeFolders: string[] = []
+
+after(() => {
+    for (const folder of madeFolders) fs.rmSync(folder, { recursive: true, force: true })
+})
+
 function temporaryDirectory(): string {
-    return fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-toarray-'))
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-toarray-'))
+    madeFolders.push(folder)
+    return folder
 }
 
 function temporaryReadFiles(): string[] {

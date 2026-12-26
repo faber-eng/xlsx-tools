@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -11,8 +11,16 @@ import { buildXlsx, sharedStringsXml, sheetXml } from './support/build-xlsx'
 
 const fixtures = path.join(__dirname, 'fixtures', 'read')
 
+const madeFolders: string[] = []
+
+after(() => {
+    for (const folder of madeFolders) fs.rmSync(folder, { recursive: true, force: true })
+})
+
 function temporaryPath(name: string): string {
-    return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-read-test-')), name)
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-read-test-'))
+    madeFolders.push(folder)
+    return path.join(folder, name)
 }
 
 async function collect(source: Parameters<typeof readRows>[0], options: Parameters<typeof readRows>[1] = {}) {

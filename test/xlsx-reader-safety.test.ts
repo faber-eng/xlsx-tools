@@ -1,4 +1,4 @@
-import { before, test } from 'node:test'
+import { after, before, test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { spawnSync } from 'child_process'
 import * as fs from 'fs'
@@ -9,8 +9,16 @@ import { createXlsxWriter, openWorkbook, readRows, XlsxReadError } from '../inde
 import { buildXlsx, patchCentralEntry, sharedStringsXml, sheetXml } from './support/build-xlsx'
 import { isBun } from './support/runtime'
 
+const madeFolders: string[] = []
+
+after(() => {
+    for (const folder of madeFolders) fs.rmSync(folder, { recursive: true, force: true })
+})
+
 function temporaryPath(name: string): string {
-    return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-safety-read-')), name)
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-safety-read-'))
+    madeFolders.push(folder)
+    return path.join(folder, name)
 }
 
 async function failure(source: Parameters<typeof readRows>[0], options: Parameters<typeof readRows>[1] = {}): Promise<XlsxReadError> {

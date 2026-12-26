@@ -1,3 +1,4 @@
+import { damagedEncryption } from './password-rules'
 import { RandomAccess, READ_BLOCK_BYTES, ShortReadError } from './random-access'
 import { XlsxReadError } from './xlsx-read-error'
 import { StreamRegistry } from './zip-reader'
@@ -9,6 +10,7 @@ export const CFB_MINI_STREAM_CUTOFF = 4096
 export const CFB_RESIDENT_FAT_BYTES = 8 * 1024 * 1024
 
 const CFB_HEADER_DIFAT_ENTRIES = 109
+const SECTORS_PER_TURN = 65536
 const DIRECTORY_ENTRY_BYTES = 128
 const MINI_SECTOR_BYTES = 64
 const MAXREGSECT = 0xfffffffa
@@ -24,6 +26,8 @@ const NAME_BOOK = 2
 const NAME_ENCRYPTED_PACKAGE = 3
 const NAME_ENCRYPTION_INFO = 4
 
+const NO_WORKBOOK: CfbStream = { name: 'Workbook', size: 0, startSector: ENDOFCHAIN, mini: false }
+
 export interface ReadBudget {
     readonly limit: number
     remaining: number
@@ -34,6 +38,89 @@ export interface CfbStream {
     readonly size: number
     readonly startSector: number
     readonly mini: boolean
+}
+
+/** The two streams of a file that [MS-OFFCRYPTO] encrypted. */
+export interface EncryptionStreams {
+    readonly info: CfbStream
+    readonly encryptedPackage: CfbStream
+}
+
+/** Random access to one stream. It does not need the FAT. `readInto` throws `ShortReadError` when the file is shorter. */
+export interface StreamBytes {
+    readonly size: number
+    readInto(target: Buffer, length: number, offset: number): Promise<void>
+}
+
+class MiniStreamBytes implements StreamBytes {
+    readonly size: number
+
+    constructor(private readonly data: Buffer) {
+        this.size = data.length
+    }
+
+    async readInto(target: Buffer, length: number, offset: number): Promise<void> {
+        this.data.copy(target, 0, offset, offset + length)
+    }
+}
+
+/** The sectors of a stream as runs: 8 bytes for each run. */
+class SectorRuns implements StreamBytes {
+    constructor(
+        private readonly access: RandomAccess,
+        private readonly sectorSize: number,
+        readonly size: number,
+        private readonly indexes: Uint32Array,
+        private readonly sectors: Uint32Array
+    ) {}
+
+    async readInto(target: Buffer, length: number, offset: number): Promise<void> {
+        let run = 0
+        for (let low = 0, high = this.indexes.length - 1; low <= high;) {
+            const middle = (low + high) >> 1
+            if (this.indexes[middle] * this.sectorSize <= offset) {
+                run = middle
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        for (let filled = 0; filled < length; run++) {
+            const start = this.indexes[run] * this.sectorSize
+            const end = run + 1 < this.indexes.length ? this.indexes[run + 1] * this.sectorSize : this.size
+            const at = offset + filled
+            const take = Math.min(length - filled, end - at)
+            await this.access.readInto(target.subarray(filled, filled + take), take, (this.sectors[run] + 1) * this.sectorSize + at - start)
+            filled += take
+        }
+    }
+}
+
+/** For a file with so many runs that one number for each sector is smaller. */
+class SectorList implements StreamBytes {
+    constructor(
+        private readonly access: RandomAccess,
+        private readonly sectorSize: number,
+        readonly size: number,
+        private readonly sectors: Uint32Array
+    ) {}
+
+    async readInto(target: Buffer, length: number, offset: number): Promise<void> {
+        for (let filled = 0; filled < length;) {
+            const at = offset + filled
+            let index = Math.floor(at / this.sectorSize)
+            const first = this.sectors[index]
+            const intra = at - index * this.sectorSize
+            let available = this.sectorSize - intra
+            while (available < length - filled && this.sectors[index + 1] === this.sectors[index] + 1) {
+                index++
+                available += this.sectorSize
+            }
+            const take = Math.min(length - filled, available)
+            await this.access.readInto(target.subarray(filled, filled + take), take, (first + 1) * this.sectorSize + intra)
+            filled += take
+        }
+    }
 }
 
 function badXls(message: string): XlsxReadError {
@@ -134,7 +221,7 @@ class DirectoryTable {
 }
 
 /**
- * Random access to the streams of a compound file (the container of an .xls file). It keeps the
+ * Random access to the streams of a compound file (the container of an .xls file and of an encrypted .xlsx file). It keeps the
  * header, the list of FAT sectors (4 bytes each, 65,536 at most) and the FAT (8 MiB at most, else one sector).
  * It never loads a stream. It holds the sector list of the Workbook stream (4 bytes for each sector of the stream, so the file size divided by 128 at most).
  */
@@ -154,7 +241,9 @@ export class CompoundFile {
         private readonly miniFatCount: number,
         private readonly rootStart: number,
         private readonly rootSize: number,
-        readonly workbook: CfbStream
+        readonly workbook: CfbStream,
+        /** Set for an encrypted package. `workbook` is then an empty stream. */
+        readonly encryption: EncryptionStreams | undefined
     ) {}
 
     static async open(access: RandomAccess, residentFatBytes = CFB_RESIDENT_FAT_BYTES): Promise<CompoundFile> {
@@ -186,7 +275,7 @@ export class CompoundFile {
 
         const fatSectors = await CompoundFile.readFatSectorList(access, header, sectorSize, sectorCount, fatCount, difatStart, difatCount)
         const probe = new CompoundFile(access, sectorSize, sectorCount, fatSectors, miniFatStart, miniFatCount, 0, 0,
-            { name: 'Workbook', size: 0, startSector: ENDOFCHAIN, mini: false })
+            NO_WORKBOOK, undefined)
         await probe.loadResidentFat(residentFatBytes)
         return probe.scanDirectory(directoryStart, version)
     }
@@ -255,7 +344,8 @@ export class CompoundFile {
         if (table.children[0] !== NOSTREAM) stack.push(table.children[0])
         let workbook = -1
         let book = -1
-        let encrypted = false
+        let info = -1
+        let encryptedPackage = -1
         while (stack.length > 0) {
             const id = stack.pop() as number
             if (id >= table.count) throw badXls(`The compound file directory refers to entry ${id}, which does not exist.`)
@@ -263,25 +353,91 @@ export class CompoundFile {
             const kind = table.kinds[id]
             if (kind === NAME_WORKBOOK && workbook === -1) workbook = id
             else if (kind === NAME_BOOK && book === -1) book = id
-            else if (kind === NAME_ENCRYPTED_PACKAGE || kind === NAME_ENCRYPTION_INFO) encrypted = true
+            else if (kind === NAME_ENCRYPTION_INFO && info === -1) info = id
+            else if (kind === NAME_ENCRYPTED_PACKAGE && encryptedPackage === -1) encryptedPackage = id
             if (table.lefts[id] !== NOSTREAM) stack.push(table.lefts[id])
             if (table.rights[id] !== NOSTREAM) stack.push(table.rights[id])
         }
-        if (workbook === -1) {
-            if (encrypted) throw new XlsxReadError('ENCRYPTED', 'The file is an encrypted .xlsx file. The reader does not open files with a password.')
+        const streamOf = (id: number, name: string): CfbStream => {
+            const size = table.sizes[id]
+            if (size > limit) throw badXls(`The stream ${name} declares ${size} bytes, more than the file can hold.`)
+            return { name, size, startSector: table.starts[id], mini: size < CFB_MINI_STREAM_CUTOFF }
+        }
+        let stream = NO_WORKBOOK
+        let encryption: EncryptionStreams | undefined
+        if (workbook !== -1) {
+            stream = streamOf(workbook, 'Workbook')
+        } else if (info !== -1 && encryptedPackage !== -1) {
+            encryption = { info: streamOf(info, 'EncryptionInfo'), encryptedPackage: streamOf(encryptedPackage, 'EncryptedPackage') }
+        } else {
+            if (info !== -1 || encryptedPackage !== -1) throw damagedEncryption()
             if (book !== -1) {
                 throw new XlsxReadError('UNSUPPORTED',
                     'The file is an Excel 5.0 or 95 workbook (BIFF5). The reader opens only Excel 97-2003 .xls files (BIFF8). Open the file in Excel and save it as .xlsx.')
             }
             throw new XlsxReadError('MISSING_PART', 'The compound file has no Workbook stream. It is not an .xls file.')
         }
-        const size = table.sizes[workbook]
-        if (size > limit) throw badXls(`The stream Workbook declares ${size} bytes, more than the file can hold.`)
-        const stream: CfbStream = { name: 'Workbook', size, startSector: table.starts[workbook], mini: size < CFB_MINI_STREAM_CUTOFF }
         const opened = new CompoundFile(this.access, this.sectorSize, this.sectorCount, this.fatSectors,
-            this.miniFatStart, this.miniFatCount, table.starts[0], rootSize, stream)
+            this.miniFatStart, this.miniFatCount, table.starts[0], rootSize, stream, encryption)
         opened.fatTable = this.fatTable
         return opened
+    }
+
+    /**
+     * Gives access to one stream that stays valid after `releaseTables`. A stream in the mini stream is copied to memory,
+     * 4,095 bytes at most.
+     */
+    async streamBytes(stream: CfbStream): Promise<StreamBytes> {
+        if (stream.mini) return new MiniStreamBytes(await this.cachedMini(stream))
+        const count = Math.ceil(stream.size / this.sectorSize)
+        const visited = new Uint8Array((this.sectorCount + 7) >> 3)
+        let indexes: Uint32Array = new Uint32Array(16)
+        let firsts: Uint32Array = new Uint32Array(16)
+        let runs = 0
+        let list: Uint32Array | undefined
+        let sector = stream.startSector
+        let previous = -2
+        for (let index = 0; index < count; index++) {
+            if (sector >= this.sectorCount) throw sectorError(sector)
+            markVisited(visited, sector, stream.name)
+            if (list !== undefined) {
+                list[index] = sector
+            } else if (sector !== previous + 1) {
+                if ((runs + 1) * 2 > count) {
+                    list = new Uint32Array(count)
+                    for (let run = 0; run < runs; run++) {
+                        const end = run + 1 < runs ? indexes[run + 1] : index
+                        for (let at = indexes[run]; at < end; at++) list[at] = firsts[run] + at - indexes[run]
+                    }
+                    list[index] = sector
+                } else {
+                    if (runs === indexes.length) {
+                        indexes = doubled(indexes)
+                        firsts = doubled(firsts)
+                    }
+                    indexes[runs] = index
+                    firsts[runs++] = sector
+                }
+            }
+            previous = sector
+            if (this.fatTable !== undefined && index % SECTORS_PER_TURN === SECTORS_PER_TURN - 1) await nextTurn()
+            const following = await this.next(sector)
+            if (index + 1 < count) {
+                if (following === ENDOFCHAIN) throw shortError(stream)
+                sector = following
+            }
+        }
+        if (list !== undefined) return new SectorList(this.access, this.sectorSize, stream.size, list)
+        return new SectorRuns(this.access, this.sectorSize, stream.size, indexes.slice(0, runs), firsts.slice(0, runs))
+    }
+
+    /** Frees the FAT and the cached streams. Call it when no more `chunks` or `streamBytes` calls follow. */
+    releaseTables(): void {
+        this.fatTable = undefined
+        this.fatCache = undefined
+        this.fatCacheIndex = -1
+        this.sectorLists.clear()
+        this.miniData.clear()
     }
 
     /**
@@ -396,6 +552,7 @@ export class CompoundFile {
             if (sector >= this.sectorCount) throw sectorError(sector)
             markVisited(visited, sector, chain)
             sectors[index] = sector
+            if (this.fatTable !== undefined && index % SECTORS_PER_TURN === SECTORS_PER_TURN - 1) await nextTurn()
             const following = await this.next(sector)
             if (index + 1 < count) {
                 if (following === ENDOFCHAIN) {
@@ -450,6 +607,17 @@ export class CompoundFile {
         }
         return data
     }
+}
+
+/** With the FAT in memory, a long chain walk runs in microtasks only and starves timers and I/O. */
+function nextTurn(): Promise<void> {
+    return new Promise(resolve => setImmediate(resolve))
+}
+
+function doubled(values: Uint32Array): Uint32Array {
+    const larger = new Uint32Array(values.length * 2)
+    larger.set(values)
+    return larger
 }
 
 function shortChainError(chain: string): XlsxReadError {

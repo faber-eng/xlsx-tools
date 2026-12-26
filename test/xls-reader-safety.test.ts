@@ -77,17 +77,17 @@ function damagedCase(name: string, file: Buffer, code: string, message: RegExp, 
 const base = xls(numberRows(600))
 const baseStream = buildWorkbookStream({ sheets: [{ name: 'Data', records: numberRows(600) }] })
 
-damagedCase('an .xls file with FILEPASS fails with ENCRYPTED', xls([cell.number(0, 0, 1)], { filepass: true }), 'ENCRYPTED', /The \.xls file is encrypted/)
+damagedCase('a damaged FILEPASS record fails with BAD_XLS', xls([cell.number(0, 0, 1)], { filePass: Buffer.alloc(54) }), 'BAD_XLS', /FILEPASS record/)
 
-test('an encrypted .xlsx file fails with ENCRYPTED and says .xlsx', async () => {
-    const image = buildCfb([{ name: 'EncryptionInfo', data: Buffer.alloc(100) }, { name: 'EncryptedPackage', data: Buffer.alloc(5000) }])
-    const error = await failure(image)
-    assert.equal(error.code, 'ENCRYPTED')
-    assert.match(error.message, /encrypted \.xlsx file/)
-    assert.equal((await failure(path.join(fixtures, 'excel-password.xlsx'))).code, 'ENCRYPTED')
+damagedCase('XOR obfuscation fails with UNSUPPORTED', xls([cell.number(0, 0, 1)], { filePass: Buffer.alloc(6) }), 'UNSUPPORTED', /XOR obfuscation.*Save the file again in Excel/)
+
+test('an encrypted file without a password fails with ENCRYPTED', async () => {
+    const encrypted = await failure(path.join(fixtures, 'excel-password.xlsx'))
+    assert.equal(encrypted.code, 'ENCRYPTED')
+    assert.match(encrypted.message, /Give it with the option "password"/)
     const real = await failure(path.join(fixtures, 'excel-password.xls'))
     assert.equal(real.code, 'ENCRYPTED')
-    assert.match(real.message, /\.xls file is encrypted/)
+    assert.match(real.message, /Give it with the option "password"/)
 })
 
 damagedCase('a compound file without a Workbook stream fails with MISSING_PART',

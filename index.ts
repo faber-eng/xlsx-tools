@@ -3,6 +3,7 @@ import { BufferSink } from './src/byte-sink'
 import { mentionLeftover, openFileOutput } from './src/file-output'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'
 import { HtmlInput } from './src/html-template'
+import { refuseOutputPassword } from './src/password-rules'
 import { Budget, budgetOf, cellLimitError } from './src/limits'
 import { WorkbookLimitError } from './src/workbook-limits'
 import { CellStyle } from './src/style-registry'
@@ -177,6 +178,7 @@ export default class XlsxTools {
      * Without `outputPath`, the function returns a buffer that contains the file.
      */
     static async convert(html: HtmlInput, outputPath?: string, options: HtmlConvertOptions = {}): Promise<string | Buffer> {
+        refuseOutputPassword(options)
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         try {
             return await writeTable(readTableRows(html), outputPath, options, budget)
@@ -204,6 +206,7 @@ export default class XlsxTools {
      * The full HTML string stays in memory. For large exports, use `createXlsxWriter`.
      */
     static async convertStream(html: HtmlInput, outputPath?: string, options: StreamOptions = {}): Promise<string | Buffer> {
+        refuseOutputPassword(options)
         const chunkSize = chunkSizeOf(options)
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         let chunkNumber = 0
@@ -228,6 +231,7 @@ export default class XlsxTools {
      * For an async API with backpressure, use `createXlsxWriter`.
      */
     static createStreamProcessor(outputPath?: string, options: StreamOptions = {}): TableStreamProcessor {
+        refuseOutputPassword(options)
         const chunkSize = chunkSizeOf(options)
         const log = options.logger ?? (() => {})
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')

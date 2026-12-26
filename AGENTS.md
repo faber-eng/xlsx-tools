@@ -52,6 +52,12 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 | `src/workbook-source.ts` | `openSource` (makes the temporary file for a `Readable`), `detectSource` and `detectFormat`. Finds the format and the text encoding from the first 64 KiB. |
 | `src/random-access.ts` | `RandomAccess` with one file handle (`FileRandomAccess`) or a buffer (`BufferRandomAccess`). |
 | `src/cfb-reader.ts` | `CompoundFile`: the header, the FAT, the directory and the stream chunks of an `.xls` container. Every table has a limit. |
+| `src/encryption-info.ts` | The parser of the `EncryptionInfo` stream of an encrypted `.xlsx` file (agile and standard), with all limits. |
+| `src/password-rules.ts` | The check of a password and its errors. Each program loads this file. The code that decrypts a package loads at the first file with a password (`encrypted-source.ts`). |
+| `src/office-password.ts` | The key derivation in slices and the decrypt of the segments of an encrypted `.xlsx` package. |
+| `src/encrypted-source.ts` | `EncryptedSource`: the plain bytes of an encrypted package. It checks the HMAC at the open and the hash of each block before it decrypts it. |
+| `src/xls-encryption.ts` | The `FILEPASS` record of an `.xls` file, the keys of RC4 and RC4 CryptoAPI, and the check of the password. |
+| `src/xls-decryptor.ts` | RC4 and `XlsDecryptor`, which decrypts the Workbook stream between the compound file and the record reader. |
 | `src/biff-records.ts` | The BIFF record reader, the string assembler for CONTINUE records, `decodeRk`. |
 | `src/xls-globals.ts` | The `.xls` workbook globals: sheet list, date system, shared strings, styles. |
 | `src/xls-sheet-rows.ts` | Turns `.xls` cell records into rows with a sort window of 1,024 rows. |
@@ -131,6 +137,7 @@ CI (`.github/workflows/ci.yml`) runs on each pull request and each push to `main
 - `test/support/build-xls.ts` builds `.xls` files (BIFF8 records and a compound file writer) for the tests. `test/fixtures/read/make-xls-fixtures.ps1` makes the Excel fixtures. It needs Excel. The repository has the files `excel*.xls`, `excel*.xlsx` and `sheetjs.xls`.
 - `test/support/build-xlsx.ts` builds small `.xlsx` files for the tests of the reader. `test/fixtures/read/` has files from openpyxl, exceljs and SheetJS, and files that a script made by hand (prefixes, stored entries, Zip64, data descriptors).
 - `test/xlsx-reader-safety.test.ts` has the bad input tests and the 48 MB memory tests of the reader. `test/xls-reader-safety.test.ts` does the same for `.xls`. `test/xls-parity.test.ts` compares `.xls` with `.xlsx` files that Excel saved.
+- `test/encryption-info.test.ts`, `office-password.test.ts` and `encryption-fuzz.test.ts` test the parsers and the keys of encrypted `.xlsx` files. `encrypted-read.test.ts` and `encrypted-memory.test.ts` test the reader. `xls-encrypted-read.test.ts` tests `.xls` files with a password, and `xls-encryption-fuzz.test.ts` mutates them with a fixed seed (`XLS_ENCRYPTION_FUZZ_ITERATIONS`, default 2,000). `password-cli.test.ts` tests the password of the command line. `test/support/build-encrypted.ts` and `build-encrypted-xls.ts` encrypt from the specification and do not call the code under test.
 - `test/column-widths.test.ts` tests the width rules (wide characters, line breaks, number formats, font size, `colspan`) and the options `autoWidth` and `maxColumnWidth`. `test/width-sample-memory.test.ts` tests the memory of the width sample.
 - `test/convert-csv-encoding.test.ts` tests the CSV encodings, the byte order mark rule and the split of a multi-byte character between two blocks.
 - `test/legacy-decoders.test.ts` tests the decoders with `test/fixtures/encodings/vectors.json` (made by `make-vectors.js` with Bun), random splits, the output limit and, on Bun only, an oracle against `TextDecoder`.

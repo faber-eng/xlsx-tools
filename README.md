@@ -23,8 +23,8 @@ Write, read and convert Excel files in Node.js and Bun, with flat memory. The re
 
 | Format | File names | Read | Write | Convert from | Convert to | Notes |
 |---|---|---|---|---|---|---|
-| Excel workbook (Office Open XML) | `.xlsx` | Yes | Yes | To CSV, JSON, NDJSON | From CSV, JSON, NDJSON, `.xls`, `.ods`, HTML, SpreadsheetML, tab text | A file with a password causes `ENCRYPTED`. |
-| Excel 97-2003 (BIFF8) | `.xls` | Yes | No | To CSV, JSON, NDJSON, `.xlsx` | No | 65,536 rows and 256 columns in each sheet. Excel 5.0, 95 and 2.x to 4.x files cause `UNSUPPORTED`. |
+| Excel workbook (Office Open XML) | `.xlsx` | Yes | Yes | To CSV, JSON, NDJSON | From CSV, JSON, NDJSON, `.xls`, `.ods`, HTML, SpreadsheetML, tab text | The reader opens a file with a password. The writer does not set one. |
+| Excel 97-2003 (BIFF8) | `.xls` | Yes | No | To CSV, JSON, NDJSON, `.xlsx` | No | 65,536 rows and 256 columns in each sheet. The reader opens a file with an RC4 password. Excel 5.0, 95 and 2.x to 4.x files cause `UNSUPPORTED`. |
 | OpenDocument spreadsheet (LibreOffice) | `.ods`, `.ots` | Yes | No | To CSV, JSON, NDJSON, `.xlsx` | No | Results of formulas only. A file with a password causes `ENCRYPTED`. |
 | HTML table | `.html`, `.htm`, or `.xls` | Yes. One sheet for each `<table>`. | The input of the writer | To CSV, JSON, NDJSON, `.xlsx` | No | The writer takes HTML rows as input. It does not write an HTML file. |
 | SpreadsheetML 2003 (Excel "XML Spreadsheet 2003") | `.xml` or `.xls` | Yes | No | To CSV, JSON, NDJSON, `.xlsx` | No | Formula text with `formulas: true`. |
@@ -35,7 +35,7 @@ Write, read and convert Excel files in Node.js and Bun, with flat memory. The re
 
 **The reader finds the format from the first bytes, not from the file name.** A file with the wrong extension works. This is the reason that bank and SAP `.xls` files work. See [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text) for the detection order.
 
-Not supported: `.xlsb`, `.fods`, Excel 5.0/95 and older `.xls` files, the write of `.xls`, `.ods`, HTML or XML files, and files with a password.
+Not supported: `.xlsb`, `.fods`, Excel 5.0/95 and older `.xls` files, and the write of `.xls`, `.ods`, HTML or XML files. Also not supported: the write of a file with a password, `.ods` files with a password, and XOR obfuscation in old `.xls` files. See [Read a file with a password](#read-a-file-with-a-password).
 
 ### Text encodings
 
@@ -855,7 +855,7 @@ A template with a part that is not well formed XML fails with `BAD_XML` when you
 - Excel 4.0 macro sheets, dialog sheets and web extensions (task panes)
 - each relationship with `TargetMode="External"`, for example a linked picture or the external data of a chart. A hyperlink to a web page or a file is the only external relationship that the library allows. The one other exception is a picture link with a `cid:` target (a leftover of a pasted email): it cannot reach the network or a file. The picture does not show, as in the template.
 
-The library compares the relationship types without regard to the letter case. Such a file can read other files or call other computers when a person opens the output. Pass `allowActiveContent: true` to `openTemplate` when you trust the template. The library then copies these parts as they are. The template can also fail with an `XlsxReadError`, for example for a file with a password or a file that is not an `.xlsx` file.
+The library compares the relationship types without regard to the letter case. Such a file can read other files or call other computers when a person opens the output. Pass `allowActiveContent: true` to `openTemplate` when you trust the template. The library then copies these parts as they are. The template can also fail with an `XlsxReadError`, for example for a file that is not an `.xlsx` file. A template with a password opens with the option `password`.
 
 A row with `header: true` throws an error. The header is in the template.
 
@@ -926,7 +926,7 @@ interface ReadStream<T> extends AsyncGenerator<T, void, undefined> {
 
 A `ReadStream` is an async generator. `for await`, `next()` and `[Symbol.asyncIterator]()` work as before. `workbook.rows()` and `workbook.objects()` also give a `ReadStream`.
 
-`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
+`source` is a file path, a `Buffer`, a `Uint8Array` or a Node.js `Readable`. For a `Readable`, the reader copies the stream to a temporary file in `os.tmpdir()` and reads that file. It removes the file when the loop ends, when you `break`, and when an error occurs. The temporary file uses disk, not memory. For a file with a password, the copy holds the encrypted bytes. The reader writes no decrypted byte to the disk. An `.xls` file needs this copy, because its tables can be at the end of the file. Use a file path or a `Buffer` when you can.
 
 The reader finds the format from the first bytes of the file, not from its name. A file with the wrong extension works. `workbook.format` is `'xlsx'`, `'xls'`, `'ods'`, `'html'`, `'spreadsheetml'` or `'tsv'`. `'xls'` means Excel 97-2003 (BIFF8). See [Read an .xls file](#read-an-xls-file), [Read an .ods file](#read-an-ods-file) and [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text).
 
@@ -995,11 +995,48 @@ The reader opens Excel 97-2003 files (BIFF8). These rules apply:
 
 - **Format.** An `.xls` sheet has a fixed size. A cell past the last column causes `BAD_XLS`. See [Limits](#limits).
 - **Not supported.** Excel 5.0 and 95 files (BIFF5), and Excel 2.x to 4.x files, cause `UNSUPPORTED`. Open the file in Excel and save it as `.xlsx`.
-- **Passwords.** An `.xls` file with a password, and an `.xlsx` file with a password, cause `ENCRYPTED`. The reader does not decrypt files.
+- **Passwords.** The reader opens a file with an RC4 password. See [Read a file with a password](#read-a-file-with-a-password).
 - **HTML, XML and text with an `.xls` name.** Some programs save an HTML table, a SpreadsheetML 2003 file or tab-separated text with an `.xls` name. The reader opens them. See [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text).
 - **Sheets.** `sheets` lists worksheets, chart sheets and macro sheets in tab order, as for the same workbook in `.xlsx`. The `type` of a chart sheet is `'chartsheet'`, and of a macro sheet `'other'`. `rows()` of a chart sheet or a macro sheet causes `UNSUPPORTED`. A VBA module is not a sheet and is not listed.
 - **Row order.** Excel writes the cells of a row together. Other programs can write them in another order. The reader sorts a window of rows. See [Limits](#limits). A cell for a row that the reader already gave causes `UNSUPPORTED`. Open the file in Excel and save it again. Then the reader can read it.
 - **Not read.** Formula text, styles, merged cells, rich text runs, phonetic text, charts and macros.
+
+#### Read a file with a password
+
+The reader opens `.xlsx` and `.xls` files that have a password to open. Give the password with the option `password`.
+
+```ts
+const workbook = await openWorkbook('salary.xlsx', { password: 'secret' })
+try {
+    for await (const row of workbook.rows()) console.log(row.values)
+} finally {
+    await workbook.close()
+}
+```
+
+`readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `openTemplate` take the same option. In `xlsToXlsx`, the option has the name `sourcePassword`, because that function also writes a workbook. There, `password` causes a `TypeError`. On the command line, see [Command line](#command-line).
+
+**The output has no password.** `xlsToXlsx`, the conversions and a filled template write a file without a password, also when the input has one. The library cannot set a password on an output in this version. An option `password` in a function that writes a workbook causes a `TypeError`, so that nobody gets a file without protection by mistake.
+
+| File | What the reader opens |
+|---|---|
+| `.xlsx`, Excel 2010 and later | AES with a key of 128, 192 or 256 bits and SHA-1, SHA-256, SHA-384 or SHA-512 (agile encryption) |
+| `.xlsx`, Excel 2007 | AES with a key of 128, 192 or 256 bits and SHA-1 (standard encryption) |
+| `.xls`, Excel 97-2003 | RC4 and RC4 CryptoAPI, with a key of 40 to 128 bits |
+
+- **The password.** It has 1 to 255 UTF-16 units. Another value causes a `TypeError`, before the reader opens the source. The library does not normalize the text: an `é` as one character and an `é` as two characters are different passwords.
+- **Errors.** A file with a password and no option causes `ENCRYPTED`. A wrong password causes `WRONG_PASSWORD`. A file without a password opens too, and the reader then ignores the option.
+- **The password `VelvetSweatshop`.** Excel encrypts some files that have no password to open with this password, for example an `.xls` workbook with a protected structure. The reader tries it, so such a file opens without the option.
+- **What the reader does not open.** An `.ods` file with a password causes `ENCRYPTED`. An encrypted `.xlsx` file that holds an `.ods` file, and an `.xls` file with XOR obfuscation, cause `UNSUPPORTED`. For XOR, save the file again in Excel.
+- **Key rounds.** An `.xlsx` file says how many rounds its key needs. Excel writes 100,000, which take about 0.1 s of one CPU in Node.js. The limit is 1,000,000. The event loop gets a turn after each 4,096 rounds. A server that opens files from users must limit the number of files that it opens at the same time.
+- **Disk.** The reader decrypts the blocks that it reads, in memory. It writes no decrypted byte to the disk. An `.xlsx` file from a `Readable` goes to a temporary file that holds the encrypted bytes, as each stream source does.
+
+These are the limits of the protection:
+
+- **The password does not prove who made the file.** A person who can replace the file needs no password: a file without encryption opens, and so does a file with the password `VelvetSweatshop`.
+- **Only agile encryption has a check of the content.** For such a file, the reader checks the whole file before the first row, and each block again before it decrypts it. A change of the file then causes `BAD_ZIP`. Standard encryption and RC4 have no check of the content. So a change of the file during the read can give other rows, as for a file without a password.
+- **RC4 is weak, above all with a key of 40 bits.** A person who has the file can find its content.
+- **The password stays in your memory.** The library cannot overwrite a JavaScript string. The library drops its reference and clears its own buffers.
 
 #### Read an .ods file
 
@@ -1193,7 +1230,7 @@ The bytes that already went to a stream stay there. The reader of the stream mus
 await xlsxToJson(upload, response, { ...limits, maxOutputBytes: 1024 * 1024 * 1024, rows: 'arrays' })
 ```
 
-- A `Readable` goes to a temporary file in `os.tmpdir()`. The copy uses disk, not memory. `maxSourceBytes` stops the copy with `LIMIT`. The reader removes the file.
+- A `Readable` goes to a temporary file in `os.tmpdir()`. The copy uses disk, not memory. For a file with a password, the copy holds the encrypted bytes. `maxSourceBytes` stops the copy with `LIMIT`. The reader removes the file.
 - The reader options stop a zip bomb, a file that repeats one long string in many cells, and a file that makes many cell slots. See [Read options](#read-options) for each one.
 - The text limit and the cell limit count all `rows()` calls of one open workbook. A program that reads one large workbook many times can reach a default.
 - `maxTextChars` counts each text one time for each cell. It does not count the keys that JSON output repeats in each object. `maxOutputBytes` stops that.
@@ -1273,6 +1310,7 @@ await csvToXlsx('orders-kr.csv', 'orders.xlsx', { encoding: 'euc-kr' })
 - An error value such as `#DIV/0!` becomes text.
 - A row that is missing in the source stays missing. The row numbers do not change. The new file has no XML for a missing row or an empty cell, so its size follows the number of cells in the source.
 - A date before 1900-03-01, and a time without a date, become text such as `1899-12-30 12:00:00`. The writer cannot store them as a date.
+- The option `sourcePassword` opens a source that has a password. **The new file has no password.**
 - The new sheet has the name of the source sheet, unless you set `sheetName`. A sheet of an HTML file is `Table1`, `Table2` and so on. A sheet name that `.xlsx` cannot hold causes `BAD_XLS` (for `.xls`) or `BAD_XML` (for SpreadsheetML). Set `sheetName` to fix it.
 - The first row is the header row. It is bold and frozen. Set `header: false` to turn this off.
 - `sheetOverflow: 'newSheet'` works as in `csvToXlsx`. An `.xls` sheet has 65,536 rows, so a sheet is full only when you set a smaller `maxRows`.
@@ -1296,6 +1334,18 @@ xlsx-tools sheets orders.xlsx
 - `convert <input> <output>` takes the formats from the extensions: `.xlsx`, `.xls`, `.ods`, `.ots`, `.htm`, `.html`, `.xml`, `.csv`, `.tsv` (the delimiter is a tab), `.json`, `.ndjson` and `.jsonl`. The tool does not take `.txt`, because it is not clear: use `--from xls` for a tab-separated `.txt` file. `-` is standard input or output. Then you must set `--from` or `--to`. You can convert a workbook file (`.xlsx`, `.xls`, `.ods`, HTML, SpreadsheetML or tab-separated text) to CSV or JSON, CSV or JSON to `.xlsx`, and a workbook file to `.xlsx`. The tool finds the format of a workbook file from its first bytes, so `--from xlsx` also works for an `.xls` file. The tool does not write `.xls`, `.ods`, HTML or XML files. CSV to JSON is not supported: convert to `.xlsx` first.
 - `sheets <input>` prints one line for each sheet: the index, the name, the state and the type, separated by tabs.
 - `--help` and `--version`.
+
+For a file with a password, `convert` and `sheets` take the password from a file or from a variable:
+
+```sh
+xlsx-tools convert salary.xlsx salary.csv --password-file password.txt
+XLSX_TOOLS_PASSWORD="$(cat password.txt)" xlsx-tools sheets salary.xlsx
+```
+
+- `--password-file <file>` takes the first line of a UTF-8 file. The file has 4,096 bytes at most.
+- The variable `XLSX_TOOLS_PASSWORD` applies when there is no `--password-file`.
+- There is no `--password` option, because other users of the computer can see the arguments of a process.
+- **The output of `convert` has no password in this version,** also when the input has one.
 
 The options and the exit codes are in [Command line options](#command-line-options).
 
@@ -1565,6 +1615,7 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `sheet` | all sheets | Only this sheet can hold an area. A `{{key}}` cell on another sheet is a single value. |
 | `area` | the `{{key}}` row | `{ table: 'Sales' }` or `{ sheet: 'Data', cell: 'A5' }`. With this option, the one area has this place, and every other `{{key}}` cell is a single value. |
 | `allowActiveContent` | `false` | Copy external links, OLE objects, form controls, data connections, macro sheets, web extensions and external relationships (other than hyperlinks) as they are. Without it, a template with such a part fails with `ACTIVE_CONTENT`. |
+| `password` | none | The password of an encrypted `.xlsx` template. The files that you fill have no password. See [Read a file with a password](#read-a-file-with-a-password). |
 
 `openTemplate` reads and checks everything that it can before an output exists. A bad template fails here, and no output file exists. When the areas depend on the option `values` of `createWriter`, the library cannot check the rows of the areas yet. It checks them at the first write, and the error comes from `writeRows`, `writeObjects`, `writeChunk` or `end`. `maxSourceBytes` and `maxUncompressedBytes` must be finite numbers of 0 or more. Another value is a `TypeError`.
 
@@ -1610,6 +1661,7 @@ If a call fails, the writer aborts, and an existing output file does not change.
 | `dateTimeZone` | `'local'` | `'local'` or `'utc'`. The same meaning as in the writer, so write and read give the same `Date`. |
 | `blankRows` | `false` | With `true`, rows that are not in the file come as empty rows, so `row.number` has no gaps. |
 | `types` | `true` | HTML tables and tab-separated text have no cell types. With `true`, the reader gives numbers, `TRUE` and `FALSE`, and ISO dates, and it uses the Excel hints. With `false`, each cell is text. Other formats ignore it. See [the typing rules](#typing-of-html-and-tab-separated-cells). |
+| `password` | none | The password of an encrypted `.xlsx` or `.xls` file, 1 to 255 UTF-16 units. See [Read a file with a password](#read-a-file-with-a-password). |
 | `maxSharedStringBytes` | 268,435,456 | The limit for the shared string table. Give it to `readRows`, `readObjects` or `workbook.rows()`. `openWorkbook` does not use it. See [Limits](#limits). |
 | `maxSourceBytes` | no limit | The limit for the size of the source in bytes. A `Readable` goes to a temporary file, and the copy stops at the limit with an `XlsxReadError` with the code `LIMIT`. The reader removes the temporary file. A file path and a `Buffer` above the limit also cause `LIMIT`. Set it on a server that reads files from users. |
 | `maxTextChars` | 1,073,741,824 | The limit for the total text that the workbook gives out, in UTF-16 code units (the `length` of the strings). The reader adds the length of each text cell, from a shared string or from inline text, each time a row gives it out. It counts across all `rows()` calls of one open workbook. A shared string that many cells use counts for each cell. Past the limit, the reader throws `XlsxReadError` with the code `LIMIT` and a message that names `maxTextChars`. It stops a small file that repeats one long string in many cells. `Infinity` sets no limit. Set a lower value on a server that reads files from users. |
@@ -1688,13 +1740,14 @@ Options: all writer options (but not `detectNumbers` and `maxHtmlCells`) and the
 
 #### xlsToXlsx options
 
-It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars` and `maxCells`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
+It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars` and `maxCells`. The option `sourcePassword` is the password of the source, 1 to 255 UTF-16 units. The new file has no password, and an option `password` causes a `TypeError`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
 
 ### Command line options
 
 | Option | Meaning |
 |---|---|
 | `--from <format>`, `--to <format>` | `xlsx`, `xls`, `ods`, `html`, `xml`, `spreadsheetml`, `csv`, `tsv`, `json` or `ndjson`. They replace the extension. `xls`, `ods`, `html`, `xml` and `spreadsheetml` all mean a workbook file, and they are for input only. `--to html` and `--to xml` cause a usage error. |
+| `--password-file <file>` | The first line of the file is the password of an `.xlsx` or `.xls` input. The variable `XLSX_TOOLS_PASSWORD` does the same. A conversion from CSV or JSON does not take this option. |
 | `--sheet <name or index>` | The sheet to read. A value of only digits is the name of a sheet that has this name, and an index when there is none. For `.xlsx` output from CSV or JSON, it is the name of the sheet. For `.xls` to `.xlsx`, it is the sheet to read, and the new sheet has the same name. |
 | `--delimiter <character>` | Also `tab`, `comma`, `semicolon`, `pipe`, and `auto` for CSV input. |
 | `--bom`, `--eol <lf\|crlf>`, `--escape-formulas` | CSV output. |
@@ -1726,14 +1779,17 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Read** (`XlsxReadError`) | | | |
 | | `NOT_ZIP` | The file is not a workbook. The message names the formats that the reader opens. | Check the file. |
 | | `BAD_ZIP` | The CRC-32 of a part that the reader reads to the end does not match. If your loop stops early, the reader does not check the rest of the part. | Get the file again. |
+| | `BAD_ZIP` | An encrypted `.xlsx` file is damaged, or a program changed it after the encryption. | Get the file again. |
 | | `BAD_ZIP` | `openTemplate` finds a zip entry name that is not valid UTF-8. The normal reader does not refuse it. | Save the file again in Excel. |
 | | `BAD_XLS` | A damaged compound file or a damaged BIFF record. A chain loop, a sector outside the file, and a size that the file cannot hold cause `BAD_XLS` or `LIMIT`. A record that is too long or cut short causes `BAD_XLS`. A damaged `.xls` file never causes a hang or a crash. | Get the file again. |
-| | `ENCRYPTED` | An `.xls`, `.xlsx` or `.ods` file with a password. The reader does not decrypt files. | Remove the password in Excel or LibreOffice. |
+| | `ENCRYPTED` | An `.xls` or `.xlsx` file with a password, and no option `password`. | Give the password with the option `password`. In `xlsToXlsx`, use `sourcePassword`. |
+| | `ENCRYPTED` | An `.ods` file with a password, or an encrypted zip entry. The reader cannot open it, with or without a password. | Remove the password in Excel or LibreOffice. |
+| | `WRONG_PASSWORD` | The password is wrong. | Give the right password. |
 | | `MISSING_PART` | A part that the format needs is not in the file. | Check the file. |
 | | `BAD_XML` | A bad XML or HTML file, a DOCTYPE, an entity declaration, a lone surrogate reference, or a NUL character in SpreadsheetML. Also a file that ends inside a comment, a declaration, a raw text element (`<script>`, `<style>`, `<textarea>`, `<title>`, `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>` or `<noscript>`), a `<plaintext>` element or a quoted attribute value. The HTML input of the writer fails in the same cases. | Check the file. |
 | | `BAD_VALUE` | A value that the format does not allow. Examples: a shared formula without a master before it, a bad `ref`, a bad array range. | Check the file. |
 | | `LIMIT` | A reader limit, or `maxOutputBytes` of `xlsxToCsv` and `xlsxToJson`. The message names the option and the value. See [Limits](#limits). | Set the limit higher, or reject the file. |
-| | `UNSUPPORTED` | The file is a flat `.fods` file, an OpenOffice.org 1.x file or an OpenDocument file that is not a spreadsheet. The file is an XML file that is not SpreadsheetML. The file is only the workbook part (`xl/workbook.xml`) of an `.xlsx` file. The file is an HTML page with no table. The file is the main page of an Excel web page with frames. The file has UTF-32 text, or an encoding that the reader does not read. The message lists the encodings that the reader reads. The file has comma-separated text. The file is Excel 5.0 or 95 (BIFF5), or Excel 2.x to 4.x. `rows()` of a chart sheet or a macro sheet. A cell for a row that the reader already gave from an `.xls` file. | Open the file in Excel and save it as `.xlsx`. For CSV, use `csvToXlsx`. |
+| | `UNSUPPORTED` | The file is a flat `.fods` file, an OpenOffice.org 1.x file or an OpenDocument file that is not a spreadsheet. The file is an XML file that is not SpreadsheetML. The file is only the workbook part (`xl/workbook.xml`) of an `.xlsx` file. The file is an HTML page with no table. The file is the main page of an Excel web page with frames. The file has UTF-32 text, or an encoding that the reader does not read. The message lists the encodings that the reader reads. The file has comma-separated text. The file is Excel 5.0 or 95 (BIFF5), or Excel 2.x to 4.x. `rows()` of a chart sheet or a macro sheet. A cell for a row that the reader already gave from an `.xls` file. An encryption that the reader does not read, for example XOR obfuscation. An encrypted `.xlsx` file that holds an `.ods` file. | Open the file in Excel and save it as `.xlsx`. For CSV, use `csvToXlsx`. |
 | | `UNKNOWN_SHEET` | The sheet name or index does not exist. The message lists the names. | Use a name from `sheets`. |
 | | `CLOSED` | You used the workbook after `close()`. | Open the workbook again. |
 | `TypeError` | | The reader option `encoding` is not a label that the reader knows (`encoding must be a supported text encoding label`). The reader throws it before it opens the file. | Use a label of the [Text encodings](#text-encodings) table. |
@@ -1774,6 +1830,9 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
 | | `WorkbookLimitError` (code `LIMIT`) | More cells than `maxCells`, in `csvToXlsx` or `jsonToXlsx`, or more cells than `maxHtmlCells` from HTML input. | Set the limit higher, or reject the input. |
 | | `TypeError` | `maxTextChars`, `maxCells`, `maxHtmlCells` or `maxOutputBytes` is not a number of 0 or more. | Give a number, or `Infinity`. |
+| | `TypeError` | The option `password` or `sourcePassword` is not a string of 1 to 255 UTF-16 units. | Give a valid password. |
+| | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword`. |
+| | `TypeError` | A function that writes a workbook got the option `password`. This version cannot set a password on a file. | Remove the option. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
 The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage error).
@@ -1827,6 +1886,10 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Cell slots given out | 500,000,000 | `maxCells` | `LIMIT` |
 | Rows that `toArray()` collects | 100,000 | `maxRows` of `toArray` (1 to 1,048,576) | `LIMIT`, and the reader closes the source |
 | Shared strings | 256 MiB | `maxSharedStringBytes` | `LIMIT` |
+| Password | 1 to 255 UTF-16 units | fixed | `TypeError` |
+| Key rounds of an encrypted `.xlsx` file | 1,000,000 | fixed | `LIMIT` |
+| `EncryptionInfo` stream of an encrypted `.xlsx` file | 65,536 bytes | fixed | `LIMIT` |
+| Key encryptors of an encrypted `.xlsx` file | 16 | fixed | `LIMIT` |
 | Cell styles, number formats | 1,000,000, 65,536 | fixed | `LIMIT` |
 | Sheets, relationships | 4,096, 8,192 | fixed | `LIMIT` |
 | Sheet name, relationship attribute | 1,024 characters, 4,096 characters | fixed | `LIMIT` |
@@ -2235,6 +2298,18 @@ The reader walks each chain of the compound file one time: the directory, the Wo
 
 The memory test reads 262,144 rows (4 sheets of 65,536 rows) with a 48 MB heap limit, with a fast and with a slow loop. With text in the cells, the heap after a garbage collection stays at 7.2 MB from the first sample to the last. With 65,536 shared strings it stays at 9.9 MB.
 
+#### Memory of the reader for files with a password
+
+The reader decrypts the blocks that it reads. These parts come on top of the memory for the same file without a password.
+
+| What | Size |
+|---|---|
+| `.xlsx`: the `EncryptionInfo` stream, only while the file opens | 64 KiB at most |
+| `.xlsx`: block buffers | 2 × 64 KiB for each open reader |
+| `.xlsx` with agile encryption: the table of hashes | 16 bytes for each 64 KiB of the file, 512 KiB for 2 GiB |
+| `.xlsx`: the list of the sectors | small for a file from Excel. For a file with sectors in a random order, 4 bytes for each sector: 16 MiB for 2 GiB |
+| `.xls`: the key state and one copy of a block | 64 KiB and less than 1 KiB for each open `rows()` call |
+
 #### Memory of the reader for .ods files
 
 The reader never loads `content.xml`. It keeps these parts.
@@ -2372,7 +2447,8 @@ Other agents can read the same file. It is a Markdown file.
 ### Next
 
 - [x] Step 8: read `.ods` files
-- [ ] Step 9: protection, passwords, comments, conditional formats and rich text
+- [x] Step 9, first part: read files with a password
+- [ ] Step 9: protection, write with a password, comments, conditional formats and rich text
 - [ ] Speed pass and API review
 - [ ] 1.0.0
 
@@ -2391,14 +2467,14 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9["9. Protection, passwords,<br/>comments, conditional<br/>formats, rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read files<br/>with a password"] --> s9["9. Protection, write<br/>passwords, comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7 finished
-    class s8,s9,sp,s10 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a finished
+    class s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2

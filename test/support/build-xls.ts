@@ -251,7 +251,8 @@ export interface XlsSpec {
     xfFormats?: number[]
     formatsAfterXf?: boolean
     date1904?: boolean
-    filepass?: boolean
+    /** The body of a FILEPASS record. The builder does not encrypt. */
+    filePass?: Buffer
     biffVersion?: number
     extraGlobals?: Buffer[]
 }
@@ -277,7 +278,7 @@ function xfRecord(format: number): Buffer {
 
 function globalsRecords(spec: XlsSpec, offsets: number[]): Buffer[] {
     const records: Buffer[] = [bofRecord(0x0005, spec.biffVersion ?? 0x0600)]
-    if (spec.filepass) records.push(biffRecord(0x002f, Buffer.alloc(54)))
+    if (spec.filePass !== undefined) records.push(biffRecord(0x002f, spec.filePass))
     const codepage = Buffer.alloc(2)
     codepage.writeUInt16LE(0x04b0, 0)
     records.push(biffRecord(0x0042, codepage))

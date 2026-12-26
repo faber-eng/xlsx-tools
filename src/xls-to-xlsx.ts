@@ -1,5 +1,6 @@
 import { Writable } from 'stream'
 import { mentionLeftover } from './file-output'
+import { checkPassword, passwordNeededError } from './password-rules'
 import { CellValue, dateToSerial } from './cell-values'
 import { assertDestination } from './text-output'
 import { CellInput, EXCEL_MAX_COLUMNS, PACKED_ROW, PackedRowInput, RowInput } from './table-layout'
@@ -12,7 +13,12 @@ import { XlsxReadError } from './xlsx-read-error'
 import { XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
 import { BATCH_CELLS, BATCH_CHARS, assertSheetName } from './workbook-writer'
 
-export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells'>, Omit<ReadOptions, 'blankRows'>, OpenWorkbookOptions {
+export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells'>, Omit<ReadOptions, 'blankRows' | 'password'>, Omit<OpenWorkbookOptions, 'password'> {
+    /**
+     * The password of an encrypted .xlsx or .xls source, 1 to 255 UTF-16 units. A source without encryption opens too, and the function then ignores the password.
+     * The new file has no password.
+     */
+    sourcePassword?: string
     /** The sheet to read: its name or its zero-based index. The default is the first sheet. */
     sheet?: string | number
     /** The first row is the header row. It is bold and it stays on the screen when you scroll, unless you set `freezeRows`. The default is true. */
@@ -22,6 +28,17 @@ export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers
 }
 
 const ROWS_PER_BATCH = 256
+
+function assertPasswordOptions(options: XlsToXlsxOptions): void {
+    if ((options as { password?: unknown }).password !== undefined) {
+        throw new TypeError('xlsToXlsx has no option "password". Use "sourcePassword" for the password of the source. The new file has no password.')
+    }
+    if (options.sourcePassword !== undefined) checkPassword(options.sourcePassword, 'sourcePassword')
+}
+
+function namedOption(error: unknown): unknown {
+    return error instanceof XlsxReadError && error.message === passwordNeededError().message ? passwordNeededError('sourcePassword') : error
+}
 
 function writableValue(value: CellValue, timeZone: 'local' | 'utc'): CellValue {
     return value instanceof Date && dateToSerial(value, timeZone) === undefined ? dateText(value, timeZone) : value
@@ -66,10 +83,12 @@ function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: 
  * A formula gives its saved result. An error value such as `#DIV/0!` becomes text. A row that is missing in the source stays missing, so the row numbers
  * do not change. The new file has no XML for a missing row or for an empty cell, so its size follows the number of cells in the source. A date before 1900-03-01, and a time without a date, become text, because the writer cannot store them as a date.
  * The name of the new sheet is the name of the source sheet, unless you set `sheetName`.
+ * The option `sourcePassword` opens an encrypted source. The new file has no password.
  * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
  * @param destination A file path or a `Writable`.
  */
 export async function xlsToXlsx(source: XlsxSource, destination: string | Writable, options: XlsToXlsxOptions = {}): Promise<XlsxWriteResult> {
+    assertPasswordOptions(options)
     assertDestination(destination)
     assertOtherFile(source, destination)
     const overflow = assertSheetOverflow(options.sheetOverflow)
@@ -77,7 +96,8 @@ export async function xlsToXlsx(source: XlsxSource, destination: string | Writab
     const timeZone = options.dateTimeZone ?? 'local'
     const writerOptions: XlsxWriterOptions = { ...options, detectNumbers: false, freezeRows: options.freezeRows ?? (hasHeader ? 1 : undefined) }
     const target = new XlsxTarget(destination, writerOptions, overflow)
-    const workbook = await openWorkbook(source, options).catch(async error => {
+    const workbook = await openWorkbook(source, { ...options, password: options.sourcePassword }).catch(async cause => {
+        const error = namedOption(cause)
         await target.abort(error as Error).catch(cleanUpError => mentionLeftover(error, cleanUpError))
         throw error
     })

@@ -1,6 +1,6 @@
 import { compileFormula } from './formula-references'
 import { CompoundFile } from './cfb-reader'
-import { BufferRandomAccess, FileRandomAccess } from './random-access'
+import { openAccess } from './xls-reader'
 import { DateStyleFlags } from './read-styles'
 import { TemplateError } from './template-error'
 import {
@@ -13,7 +13,7 @@ import {
 } from './template-plan'
 import { RawTemplateCell, SheetScanResult, WorksheetScan, describeCell } from './template-sheet-scan'
 import { parseRangeText } from './template-refs'
-import { BufferByteSource, FileByteSource, StreamRegistry, ZipArchive } from './zip-reader'
+import { BufferByteSource, ByteSource, FileByteSource, StreamRegistry, ZipArchive } from './zip-reader'
 import { ENCODING_SNIFF_BYTES, OpenedSource, detectSource } from './workbook-source'
 import {
     Relationship, RelationshipsHandler, WorkbookHandler, directoryOf, relationshipsPartOf, resolveTarget
@@ -38,6 +38,12 @@ export interface OpenTemplateOptions {
     area?: TemplateAreaOption
     /** Copy external links, OLE objects, form controls and data connections as they are. The default is `false`: the template is refused with `ACTIVE_CONTENT`. */
     allowActiveContent?: boolean
+    /**
+     * The password of an encrypted template, 1 to 255 UTF-16 units. A template without encryption opens too, and the library then ignores the password.
+     * The password does not prove who made the file: a person who can replace the file can put a file without encryption in its place.
+     * The files that you fill from the template are not encrypted.
+     */
+    password?: string
 }
 
 const MAIN_TYPE_SUFFIX = 'spreadsheetml.sheet.main+xml'
@@ -88,18 +94,25 @@ function listNames(names: string[]): string {
     return names.length > MAX_LISTED_NAMES ? `${shown} and ${names.length - MAX_LISTED_NAMES} more` : shown
 }
 
-async function checkFormat(opened: OpenedSource): Promise<void> {
+function notTemplate(format: string): XlsxReadError {
+    return new XlsxReadError('UNSUPPORTED', `The file is not an .xlsx or .xltx file (it looks like ${format}). A template must be an .xlsx or .xltx file. Open the file in Excel and save it as .xlsx.`)
+}
+
+/** The zip bytes of a template. An encrypted template gives a source that holds a handle and keys, so the caller closes it. */
+async function templateByteSource(opened: OpenedSource, password: string | undefined): Promise<ByteSource> {
     const detected = detectSource(await opened.head(ENCODING_SNIFF_BYTES))
-    if (detected.format === 'xlsx') return
-    if (detected.format === 'xls') {
-        const access = opened.buffer !== undefined ? new BufferRandomAccess(opened.buffer) : await FileRandomAccess.open(opened.path as string, opened.size)
-        try {
-            await CompoundFile.open(access)
-        } finally {
-            await access.close()
-        }
+    if (detected.format === 'xlsx') return opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
+    if (detected.format !== 'xls') throw notTemplate(detected.format)
+    const access = await openAccess(opened)
+    try {
+        const file = await CompoundFile.open(access)
+        if (file.encryption === undefined) throw notTemplate(detected.format)
+        const encrypted = await import('./encrypted-source')
+        return await encrypted.EncryptedSource.open(access, file, password)
+    } catch (error) {
+        await access.close()
+        throw error
     }
-    throw new XlsxReadError('UNSUPPORTED', `The file is not an .xlsx or .xltx file (it looks like ${detected.format}). A template must be an .xlsx or .xltx file. Open the file in Excel and save it as .xlsx.`)
 }
 
 async function scanWorksheet(archive: ZipArchive, registry: StreamRegistry, part: string, scan: WorksheetScan): Promise<SheetScanResult> {
@@ -296,8 +309,16 @@ function keyMap(cells: TemplateRowCell[], tableColumns: string[] | undefined, fi
 
 /** Reads the package and finds every `{{key}}` cell. It does not need the values, so one template can make many different fills. */
 export async function buildTemplateBase(opened: OpenedSource, options: OpenTemplateOptions, registry: StreamRegistry): Promise<TemplateBase> {
-    await checkFormat(opened)
-    const byteSource = opened.buffer !== undefined ? new BufferByteSource(opened.buffer) : await FileByteSource.open(opened.path as string)
+    const byteSource = await templateByteSource(opened, options.password)
+    try {
+        return await readTemplate(byteSource, options, registry)
+    } catch (error) {
+        await byteSource.close?.()
+        throw error
+    }
+}
+
+async function readTemplate(byteSource: ByteSource, options: OpenTemplateOptions, registry: StreamRegistry): Promise<TemplateBase> {
     const archive = await ZipArchive.open(byteSource)
     await archive.validateForRawCopy()
     const maxUncompressed = options.maxUncompressedBytes ?? DEFAULT_MAX_UNCOMPRESSED_BYTES

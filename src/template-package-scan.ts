@@ -3,6 +3,7 @@ import { StrictUtf8Decoder } from './strict-utf8'
 import { MAX_ROW } from './formula-references'
 import { appendText, ownText } from './own-text'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS } from './read-styles'
+import type { RunFont } from './rich-text'
 import { decodeEscapes, isBuiltinDateFormat, isDateFormatCode } from './read-values'
 import { MAX_NAME_FORMULA_CHARS, MAX_PLACEHOLDER_STRINGS, MAX_RAW_XF_CHARS, MAX_TEMPLATE_CELLXFS, PLACEHOLDER_PATTERN, RawXf } from './template-plan'
 import { TemplateError } from './template-error'
@@ -148,10 +149,51 @@ export class PlaceholderScan implements XmlHandler {
     }
 }
 
+const MAX_TEMPLATE_FONTS = 4096
+const MAX_FONT_VALUE_CHARS = 64
+const COLOR_ATTRIBUTES: ReadonlySet<string> = new Set(['auto', 'indexed', 'rgb', 'theme', 'tint'])
+
+function fontValue(value: string): string {
+    return ownText(value.slice(0, MAX_FONT_VALUE_CHARS))
+}
+
+function isOnValue(value: string | undefined): boolean {
+    return value !== '0' && value !== 'false' && value !== 'off'
+}
+
+/** Reads one child of a `<font>`, for the runs of rich text in an area cell. */
+function readFontElement(font: RunFont, name: string, attributes: XmlAttributes): void {
+    const value = attributes.get('val')
+    switch (name) {
+        case 'b': font.bold = isOnValue(value); break
+        case 'i': font.italic = isOnValue(value); break
+        case 'strike': font.strike = isOnValue(value); break
+        case 'u': if (value !== 'none') font.underline = value === undefined ? '' : ` val="${escapeAttribute(fontValue(value))}"`; break
+        case 'vertAlign': if (value !== undefined && value !== 'baseline') font.verticalAlign = fontValue(value); break
+        case 'sz': if (value !== undefined) font.size = fontValue(value); break
+        case 'name': if (value !== undefined) font.name = fontValue(value); break
+        case 'family':
+        case 'charset':
+        case 'scheme':
+            if (value !== undefined && font.rest.length < 3) font.rest.push([ownText(name), fontValue(value)])
+            break
+        case 'color': {
+            let color = ''
+            for (let index = 0; index < attributes.count; index++) {
+                if (COLOR_ATTRIBUTES.has(attributes.names[index])) color += ` ${attributes.names[index]}="${escapeAttribute(fontValue(attributes.values[index]))}"`
+            }
+            if (color !== '') font.color = ownText(color)
+        }
+    }
+}
+
 export class StylesScan implements XmlHandler {
     wantsText = false
     readonly dates = new DateStyleFlags()
     readonly rawXf = new Map<number, RawXf>()
+    readonly fonts: RunFont[] = []
+    private inFonts = false
+    private font: RunFont | undefined
     maxNumberFormatId = 163
     hasNumberFormats = false
     cellXfCount = 0
@@ -172,6 +214,13 @@ export class StylesScan implements XmlHandler {
             const id = Number(attributes.get('numFmtId'))
             this.customFormats.set(id, isDateFormatCode(attributes.get('formatCode') ?? ''))
             if (id > this.maxNumberFormatId) this.maxNumberFormatId = id
+        } else if (name === 'fonts') {
+            this.inFonts = true
+        } else if (this.inFonts && name === 'font') {
+            this.font = this.fonts.length < MAX_TEMPLATE_FONTS ? { bold: false, italic: false, strike: false, size: '11', name: 'Calibri', rest: [] } : undefined
+            if (this.font !== undefined) this.fonts.push(this.font)
+        } else if (this.inFonts && this.font !== undefined) {
+            readFontElement(this.font, name, attributes)
         } else if (name === 'cellXfs') {
             this.inCellXfs = true
         } else if (this.inCellXfs && name === 'xf') {
@@ -204,6 +253,8 @@ export class StylesScan implements XmlHandler {
     close(name: string): void {
         if (name === 'numFmts') this.inFormats = false
         else if (name === 'cellXfs') this.inCellXfs = false
+        else if (name === 'fonts') this.inFonts = false
+        else if (name === 'font') this.font = undefined
     }
 }
 

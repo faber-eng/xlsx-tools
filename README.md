@@ -101,6 +101,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Streaming with flat memory | Yes | Yes | 1,000,000 rows, 1 CPU: write 12.0 s and 123 MB, read 11.6 s and 154 MB (Node.js 26). The tests write and read 1,000,000 rows with a 48 MB JavaScript heap. | [Performance](#performance) |
 | Cell types | Numbers, dates, true/false: declare them in the header, or give typed values | `string`, `number`, `boolean`, `Date`, `null` | Values are text by default. Dates before 1900-03-01 stay text. | [Numbers and dates](#numbers-and-dates) |
 | Styles from CSS | Yes | No | Background, color, font size and weight, alignment, borders, wrap. 65,490 different styles in each file. | [Styles](#styles) |
+| Rich text | `richText()`, or HTML with `richText: true` | The plain text | Bold, italic, underline, strikethrough, color, size, superscript and subscript. 1,024 runs in a cell. | [Rich text](#rich-text) |
 | Merged cells | Yes, from `colspan` and `rowspan` | No | 1,048,576 in each sheet. A `rowspan` continues across batches. | [Merged cells](#merged-cells) |
 | Formulas | Yes, also array formulas | Yes, with `formulas: true` (`.xlsx`, SpreadsheetML) | 8,192 characters. The library does not calculate formulas. | [Read formulas](#read-formulas) |
 | Links | Yes (`HYPERLINK` formula) | The cell text | `http`, `https`, `mailto`, `ftp`, `file`, `#Sheet!A1`. 255 characters. | [Formulas, links and dropdown lists](#formulas-links-and-dropdown-lists) |
@@ -118,7 +119,7 @@ See [Read a file in another encoding](#read-a-file-in-another-encoding) and [Fro
 | Outputs | A file, any `Writable` (HTTP response, S3), a `Buffer` | | | [Write a large table](#write-a-large-table) |
 | Limits for files from users | `maxCells` | `maxSourceBytes`, `maxUncompressedBytes`, `maxTextChars`, `maxCells`, `maxHtmlCells` (HTML input), `maxOutputBytes` (CSV and JSON) | The limits of text, cells and output have high defaults. Set low values on a server. | [Read files from users](#read-files-from-users) |
 
-Not supported: formula calculation, rich text, comments (planned, step 9), pivot tables, the browser. Of the conditional formats of Excel, only three types are supported. Also not supported: protection of the workbook structure, protected ranges and hidden formulas.
+Not supported: formula calculation, comments (planned, step 9), pivot tables, the browser. Of the conditional formats of Excel, only three types are supported. Also not supported: protection of the workbook structure, protected ranges and hidden formulas.
 
 ## Runtimes
 
@@ -451,6 +452,53 @@ A cell without a style gets the default style. The default style has these value
 The library stores each different style one time. Many cells with the same style do not make the file larger.
 
 Do not make a new color for each row. A file has a limit of different styles. See [Limits](#limits).
+
+### Rich text
+
+A cell can have parts of a text with their own format. For objects, use `richText`. It takes a list of runs.
+
+```ts
+import { createXlsxWriter, richText } from '@faber-eng/xlsx-tools'
+
+const writer = createXlsxWriter('notice.xlsx', { richText: true })
+await writer.writeObjects([
+    { note: richText([{ text: 'Pay before ' }, { text: 'Friday', bold: true, color: '#c00000' }]) }
+])
+await writer.writeChunk('<tr><td>H<sub>2</sub>O is <b>cold</b></td></tr>')
+await writer.end()
+```
+
+You can use `richText` in `writeRows`, `writeObjects`, `writeHeader` and the cells of a template area. The option is not necessary for it.
+
+For HTML, set the option `richText: true`. It is `false` by default, and then the tags change nothing. `createXlsxWriter`, the `convert` functions, `createStreamProcessor` and `createWriter` of a template take it.
+
+| HTML tag | Format |
+|---|---|
+| `<b>`, `<strong>` | Bold |
+| `<i>`, `<em>` | Italic |
+| `<u>`, `<ins>` | Underline |
+| `<s>`, `<strike>`, `<del>` | Strikethrough |
+| `<sub>`, `<sup>` | Subscript, superscript |
+| `<span>` | No format of its own. Use it with `style`. |
+
+Each of these tags takes a `style` with `color`, `font-weight`, `font-style`, `text-decoration` and `font-size`. The colors are the colors of [Styles](#styles). `text-decoration: none` removes the underline and the strikethrough of an outer tag.
+
+| Setting of a run | Value |
+|---|---|
+| `text` | The text. It is necessary. |
+| `bold`, `italic`, `underline`, `strike` | `true` or `false`. `false` removes the format of the cell style. |
+| `color` | A hex color |
+| `fontSize` | 1 to 409 points |
+| `verticalAlign` | `'superscript'` or `'subscript'` |
+
+Know these points:
+
+- **The cell style applies to each part.** A setting of a run has priority over it. In a template, the font of the marked cell applies.
+- **Numbers and dates have no parts.** If the column type or `detectNumbers` makes the cell a number, a boolean or a date, the format of the parts is lost. A cell with a formula, a link, `data-value` or `data-type` has no parts either.
+- **Limits.** A cell has 1,024 runs at most. `richText` throws an `Error` for more runs. In HTML, the rest of the text then has the format of the cell. A cell keeps 32,767 characters in total.
+- **HTML open tags.** A cell can have 256 open format tags. The writer ignores the next ones.
+- **The reader gives the plain text** of such a cell.
+- **Not supported:** a font name, a line height, lists and links in a part of a text. A `{{key}}` cell of a template outside the area takes no rich text: the writer throws `TemplateError` with the code `UNSUPPORTED_FEATURE`.
 
 ### Merged cells
 
@@ -1551,6 +1599,7 @@ The options and the exit codes are in [Command line options](#command-line-optio
 | Export | Kind | What it does | Link |
 |---|---|---|---|
 | `createXlsxWriter` | Function | Makes a writer for one `.xlsx` file. It writes HTML, rows or objects in parts. | [createXlsxWriter](#createxlsxwriteroutput-options) |
+| `richText`, `RichTextRun`, `RichTextValue` | Function, type, type | Make a cell with parts of a text that have their own format. | [Rich text](#rich-text) |
 | `convert`, `convertToFile`, `convertToBuffer`, `convertStream` | Function | Write a small HTML table to a file or a `Buffer`. | [Functions for small tables](#functions-for-small-tables) |
 | `createStreamProcessor` | Function | The batch API of version 0.4. Old API. | [createStreamProcessor](#createstreamprocessoroutputpath-options) |
 | `html`, `escapeHtml`, `HtmlFragment` | Function, function, class | A template function that escapes values, a function that escapes one value, and the type of an `html` result. | [html and escapeHtml](#html-and-escapehtmlvalue) |
@@ -1620,6 +1669,7 @@ The writer opens the output at once. Always call `end()` or `abort()`. An old fi
 | `maxRows` | `1048576` | The maximum number of rows in each sheet. Use a small number to test the limit. |
 | `maxHtmlCells` | `500000000` | The limit for the cells that the writer makes from HTML input (`writeHeader` with HTML and `writeChunk`), over all sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT`, and an old file at the path does not change. `Infinity` sets no limit. |
 | `logger` | none | A function that receives progress messages. The library does not write to the console. |
+| `richText` | `false` | `true`: HTML format tags make [rich text](#rich-text) in a cell. |
 | `backgroundCompression` | `false` | `true`: compress in a zlib stream in the thread pool, so the event loop stays free. See [Compression and the event loop](#compression-and-the-event-loop). |
 | `detectNumbers` | `false` | Converts plain number text such as `1234.5` in body cells to numbers. Text with a leading zero (`007`) or more than 11 digits, for example a phone number, stays text. See [Numbers and dates](#numbers-and-dates). |
 | `dateTimeZone` | `"local"` | The time zone for a `Date` object. Use `"utc"` to keep UTC times. Date text with `Z` or an offset always gives the UTC time, and this option has no effect on it. |
@@ -1681,7 +1731,7 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 
 | Field | Meaning |
 |---|---|
-| `value` | The value: `string`, `number`, `boolean`, `Date`, `null`, or a `FormulaValue`. A `FormulaValue` writes a live formula with its saved result. Use it without `formula`. |
+| `value` | The value: `string`, `number`, `boolean`, `Date`, `null`, a `FormulaValue`, or a [`richText`](#rich-text) value. A `FormulaValue` writes a live formula with its saved result. Use it without `formula`. |
 | `type` | The type of the value. In a header row, the type applies to the column. See [Numbers and dates](#numbers-and-dates). |
 | `colspan`, `rowspan` | The number of columns and rows to merge. See [Merged cells](#merged-cells). |
 | `style` | The style of the cell, for example `{ numberFormat: '#,##0.00' }`. See [Styles](#styles). `verticalAlign` must be `top`, `center` or `bottom`. Another value is an `Error`. `locked: false` unlocks the cell on a protected sheet. |
@@ -1733,9 +1783,9 @@ await processor.finalize()
 - Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
 - If your data source fails, call `await processor.abort(error)`. An old file at the path does not change.
 
-Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells`.
+Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells`, `richText`.
 
-The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth` and `maxHtmlCells`.
+The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells` and `richText`.
 
 `maxHtmlCells` (default 500,000,000) is the limit for the cells of the sheet, with the cells of `colspan`, `rowspan` and padding. `convert`, `convertToFile` and `convertToBuffer` then throw an `Error` with the code `LIMIT`. Its `cause` is a `WorkbookLimitError`. They stop before they open the output file. `createStreamProcessor` throws the `WorkbookLimitError` itself, and an old file at the path does not change.
 
@@ -1827,7 +1877,7 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. It throws `CLOSED` after `template.close()`, a `TypeError` for a `maxRows` that is not a whole number of 1 or more, and `LIMIT` for more than 64 areas. The library opens the output file at the first write, when the plan of the areas is ready. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis of the template) leaves an existing file untouched. Each later error (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or any write error) also keeps an existing file. See [The output file](#the-output-file). |
 | `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED`, and an existing output file does not change. After `close()`, `createWriter` throws `CLOSED`. |
 
-The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers`, `dateTimeZone` (`'local'` by default) and `maxHtmlCells`.
+The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers`, `dateTimeZone` (`'local'` by default), `maxHtmlCells` and `richText` (see [Rich text](#rich-text)).
 
 `maxHtmlCells` (default 500,000,000) is the limit for the cells that the writer makes from HTML input (`writeChunk`), over all areas and sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT`, and an existing output file does not change. `Infinity` sets no limit.
 
@@ -2052,6 +2102,9 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Columns in a row | 16,384 | fixed | A `colspan` stops at the last column. A cell after it causes an `Error`. |
 | Fields in a row of `createCsvWriter` | 16,384 | fixed | `ConvertError` `TOO_MANY_FIELDS` |
 | Text in a cell | 32,767 characters | fixed | The writer keeps the first 32,767 characters, also while it reads the HTML. |
+| Runs in a rich text cell | 1,024 | fixed | `richText` throws an `Error`. In HTML, the rest of the text has the format of the cell. |
+| Open format tags in an HTML rich text cell | 256 | fixed | The writer ignores the next tags. |
+| Font size of a run | 1 to 409 points | fixed | `richText` throws an `Error`. In HTML, the writer ignores the size. |
 | Different cell styles in a file, with the unlocked styles of protected sheets | 65,490 | fixed | `Error` |
 | Password of a sheet (`protection.password`) | 1 to 255 UTF-16 units | fixed | `TypeError` |
 | Conditional formats on a sheet | 1,000 | fixed | `Error` |
@@ -2666,7 +2719,8 @@ Other agents can read the same file. It is a Markdown file.
 - [x] Step 9, second part: write files with a password
 - [x] Step 9, third part: sheet protection
 - [x] Step 9, fourth part: conditional formats
-- [ ] Step 9: comments and rich text
+- [x] Step 9, fifth part: rich text in a cell
+- [ ] Step 9: comments
 - [ ] Speed pass and API review
 - [ ] 1.0.0
 
@@ -2685,13 +2739,13 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9["9. Comments,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9d["9. Done: rich text"] --> s9["9. Comments"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c finished
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c,s9d finished
     class s9,sp,s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2

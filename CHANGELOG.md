@@ -9,6 +9,14 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.35.0 (2026-12-26)
+
+### Added
+
+- **Rich text in a cell.** `richText([...])` makes a cell from parts of a text, each with its own format. It works in `writeRows`, `writeObjects`, `writeHeader` and template areas. A run takes `bold`, `italic`, `underline`, `strike`, `color`, `fontSize` and `verticalAlign`. See [Rich text](README.md#rich-text).
+- **Rich text from HTML** with the option `richText: true`. The tags `<b>`, `<i>`, `<u>`, `<s>`, `<sub>`, `<sup>`, `<span>` and their synonyms make the runs. The option is `false` by default. Without it, the output has the same bytes as before.
+- The types `RichTextRun` and `RichTextValue`.
+
 ## 0.34.1 (2026-12-26)
 
 ### Fixed

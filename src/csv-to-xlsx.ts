@@ -19,7 +19,7 @@ import { XlsxSource } from './xlsx-reader'
 import { BATCH_CELLS, BATCH_CHARS } from './workbook-writer'
 import { COUNT_ALL_CELLS, XlsxWriteResult, XlsxWriterOptions } from './xlsx-writer'
 
-export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells'> {
+export interface CsvToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers' | 'sheetState' | 'maxHtmlCells' | 'richText'> {
     /** One character, or `'auto'`. `'auto'` counts `,`, `;`, tab and `|` outside quotes in the first line (64 KiB at most) and takes the most frequent. The default is `'auto'`. */
     delimiter?: string
     /**

@@ -4,6 +4,8 @@ import { openOutput } from './src/encrypted-sink'
 import { checkOutputPassword } from './src/password-rules'
 import { mentionLeftover, openFileOutput } from './src/file-output'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'
+import { HtmlRichText, htmlRichText } from './src/html-runs'
+import { assertRichTextOption } from './src/rich-text'
 import { HtmlInput } from './src/html-template'
 import { Budget, budgetOf, cellLimitError } from './src/limits'
 import { WorkbookLimitError } from './src/workbook-limits'
@@ -14,6 +16,8 @@ import { WorkbookStreamWriter, assertSheetLayout } from './src/workbook-writer'
 
 export { createXlsxWriter } from './src/xlsx-writer'
 export { formula, image, link } from './src/object-values'
+export { richText } from './src/rich-text'
+export type { RichTextRun, RichTextValue } from './src/rich-text'
 export { FormulaValue } from './src/object-values'
 export type { ImageValue, LinkValue, ReadCellValue } from './src/object-values'
 export { ImageError } from './src/image-types'
@@ -84,6 +88,11 @@ export interface HtmlConvertOptions extends CellTypingOptions {
     maxColumnWidth?: number
     /** Compress in a zlib stream in the thread pool, so the event loop stays free. The default is `false`. Only `convert` and `convertToFile` with a file path use it. It uses more CPU time when the process has 2 or more CPUs. */
     backgroundCompression?: boolean
+    /**
+     * `true`: inline tags such as `<b>` and `<span style="color:red">` in a cell give parts of the text their own format.
+     * The default is `false`.
+     */
+    richText?: boolean
     /**
      * A limit for the cells of the sheet, with the cells that `colspan`, `rowspan` and the padding add.
      * Past the limit, the function stops with a `WorkbookLimitError` with the code `LIMIT`. `convert`, `convertToFile`, `convertToBuffer`
@@ -169,8 +178,8 @@ function chunkSizeOf(options: StreamOptions): number {
     return chunkSize >= 1 ? chunkSize : DEFAULT_CHUNK_SIZE
 }
 
-function readTableRows(html: HtmlInput): RowInput[] {
-    const { rows, tableCount } = parseHtmlTables(html)
+function readTableRows(html: HtmlInput, richText: HtmlRichText | undefined): RowInput[] {
+    const { rows, tableCount } = parseHtmlTables(html, undefined, false, richText)
     if (tableCount === 0) throw new Error('No table found in HTML')
     return rows
 }
@@ -189,8 +198,9 @@ export default class XlsxTools {
     static async convert(html: HtmlInput, outputPath?: string, options: HtmlConvertOptions = {}): Promise<string | Buffer> {
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         checkOutputPassword(options.password)
+        assertRichTextOption(options.richText)
         try {
-            return await writeTable(readTableRows(html), outputPath, options, budget)
+            return await writeTable(readTableRows(html, htmlRichText(options.richText)), outputPath, options, budget)
         } catch (error) {
             throw conversionError('Failed to convert HTML to Excel', error)
         }
@@ -218,10 +228,11 @@ export default class XlsxTools {
         const chunkSize = chunkSizeOf(options)
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         checkOutputPassword(options.password)
+        assertRichTextOption(options.richText)
         let chunkNumber = 0
         let totalRows = 0
         try {
-            const result = await writeTable(readTableRows(html), outputPath, options, budget, rowCount => {
+            const result = await writeTable(readTableRows(html, htmlRichText(options.richText, options.logger)), outputPath, options, budget, rowCount => {
                 totalRows = rowCount
                 if (rowCount % chunkSize === 0) options.onChunk?.(++chunkNumber, rowCount)
             })
@@ -246,6 +257,8 @@ export default class XlsxTools {
         const outputFile = outputPath ? absolutePath(outputPath) : undefined
         let password = options.password
         checkOutputPassword(password)
+        assertRichTextOption(options.richText)
+        const richText = htmlRichText(options.richText, log)
         let session: { writer: WorkbookStreamWriter, layout: TableLayout, bufferSink?: BufferSink } | undefined
         let dataRows = 0
         let chunkNumber = 0
@@ -263,7 +276,7 @@ export default class XlsxTools {
 
         const addRows = (html: HtmlInput): number => {
             const { layout } = activeSession()
-            const rows = parseHtmlRows(html)
+            const rows = parseHtmlRows(html, false, richText)
             for (const row of rows) layout.addRow(row, budget)
             dataRows += rows.length
             return rows.length
@@ -279,7 +292,7 @@ export default class XlsxTools {
                     password = undefined
                     const writer = new WorkbookStreamWriter(sink, widthOptions(options))
                     session = { writer, layout: new TableLayout(writer, options), bufferSink }
-                    const rows = asHeaderRows(parseHtmlRows(headerHtml))
+                    const rows = asHeaderRows(parseHtmlRows(headerHtml, false, richText))
                     for (const row of rows) session.layout.addRow(row, budget)
                     log(`Header rows: ${rows.length}`)
                 } catch (error) {

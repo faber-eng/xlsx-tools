@@ -1,3 +1,4 @@
+import { RichTextValue } from './rich-text'
 import { CellStyle } from './style-registry'
 import { GridCell } from './workbook-writer'
 
@@ -118,12 +119,19 @@ function dateCell(serial: number, style: CellStyle | undefined, type: CellType |
     return { value: serial, style: withNumberFormat(style, columnFormat ?? defaultFormat) }
 }
 
+/** A text that the type of the cell changes to a number, a date or a boolean loses its runs. */
+function richTextCell(value: RichTextValue, style: CellStyle | undefined, type: CellType | undefined, column: ColumnFormat | undefined, options: CellTypingOptions): GridCell {
+    const cell = toGridCell(value.text, style, type, column, options)
+    if (value.runs !== undefined && typeof cell.value === 'string') cell.extra = { runs: value.runs }
+    return cell
+}
+
 /**
  * Converts one input value to the value that the writer stores.
  * The cell type has priority over the column type. A value that does not parse stays text.
  */
 export function toGridCell(
-    value: CellValue,
+    value: CellValue | RichTextValue,
     style: CellStyle | undefined,
     type: CellType | undefined,
     column: ColumnFormat | undefined,
@@ -135,10 +143,13 @@ export function toGridCell(
 
     if (value === null || value === '') return { value: null, style: withNumberFormat(style, columnFormat) }
 
-    if (value instanceof Date) {
-        const serial = dateToSerial(value, timeZone)
-        if (serial === undefined) return { value: '', style }
-        return dateCell(serial, style, effectiveType, columnFormat)
+    if (typeof value === 'object') {
+        if (value instanceof Date) {
+            const serial = dateToSerial(value, timeZone)
+            if (serial === undefined) return { value: '', style }
+            return dateCell(serial, style, effectiveType, columnFormat)
+        }
+        if (value instanceof RichTextValue) return richTextCell(value, style, type, column, options)
     }
 
     if (typeof value === 'number' || typeof value === 'boolean') {

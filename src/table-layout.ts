@@ -5,13 +5,17 @@ import { ResolvedImageCell } from './image-cells'
 import { CellImage } from './image-types'
 import { Budget, cellLimitError } from './limits'
 import { FormulaValue } from './object-values'
+import { RichTextValue } from './rich-text'
 import { CellStyle } from './style-registry'
 import { EXCEL_MAX_COLUMNS } from './workbook-limits'
 import { EXCEL_MAX_ROWS, GridCell } from './workbook-writer'
 
 export interface CellInput {
-    /** A `FormulaValue` from the reader or from `formula()` writes a live formula with its result. Use it without `formula`. */
-    value: CellValue | FormulaValue
+    /**
+     * A `FormulaValue` from the reader or from `formula()` writes a live formula with its result. Use it without `formula`.
+     * A value from `richText()` writes a text with parts that have their own format.
+     */
+    value: CellValue | FormulaValue | RichTextValue
     /** The type of the value. In a header row, the type applies to the column. */
     type?: CellType
     colspan?: number
@@ -97,6 +101,8 @@ function assertRoom(budget: Budget, cells: number): void {
     if (budget.used + cells > budget.limit) throw cellLimitError(budget)
 }
 
+const OMITTED = { omitted: true } as const
+
 function isEmptyCell(cell: GridCell): boolean {
     return (cell.value === null || cell.value === '') && cell.style === undefined && cell.formula === undefined && cell.image === undefined
 }
@@ -105,7 +111,7 @@ function sparseCells(cells: (GridCell | undefined)[]): GridCell[] {
     const result: GridCell[] = new Array(cells.length)
     for (let index = 0; index < cells.length; index++) {
         const cell = cells[index]
-        result[index] = cell === undefined || isEmptyCell(cell) ? { value: null, omitted: true } : cell
+        result[index] = cell === undefined || isEmptyCell(cell) ? { value: null, extra: OMITTED } : cell
     }
     return result
 }
@@ -299,7 +305,7 @@ export class TableLayout {
             }
         }
         const style = numberFormat ? { ...input.style, numberFormat: undefined } : input.style
-        const type = typeof input.value === 'string' ? 'text' : undefined
+        const type = typeof input.value === 'string' || input.value instanceof RichTextValue ? 'text' : undefined
         const cell = this.withFeatures(toGridCell(input.value as CellValue, style, type, undefined, this.options), input, rowIndex)
         if (input.list !== undefined && input.listFormula !== undefined) {
             throw new Error(`The header cell in row ${rowIndex + 1}, column ${column + 1} has list and listFormula. Use one of them.`)
@@ -336,8 +342,10 @@ export class TableLayout {
         }
         if (hasFormula) {
             cell.formula = normalizeFormula(input.formula as string, rowIndex + 1)
+            if (cell.extra !== undefined) cell.extra = undefined
         } else if (target !== undefined) {
-            const shown = typeof input.value === 'string' ? input.value : cell.value
+            const given = input.value instanceof RichTextValue ? input.value.text : input.value
+            const shown = typeof given === 'string' ? given : cell.value
             const text = shown === null || shown === '' ? target : String(shown)
             return { value: text, style: linkStyle(cell.style), formula: linkFormula(target, text, rowIndex + 1) }
         }

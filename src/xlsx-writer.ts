@@ -5,6 +5,7 @@ import { ByteSink, WritableSink } from './byte-sink'
 import { openOutput } from './encrypted-sink'
 import { checkOutputPassword } from './password-rules'
 import { parseHtmlRows } from './html-rows'
+import { HtmlRichText, htmlRichText } from './html-runs'
 import { HtmlFragment, HtmlInput } from './html-template'
 import { CellType, CellTypingOptions, CellValue } from './cell-values'
 import { requestedSize } from './drawing-part'
@@ -14,6 +15,7 @@ import { parseCellReference } from './image-anchor'
 import { Budget, budgetOf } from './limits'
 import { AddChartOptions, ChartError, resolveChart } from './chart-types'
 import { ConditionalFormat, conditionalFormatPlan } from './conditional-formats'
+import { RichTextValue, assertRichTextOption } from './rich-text'
 import { SheetProtection, protectionPlan } from './sheet-protection'
 import { CellStyle } from './style-registry'
 import { CellInput, RowInput, TableLayout, asHeaderRows } from './table-layout'
@@ -71,6 +73,11 @@ export interface XlsxWriterOptions extends CellTypingOptions, SheetLayout, Image
      * temporary file in `tempDir`. A lost password cannot be found again.
      */
     password?: string
+    /**
+     * `true`: inline tags such as `<b>` and `<span style="color:red">` in a cell of HTML input give parts of the text their own format.
+     * The default is `false`. `richText()` works without it.
+     */
+    richText?: boolean
     /** The name of the sheet. The default is "Sheet1". */
     sheetName?: string
     /**
@@ -230,7 +237,9 @@ export function plainValue(value: unknown): CellValue {
     if (value === null || value === undefined) return null
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) return value
     if (typeof value === 'bigint') return value.toString()
-    if (typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) return String(value)
+    if (typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) {
+        return value instanceof RichTextValue ? value as unknown as CellValue : String(value)
+    }
     return JSON.stringify(value)
 }
 
@@ -312,6 +321,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private storedKeyUnits = 0
     private readonly htmlBudget: Budget | undefined
     private readonly rowBudget: Budget | undefined
+    private readonly htmlRichText: HtmlRichText | undefined
 
     constructor(sink: ByteSink, private readonly options: KeptOptions, private readonly maxRows: number, budget: Budget | undefined) {
         this.htmlBudget = budget
@@ -319,6 +329,7 @@ class StreamingXlsxWriter implements XlsxWriter {
         this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows, backgroundDeflate: options.backgroundCompression === true })
         this.layout = new TableLayout(this.writer, options)
         this.log = options.logger ?? (() => {})
+        this.htmlRichText = htmlRichText(options.richText, this.log)
         this.expectedRows = options.expectedRows
     }
 
@@ -336,7 +347,7 @@ class StreamingXlsxWriter implements XlsxWriter {
         this.headerWritten = true
         await this.guard(async () => {
             const isHtml = typeof header === 'string' || header instanceof HtmlFragment
-            const rows = asHeaderRows(isHtml ? parseHtmlRows(header, this.writer.protectsSheet) : header)
+            const rows = asHeaderRows(isHtml ? parseHtmlRows(header, this.writer.protectsSheet, this.htmlRichText) : header)
             assertExpectedRows(this.expectedRows === undefined ? undefined : this.expectedRows + rows.length, this.maxRows)
             await this.addRows(rows, isHtml ? this.htmlBudget : this.rowBudget)
             this.writer.markHeaderRows()
@@ -382,7 +393,7 @@ class StreamingXlsxWriter implements XlsxWriter {
 
     async writeChunk(html: HtmlInput): Promise<void> {
         this.dataWritten = true
-        await this.guard(() => this.addRows(parseHtmlRows(html, this.writer.protectsSheet), this.htmlBudget))
+        await this.guard(() => this.addRows(parseHtmlRows(html, this.writer.protectsSheet, this.htmlRichText), this.htmlBudget))
     }
 
     async addImage(source: ImageSource, options: AddImageOptions): Promise<void> {
@@ -558,6 +569,7 @@ export function createXlsxWriter(output: string | Writable, options: XlsxWriterO
     assertSheetState(options.sheetState)
     assertSheetLayout(options)
     resolveImageOptions(options)
+    assertRichTextOption(options.richText)
     const { password, protection, conditionalFormats, ...kept } = options
     checkOutputPassword(password)
     const sheet = options.sheetName === undefined ? 'the first sheet' : `the sheet "${options.sheetName}"`

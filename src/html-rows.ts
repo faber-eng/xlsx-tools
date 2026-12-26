@@ -1,9 +1,11 @@
 import { isCellType } from './cell-values'
 import { parseCellStyle } from './css-style'
+import { CellFormats, HtmlRichText, INLINE_TAGS } from './html-runs'
 import { HtmlTableTracker, HtmlTableListener } from './html-table-tracker'
 import { HtmlAttributes, HtmlTokenHandler, HtmlTokenizer } from './html-tokenizer'
 import { HtmlInput } from './html-template'
 import { HtmlImageSource, ImageSource, MAX_IMAGE_SIDE, capAltText } from './image-types'
+import { RichTextValue } from './rich-text'
 import { CellStyle } from './style-registry'
 import { CellInput, EXCEL_MAX_COLUMNS, RowInput } from './table-layout'
 import { WorkbookLimitError } from './workbook-limits'
@@ -15,6 +17,7 @@ interface CellDraft {
     attributes: HtmlAttributes
     link?: string
     image?: Record<string, string>
+    formats?: CellFormats
 }
 
 interface RowDraft {
@@ -96,12 +99,23 @@ function parseStyle(attributes: HtmlAttributes, readsLocked: boolean): CellStyle
     return { ...style, locked: locked === 'true' }
 }
 
+/** A cell whose value comes from an attribute, or that is a link or a formula, has no runs. */
+function cellTextValue(draft: CellDraft, large: boolean): string | RichTextValue {
+    const attributes = draft.attributes
+    const given = attributes.get('data-value')
+    const text = detach(given ?? draft.text.trim(), large)
+    if (draft.formats === undefined || given !== undefined || draft.link !== undefined) return text
+    if (attributes.get('data-type') !== undefined || attributes.get('data-formula') !== undefined) return text
+    const runs = draft.formats.runs(text)
+    return runs === undefined ? text : new RichTextValue(text, runs)
+}
+
 function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: boolean, readsLocked: boolean): CellInput {
     const attributes = draft.attributes
     const type = attributes.get('data-type')?.trim().toLowerCase()
     const cellStyle = inheritStyle(rowStyle, parseStyle(attributes, readsLocked))
     const input: CellInput = {
-        value: detach(attributes.get('data-value') ?? draft.text.trim(), large),
+        value: cellTextValue(draft, large),
         colspan: parseInt(attributes.get('colspan') ?? '1'),
         rowspan: parseInt(attributes.get('rowspan') ?? '1'),
         style: detachStyle(withNumberFormat(cellStyle, attributes.get('data-format')), large)
@@ -127,6 +141,7 @@ function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: b
 /** The writer gets the whole input as one string. A tag is a slice of it, so a tag limit would protect no memory. */
 const NO_TAG_LIMIT = Number.MAX_SAFE_INTEGER
 const ROW_TAGS: ReadonlySet<string> = new Set(['tr', 'td', 'th', 'a', 'img'])
+const RICH_TEXT_TAGS: ReadonlySet<string> = new Set([...ROW_TAGS, ...INLINE_TAGS])
 
 function imageAttributes(attributes: HtmlAttributes): Record<string, string> {
     const image: Record<string, string> = { src: attributes.get('src') as string }
@@ -152,7 +167,10 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     private inCaption = false
     private rowAttributes: HtmlAttributes | undefined
 
-    constructor(private readonly large: boolean, private readonly emit: (row: RowInput) => void, private readonly readsLocked = false) {}
+    constructor(
+        private readonly large: boolean, private readonly emit: (row: RowInput) => void, private readonly readsLocked = false,
+        private readonly richText?: HtmlRichText
+    ) {}
 
     startTag(name: string, attributes: HtmlAttributes | undefined, offset: number): void {
         if (name === 'tr') this.rowAttributes = attributes
@@ -160,6 +178,10 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
         this.rowAttributes = undefined
         if (name === 'table' && this.tracker.depth === 1) this.fragment = false
         const cell = this.cell
+        if (cell !== undefined && this.richText !== undefined && INLINE_TAGS.includes(name)) {
+            cell.formats ??= new CellFormats(this.richText)
+            cell.formats.openTag(name, attributes?.get('style'))
+        }
         if (cell === undefined || attributes === undefined || this.tracker.depth !== 1) return
         if (name === 'a') {
             const href = attributes.get('href')
@@ -172,11 +194,16 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
 
     endTag(name: string, offset: number, endOffset: number): void {
         if (name === 'table' && this.fragment && this.tracker.depth === 1) return
+        this.cell?.formats?.closeTag(name)
         this.tracker.endTag(name, offset, endOffset)
     }
 
     text(text: string): void {
-        if (this.cell) this.cell.text = appendCellText(this.cell.text, text)
+        const cell = this.cell
+        if (cell === undefined) return
+        const start = cell.text.length
+        cell.text = appendCellText(cell.text, text)
+        if (cell.formats !== undefined && cell.text.length > start) cell.formats.mark(start)
     }
 
     styleText(_text: string): void {}
@@ -237,11 +264,11 @@ function writerError(error: unknown): unknown {
 }
 
 /** With `readsLocked`, the attribute `data-locked` sets the lock of a cell. Only a protected sheet needs it. */
-export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => void, readsLocked = false): ParsedHtmlTables {
+export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => void, readsLocked = false, richText?: HtmlRichText): ParsedHtmlTables {
     const html = String(input)
     const rows: RowInput[] = []
     const emit = onRow ?? (row => { rows.push(row) })
-    const builder = new HtmlRowsBuilder(html.length > LARGE_HTML_LENGTH, emit, readsLocked)
+    const builder = new HtmlRowsBuilder(html.length > LARGE_HTML_LENGTH, emit, readsLocked, richText)
     const firstTag = firstTableTagName(html)
     try {
         if (firstTag !== undefined && firstTag !== 'table') {
@@ -250,7 +277,7 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
             builder.countTables = true
             builder.fragment = true
         }
-        const tokenizer = new HtmlTokenizer(builder, 'text', ROW_TAGS, 0, NO_TAG_LIMIT)
+        const tokenizer = new HtmlTokenizer(builder, 'text', richText === undefined ? ROW_TAGS : RICH_TEXT_TAGS, 0, NO_TAG_LIMIT)
         tokenizer.write(html)
         tokenizer.end()
         builder.tracker.finish(html.length)
@@ -260,6 +287,6 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
     return { rows, tableCount: builder.tableCount }
 }
 
-export function parseHtmlRows(input: HtmlInput, readsLocked = false): RowInput[] {
-    return parseHtmlTables(input, undefined, readsLocked).rows
+export function parseHtmlRows(input: HtmlInput, readsLocked = false, richText?: HtmlRichText): RowInput[] {
+    return parseHtmlTables(input, undefined, readsLocked, richText).rows
 }

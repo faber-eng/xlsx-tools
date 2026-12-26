@@ -186,7 +186,7 @@ test('skipRows keeps the row numbers inside and after the width sample, and coun
         const writer = new WorkbookStreamWriter(sink, { widthSampleRows, maxRows: 1000 })
         writer.writeRow([{ value: 'a' }])
         writer.skipRows(10)
-        writer.writeRow([{ value: 'b' }, { value: null, omitted: true }, { value: 'c' }])
+        writer.writeRow([{ value: 'b' }, { value: null, extra: { omitted: true } }, { value: 'c' }])
         writer.skipRows(100)
         writer.writeRow([{ value: 'd' }])
         writer.skipRows(100)

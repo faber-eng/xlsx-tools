@@ -961,7 +961,7 @@ Sort and filter:
 
 A filled template keeps the protection of the template and the unlocked cells of the marked row.
 
-The writer computes the hash of a password with 100,000 rounds of SHA-512. It does this one time for sheets that follow each other with the same password. A sheet without protection costs nothing more.
+The writer computes the hash of a password with 100,000 rounds of SHA-512. It does this one time for sheets that follow each other with the same password.
 
 **Not supported:** protection of the workbook structure, protected ranges and hidden formulas.
 
@@ -1044,8 +1044,6 @@ Know these points:
 - **Limits of a formula.** Excel refuses a file with a text of more than 255 characters inside a formula. The file format specification forbids unions, array constants and references to other files in the newer form of a rule. Do not use them.
 - **Not supported:** icon sets, top 10 rules, text rules, formula rules, and the data bar of Excel 2010 (solid fill, negative axis).
 - **Data bars** look like the bars of Excel 2007. The bar has a gradient, and the smallest value still has a short bar.
-
-A sheet without rules costs nothing more.
 
 ### Write a CSV file
 

@@ -1789,7 +1789,7 @@ Options: all writer options (but not `detectNumbers` and `maxHtmlCells`) and the
 
 #### xlsToXlsx options
 
-It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars` and `maxCells`. The option `sourcePassword` is the password of the source, 1 to 255 UTF-16 units. The new file has no password, and an option `password` causes a `TypeError`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
+It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars` and `maxCells`. The option `sourcePassword` is the password of the source, 1 to 255 UTF-16 units. The option `outputPassword` sets the password of the new file. An option `password` causes a `TypeError`. It takes the options `header`, `sheetOverflow`, `sheetName`, `freezeRows` and the layout options of `csvToXlsx`.
 
 ### Command line options
 

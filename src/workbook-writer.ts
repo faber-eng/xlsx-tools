@@ -8,6 +8,7 @@ import { EncryptingSink } from './encrypted-sink'
 import type { SpoolCipher } from './spool-cipher'
 import { ChartDataSheet, chartPartXml } from './chart-part'
 import { ChartError, MAX_CHARTS, MAX_CHARTS_PER_SHEET, ResolvedChart } from './chart-types'
+import { CommentSheet, FIRST_TAIL_ROW, MAX_COMMENTS, MAX_COMMENT_UNITS, ResolvedNote } from './comments'
 import { ConditionalFormat, ConditionalFormatPlan, MAX_FORMATS_PER_WORKBOOK, conditionalFormatPlan, conditionalFormatXml } from './conditional-formats'
 import {
     DrawingSheet, IMAGE_PADDING, POINTS_PER_PIXEL, PixelSize, alignedOffset, cellAnchorXml, chartAnchorXml, drawingRelationshipsXml, fitBox, fitWidth, fixedAnchorXml,
@@ -58,6 +59,7 @@ export interface CellExtra {
     omitted?: boolean
     /** The runs of a text cell, as `RunList` gives them. */
     runs?: Uint32Array
+    comment?: ResolvedNote
 }
 
 export interface GridCell {
@@ -82,6 +84,7 @@ function sampleCharacters(cells: GridCell[]): number {
         if (cell.formula !== undefined) characters += cell.formula.length
         const runs = cell.extra?.runs
         if (runs !== undefined) characters += runs.length / RUN_FIELDS * SAMPLE_CHARS_PER_RUN
+        characters += cell.extra?.comment?.text.length ?? 0
     }
     return characters
 }
@@ -289,6 +292,7 @@ interface SheetRecord {
     rows: number
     filterRange?: string
     drawingNumber?: number
+    hasComments?: boolean
     headerRows: number
     state: SheetState
 }
@@ -327,6 +331,7 @@ interface OpenSheet {
     columnLists: ({ formula: string, firstRow: number, lastRow?: number } | undefined)[]
     widths: (number | undefined)[]
     drawing: DrawingSheet | undefined
+    comments: CommentSheet | undefined
     charts: PendingChart[]
 }
 
@@ -336,6 +341,8 @@ const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/
 const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const drawingContentType = 'application/vnd.openxmlformats-officedocument.drawing+xml'
 const chartContentType = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml'
+const commentsContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml'
+const vmlDefault = '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
 const IMAGE_CONTENT_TYPES: Record<ImageType, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif' }
 const FIXED_ENTRY_COUNT = 5
 const MEDIA_BLOCK_LENGTH = 64 * 1024
@@ -379,7 +386,9 @@ function workbookParts(tabs: SheetRecord[], hasFormulas: boolean, mediaTypes: re
     for (let chart = 1; chart <= chartCount; chart++) drawingOverrides += `<Override PartName="/xl/charts/chart${chart}.xml" ContentType="${chartContentType}"/>`
     let sheetElements = ''
     let sheetRelationships = ''
+    let commentOverrides = ''
     for (const tab of tabs) {
+        if (tab.hasComments === true) commentOverrides += `<Override PartName="/xl/comments${tab.sheetId}.xml" ContentType="${commentsContentType}"/>`
         sheetOverrides += `<Override PartName="/xl/${sheetTarget(tab.sheetId)}" ContentType="${worksheetContentType}"/>`
         if (tab.drawingNumber !== undefined) drawingOverrides += `<Override PartName="/xl/drawings/drawing${tab.drawingNumber}.xml" ContentType="${drawingContentType}"/>`
         const stateAttribute = tab.state === 'visible' ? '' : ` state="${tab.state}"`
@@ -408,9 +417,11 @@ function workbookParts(tabs: SheetRecord[], hasFormulas: boolean, mediaTypes: re
             + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             + '<Default Extension="xml" ContentType="application/xml"/>'
             + mediaDefaults
+            + (commentOverrides === '' ? '' : vmlDefault)
             + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
             + sheetOverrides
             + drawingOverrides
+            + commentOverrides
             + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             + '</Types>']
     ]
@@ -662,6 +673,11 @@ export class WorkbookStreamWriter {
     private drawingSheets = 0
     private drawingCount = 0
     private chartCount = 0
+    private commentCount = 0
+    private commentUnits = 0
+    private commentSheets = 0
+    private sheetsWithDrawingAndComments = 0
+    private nextShapeBlock = 1
     private drawingFolder: string | undefined
     private drawingsDisposed = false
     private readonly zipLimit: number
@@ -818,6 +834,7 @@ export class WorkbookStreamWriter {
             columnLists: [],
             widths: [],
             drawing: undefined,
+            comments: undefined,
             charts: []
         }
         this.sheet = sheet
@@ -1062,6 +1079,7 @@ export class WorkbookStreamWriter {
     private disposeImages(): void {
         this.drawingsDisposed = true
         this.sheet?.drawing?.close()
+        this.sheet?.comments?.close()
         this.images?.dispose()
         if (this.drawingFolder !== undefined) {
             fs.rmSync(this.drawingFolder, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
@@ -1079,7 +1097,9 @@ export class WorkbookStreamWriter {
 
     private entryCount(mediaCount: number, extraCharts: number): number {
         const pending = this.sheet !== undefined && this.sheet.drawing === undefined ? 1 : 0
+        const sharedRelationships = this.sheetsWithDrawingAndComments + (pending === 1 && this.sheet?.record.hasComments === true ? 1 : 0)
         return FIXED_ENTRY_COUNT + this.tabs.length + 3 * (this.drawingSheets + pending) + mediaCount + this.chartCount + extraCharts
+            + 3 * this.commentSheets - sharedRelationships
     }
 
     private checkEntryBudget(mediaCount: number): void {
@@ -1099,11 +1119,79 @@ export class WorkbookStreamWriter {
     private drawingOf(sheet: OpenSheet): DrawingSheet {
         if (sheet.drawing === undefined) {
             this.drawingSheets++
+            if (sheet.record.hasComments === true) this.sheetsWithDrawingAndComments++
             const drawing = new DrawingSheet(() => this.drawingDirectory(), `anchors-${sheet.record.sheetId}.tmp`, this.spoolCipher)
             sheet.drawing = drawing
             this.checkEntryBudget(this.images?.count ?? 0)
         }
         return sheet.drawing
+    }
+
+    private commentsOf(sheet: OpenSheet): CommentSheet {
+        sheet.comments ??= new CommentSheet(() => this.drawingDirectory(), sheet.record.sheetId, this.nextShapeBlock, this.spoolCipher)
+        return sheet.comments
+    }
+
+    private addComment(sheet: OpenSheet, note: ResolvedNote, rowIndex: number, columnIndex: number): void {
+        if (this.commentCount >= MAX_COMMENTS) throw new WorkbookLimitError(`A workbook can have ${MAX_COMMENTS} comments at most.`)
+        if (this.commentUnits + note.text.length > MAX_COMMENT_UNITS) {
+            throw new WorkbookLimitError(`The texts of all comments of a workbook can have ${MAX_COMMENT_UNITS} UTF-16 units at most.`)
+        }
+        const comments = this.commentsOf(sheet)
+        if (sheet.record.hasComments !== true) {
+            sheet.record.hasComments = true
+            this.commentSheets++
+            if (sheet.drawing !== undefined) this.sheetsWithDrawingAndComments++
+            this.checkCommentEntryBudget()
+        }
+        comments.add(note, rowIndex, columnIndex, sheet.widths)
+        this.commentCount++
+        this.commentUnits += note.text.length
+    }
+
+    private checkCommentEntryBudget(): void {
+        const entries = this.entryCount(this.images?.count ?? 0, 0)
+        if (entries > MAX_ZIP_ENTRIES) {
+            throw new WorkbookLimitError(`The workbook would have ${entries} zip entries. The limit is ${MAX_ZIP_ENTRIES}, so that the reader can open the file. Use comments on fewer sheets, or use fewer sheets, images or charts.`)
+        }
+    }
+
+    private commentParts(comments: CommentSheet): [string, Generator<Uint8Array>][] {
+        return [
+            [`xl/comments${comments.number}.xml`, comments.commentsPieces()],
+            [`xl/drawings/vmlDrawing${comments.number}.vml`, comments.vmlPieces()]
+        ]
+    }
+
+    private addSheetRelationships(sheet: OpenSheet): void {
+        const commentsNumber = sheet.record.hasComments === true ? sheet.record.sheetId : undefined
+        this.addPart(`xl/worksheets/_rels/sheet${sheet.record.sheetId}.xml.rels`, sheetRelationshipsXml(sheet.record.drawingNumber, commentsNumber))
+    }
+
+    private writeComments(sheet: OpenSheet, comments: CommentSheet): void {
+        for (const [name, pieces] of this.commentParts(comments)) {
+            const entry = this.addEntry(name, MEDIA_COMPRESSION_LEVEL, true)
+            for (const piece of pieces) {
+                entry.push(piece, false)
+                this.throwZipFailure()
+            }
+            entry.push(new Uint8Array(0), true)
+            this.throwZipFailure()
+        }
+        if (sheet.drawing === undefined) this.addSheetRelationships(sheet)
+    }
+
+    private async writeCommentsFlowing(sheet: OpenSheet, comments: CommentSheet): Promise<void> {
+        for (const [name, pieces] of this.commentParts(comments)) {
+            const entry = this.addEntry(name, MEDIA_COMPRESSION_LEVEL, true)
+            for (const piece of pieces) {
+                entry.push(piece, false)
+                await this.settle(entry)
+            }
+            entry.push(new Uint8Array(0), true)
+            await this.finishEntry(entry)
+        }
+        if (sheet.drawing === undefined) this.addSheetRelationships(sheet)
     }
 
     private mediaName(media: number): string {
@@ -1169,7 +1257,7 @@ export class WorkbookStreamWriter {
 
     private addDrawingParts(sheet: OpenSheet, drawing: DrawingSheet): void {
         const number = sheet.record.drawingNumber as number
-        this.addPart(`xl/worksheets/_rels/sheet${sheet.record.sheetId}.xml.rels`, sheetRelationshipsXml(number))
+        this.addSheetRelationships(sheet)
         this.addPart(`xl/drawings/_rels/drawing${number}.xml.rels`, drawingRelationshipsXml(drawing.relationships, media => this.mediaName(media)))
         drawing.close()
     }
@@ -1207,8 +1295,10 @@ export class WorkbookStreamWriter {
         try {
             await this.finishEntry(sheet.entry)
             if (sheet.drawing !== undefined) await this.writeDrawingFlowing(sheet, sheet.drawing)
+            if (sheet.record.hasComments === true) await this.writeCommentsFlowing(sheet, sheet.comments as CommentSheet)
         } finally {
             sheet.drawing?.close()
+            sheet.comments?.close()
         }
     }
 
@@ -1222,11 +1312,13 @@ export class WorkbookStreamWriter {
     private closeSheet(): void {
         if (this.backgroundDeflate && this.sheet !== undefined) throw new Error('Call completeSheet before startSheet')
         const sheet = this.finishSheetXml()
-        if (sheet?.drawing === undefined) return
+        if (sheet === undefined) return
         try {
-            this.writeDrawing(sheet, sheet.drawing)
+            if (sheet.drawing !== undefined) this.writeDrawing(sheet, sheet.drawing)
+            if (sheet.record.hasComments === true) this.writeComments(sheet, sheet.comments as CommentSheet)
         } finally {
-            sheet.drawing.close()
+            sheet.drawing?.close()
+            sheet.comments?.close()
         }
     }
 
@@ -1292,7 +1384,13 @@ export class WorkbookStreamWriter {
 
     private finishSheetTail(sheet: OpenSheet): void {
         this.append(dataValidationsXml(sheet, sheet.record.rows))
-        const drawingElement = sheet.drawing === undefined ? '' : '<drawing r:id="rId1"/>'
+        let drawingElement = sheet.drawing === undefined ? '' : '<drawing r:id="rId1"/>'
+        const comments = sheet.comments
+        if (comments !== undefined) {
+            comments.finish()
+            if (comments.count > 0) drawingElement += '<legacyDrawing r:id="rId2"/>'
+            this.nextShapeBlock = comments.nextShapeBlock
+        }
         this.append(`<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${drawingElement}</worksheet>`)
         this.flushPending(true)
         this.sheet = undefined
@@ -1347,6 +1445,7 @@ export class WorkbookStreamWriter {
             }
         }
         this.append(xml + '</row>')
+        if (sheet.comments !== undefined || rowIndex >= FIRST_TAIL_ROW) this.commentsOf(sheet).row(rowIndex, rowPixels(height))
     }
 
     private appendRow(cells: GridCell[], rowIndex: number): void {
@@ -1377,6 +1476,7 @@ export class WorkbookStreamWriter {
         }
         this.append(xml + '</row>')
         if (hasImages) this.anchorRowImages(sheet, cells, rowIndex, height)
+        if (sheet.comments !== undefined || rowIndex >= FIRST_TAIL_ROW) this.commentsOf(sheet).row(rowIndex, rowPixels(height))
     }
 
     /** The row loop sends a cell with `extra` here. It gives the part of the row that is not appended yet. */
@@ -1384,6 +1484,9 @@ export class WorkbookStreamWriter {
         const reference = cellReference(rowIndex, columnIndex)
         const styleIndex = this.cellStyleIndex(sheet, cell.style, columnIndex)
         if (cell.listFormula !== undefined) sheet.columnLists[columnIndex] = { formula: cell.listFormula, firstRow: rowIndex + 2, lastRow: cell.listLastRow }
+        if (cell.formula !== undefined) this.hasFormulas = true
+        const note = cell.extra?.comment
+        if (note !== undefined) this.addComment(sheet, note, rowIndex, columnIndex)
         const runs = cell.extra?.runs
         const xml = pending + (runs === undefined
             ? cellXml(reference, styleIndex, cell)

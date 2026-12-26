@@ -1,9 +1,6 @@
-import { Cipher } from 'crypto'
-import * as fs from 'fs'
-import * as path from 'path'
-import { utf8Bytes } from './zip-writer'
 import { MAX_IMAGE_SIDE, capAltText } from './image-types'
 import { SpoolCipher } from './spool-cipher'
+import { SpooledText } from './spooled-text'
 import { escapeXml } from './xml'
 
 export const EMU_PER_PIXEL = 9525
@@ -11,7 +8,6 @@ export const IMAGE_PADDING = 2
 export const POINTS_PER_PIXEL = 0.75
 const DEFAULT_COLUMN_PIXELS = 64
 const TWIPS_PER_PIXEL = 15
-const BUFFER_LENGTH = 64 * 1024
 const LAST_COLUMN = 16383
 const LAST_ROW = 1048575
 
@@ -168,20 +164,15 @@ export function chartAnchorXml(id: number, relationshipId: number, column: numbe
     return oneCellAnchor(column, row, offsetX, offsetY, size, shape)
 }
 
-/** The anchors of one sheet. They go to a temporary file through a buffer of 64 KiB. A small drawing never touches the disk. */
+/** The anchors of one sheet. */
 export class DrawingSheet {
     shapeCount = 0
     readonly relationships: DrawingRelationship[] = []
     private readonly imageIds = new Map<number, number>()
-    private pending = ''
-    private descriptor: number | undefined
-    private file: string | undefined
-    private readonly start: Buffer | undefined
-    private encryption: Cipher | undefined
+    private readonly anchors: SpooledText
 
-    /** With `cipher`, the temporary file holds encrypted bytes. */
-    constructor(private readonly directory: () => string, private readonly name: string, private readonly cipher?: SpoolCipher) {
-        this.start = cipher?.newStart()
+    constructor(directory: () => string, name: string, cipher?: SpoolCipher) {
+        this.anchors = new SpooledText(directory, name, cipher)
     }
 
     nextShapeId(): number {
@@ -205,64 +196,27 @@ export class DrawingSheet {
     }
 
     add(xml: string): void {
-        this.pending += xml
-        if (this.pending.length >= BUFFER_LENGTH) this.flush()
+        this.anchors.add(xml)
     }
 
-    *pieces(): Generator<Uint8Array> {
-        if (this.descriptor === undefined) {
-            yield utf8Bytes(drawingHeader + this.pending + drawingFooter)
-            return
-        }
-        this.flush()
-        yield utf8Bytes(drawingHeader)
-        const block = Buffer.allocUnsafe(BUFFER_LENGTH)
-        const decryption = this.cipher?.cipherAt(this.start as Buffer, 0)
-        let position = 0
-        for (;;) {
-            const read = fs.readSync(this.descriptor, block, 0, BUFFER_LENGTH, position)
-            if (read === 0) break
-            const piece = block.subarray(0, read)
-            yield decryption === undefined ? piece : decryption.update(piece)
-            position += read
-        }
-        yield utf8Bytes(drawingFooter)
+    pieces(): Generator<Uint8Array> {
+        return this.anchors.pieces(drawingHeader, drawingFooter)
     }
 
     close(): void {
-        if (this.descriptor !== undefined) {
-            try {
-                fs.closeSync(this.descriptor)
-            } catch {}
-            this.descriptor = undefined
-        }
-        if (this.file !== undefined) {
-            fs.rmSync(this.file, { force: true })
-            this.file = undefined
-        }
-        this.pending = ''
-    }
-
-    private flush(): void {
-        if (this.pending === '') return
-        if (this.descriptor === undefined) {
-            this.file = path.join(this.directory(), this.name)
-            this.descriptor = fs.openSync(this.file, 'wx+', 0o600)
-            this.encryption = this.cipher?.cipherAt(this.start as Buffer, 0)
-        }
-        const text = Buffer.from(this.pending, 'utf8')
-        const bytes = this.encryption === undefined ? text : this.encryption.update(text)
-        let offset = 0
-        while (offset < bytes.length) offset += fs.writeSync(this.descriptor, bytes, offset, bytes.length - offset, null)
-        this.pending = ''
+        this.anchors.close()
     }
 }
 
-export function sheetRelationshipsXml(drawingNumber: number): string {
-    return xmlDeclaration
-        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        + `<Relationship Id="rId1" Type="${relationshipNamespace}/drawing" Target="../drawings/drawing${drawingNumber}.xml"/>`
-        + '</Relationships>'
+/** `rId1` is the drawing, `rId2` the VML part of the comments and `rId3` the comments. */
+export function sheetRelationshipsXml(drawingNumber: number | undefined, commentsNumber?: number): string {
+    let items = ''
+    if (drawingNumber !== undefined) items += `<Relationship Id="rId1" Type="${relationshipNamespace}/drawing" Target="../drawings/drawing${drawingNumber}.xml"/>`
+    if (commentsNumber !== undefined) {
+        items += `<Relationship Id="rId2" Type="${relationshipNamespace}/vmlDrawing" Target="../drawings/vmlDrawing${commentsNumber}.vml"/>`
+            + `<Relationship Id="rId3" Type="${relationshipNamespace}/comments" Target="../comments${commentsNumber}.xml"/>`
+    }
+    return xmlDeclaration + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items}</Relationships>`
 }
 
 export function drawingRelationshipsXml(relationships: readonly DrawingRelationship[], mediaName: (media: number) => string): string {

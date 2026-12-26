@@ -1,4 +1,5 @@
 import { isCellType } from './cell-values'
+import { CommentValue, MAX_COMMENT_SIDE, MIN_COMMENT_SIDE, resolveNote } from './comments'
 import { parseCellStyle } from './css-style'
 import { CellFormats, HtmlRichText, INLINE_TAGS } from './html-runs'
 import { HtmlTableTracker, HtmlTableListener } from './html-table-tracker'
@@ -91,6 +92,25 @@ function imageSide(text: string | undefined): number | undefined {
     return side >= 1 && side <= MAX_IMAGE_SIDE ? side : undefined
 }
 
+/** A size that is not good gives the default size, because one wrong attribute of a page must not stop the export. */
+function commentSide(text: string | undefined, onBadSize: (() => void) | undefined): number | undefined {
+    if (text === undefined) return undefined
+    const side = imageSide(text)
+    if (side !== undefined && side >= MIN_COMMENT_SIDE && side <= MAX_COMMENT_SIDE) return side
+    onBadSize?.()
+    return undefined
+}
+
+function commentedValue(value: string | RichTextValue, text: string, attributes: HtmlAttributes, large: boolean, onBadSize: (() => void) | undefined): CommentValue {
+    const note = resolveNote({
+        text: detach(text, large),
+        author: detach(attributes.get('data-comment-author') ?? '', large),
+        width: commentSide(attributes.get('data-comment-width'), onBadSize),
+        height: commentSide(attributes.get('data-comment-height'), onBadSize)
+    })
+    return new CommentValue(value, note)
+}
+
 function parseStyle(attributes: HtmlAttributes, readsLocked: boolean): CellStyle | undefined {
     const style = parseCellStyle(attributes.get('style'), attributes.get('class'))
     if (!readsLocked) return style
@@ -110,7 +130,7 @@ function cellTextValue(draft: CellDraft, large: boolean): string | RichTextValue
     return runs === undefined ? text : new RichTextValue(text, runs)
 }
 
-function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: boolean, readsLocked: boolean): CellInput {
+function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: boolean, readsLocked: boolean, onBadSize?: () => void): CellInput {
     const attributes = draft.attributes
     const type = attributes.get('data-type')?.trim().toLowerCase()
     const cellStyle = inheritStyle(rowStyle, parseStyle(attributes, readsLocked))
@@ -121,6 +141,8 @@ function toCellInput(draft: CellDraft, rowStyle: CellStyle | undefined, large: b
         style: detachStyle(withNumberFormat(cellStyle, attributes.get('data-format')), large)
     }
     if (isCellType(type)) input.type = type
+    const note = attributes.get('data-comment')
+    if (note !== undefined) input.value = commentedValue(input.value as string | RichTextValue, note, attributes, large, onBadSize)
     const formula = attributes.get('data-formula')
     if (formula !== undefined) input.formula = detach(formula, large)
     if (draft.link !== undefined) input.link = detach(draft.link, large)
@@ -169,7 +191,7 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
 
     constructor(
         private readonly large: boolean, private readonly emit: (row: RowInput) => void, private readonly readsLocked = false,
-        private readonly richText?: HtmlRichText
+        private readonly richText?: HtmlRichText, private readonly onBadCommentSize?: () => void
     ) {}
 
     startTag(name: string, attributes: HtmlAttributes | undefined, offset: number): void {
@@ -245,7 +267,7 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
         this.cell = undefined
         const row = this.row
         if (cell === undefined || row === undefined || row.overflowed) return
-        row.cells.push(toCellInput(cell, row.style, this.large, this.readsLocked))
+        row.cells.push(toCellInput(cell, row.style, this.large, this.readsLocked, this.onBadCommentSize))
         if (row.cells.length <= EXCEL_MAX_COLUMNS) return
         row.overflowed = true
         const cells = row.cells
@@ -264,11 +286,13 @@ function writerError(error: unknown): unknown {
 }
 
 /** With `readsLocked`, the attribute `data-locked` sets the lock of a cell. Only a protected sheet needs it. */
-export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => void, readsLocked = false, richText?: HtmlRichText): ParsedHtmlTables {
+export function parseHtmlTables(
+    input: HtmlInput, onRow?: (row: RowInput) => void, readsLocked = false, richText?: HtmlRichText, onBadCommentSize?: () => void
+): ParsedHtmlTables {
     const html = String(input)
     const rows: RowInput[] = []
     const emit = onRow ?? (row => { rows.push(row) })
-    const builder = new HtmlRowsBuilder(html.length > LARGE_HTML_LENGTH, emit, readsLocked, richText)
+    const builder = new HtmlRowsBuilder(html.length > LARGE_HTML_LENGTH, emit, readsLocked, richText, onBadCommentSize)
     const firstTag = firstTableTagName(html)
     try {
         if (firstTag !== undefined && firstTag !== 'table') {
@@ -287,6 +311,6 @@ export function parseHtmlTables(input: HtmlInput, onRow?: (row: RowInput) => voi
     return { rows, tableCount: builder.tableCount }
 }
 
-export function parseHtmlRows(input: HtmlInput, readsLocked = false, richText?: HtmlRichText): RowInput[] {
-    return parseHtmlTables(input, undefined, readsLocked, richText).rows
+export function parseHtmlRows(input: HtmlInput, readsLocked = false, richText?: HtmlRichText, onBadCommentSize?: () => void): RowInput[] {
+    return parseHtmlTables(input, undefined, readsLocked, richText, onBadCommentSize).rows
 }

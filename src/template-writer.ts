@@ -9,6 +9,7 @@ import { HtmlInput } from './html-template'
 import { Budget, budgetOf } from './limits'
 import { MergeList, MAX_MERGES_PER_SHEET } from './merge-list'
 import { ImageValue } from './object-values'
+import { CommentValue } from './comments'
 import { RichTextValue, RunFont, assertRichTextOption, cellRunFont, richCellXml } from './rich-text'
 import { TemplateError } from './template-error'
 import { OpenTemplateOptions, analyzeAreas, splitAreaKey, areaSignature, buildTemplateBase, checkActiveContent, deriveAreas, singleMarkers } from './template-open'
@@ -381,6 +382,7 @@ class AreaFill {
         for (let index = 0; index < cells.length; index++) {
             const cell = cells[index]
             if (cell.image !== undefined || cell.value instanceof ImageValue) throw new TemplateError('UNSUPPORTED_FEATURE', 'Pictures in the rows of a template are not supported yet.')
+            if (cell.value instanceof CommentValue) throw new TemplateError('UNSUPPORTED_FEATURE', 'Comments in the rows of a template are not supported yet.')
             const empty = cell.value === null || cell.value === undefined || cell.value === '' || (cell.value instanceof RichTextValue && cell.value.text === '')
             if (empty && cell.formula === undefined && cell.link === undefined) {
                 if (copy === undefined) copy = cells.slice()
@@ -859,6 +861,7 @@ class FillWriter implements TemplateWriter {
         const value = Object.prototype.hasOwnProperty.call(this.values, key) ? this.values[key] : undefined
         let captured: GridCell = { value: null }
         const layout = new TableLayout({ writeRow(cells) { captured = cells[0] }, skipRows() {}, addMerge() {} }, this.typing)
+        if (value instanceof CommentValue) throw new TemplateError('UNSUPPORTED_FEATURE', 'Comments in the cells of a template are not supported yet.')
         const input: CellInput = value === null || value === undefined ? { value: null } : objectCell(value, { key })
         if (value instanceof ImageValue || input.image !== undefined) throw new TemplateError('UNSUPPORTED_FEATURE', 'Pictures in the cells of a template are not supported yet.')
         layout.addRow({ cells: [input] })
@@ -1043,6 +1046,9 @@ export class XlsxTemplate {
             if (!Object.prototype.hasOwnProperty.call(values, key) || values[key] === undefined) {
                 throw new TemplateError('MISSING_VALUE',
                     `The template has a {{${key}}} cell outside the area, and createWriter got no value for it. Fix: pass { values: { ${key}: ... } } to createWriter, or remove the cell from the template.`)
+            }
+            if (values[key] instanceof CommentValue) {
+                throw new TemplateError('UNSUPPORTED_FEATURE', `The value of {{${key}}} has a comment. Comments in a template are not supported yet. Fix: give a plain value.`)
             }
             if (values[key] instanceof RichTextValue) {
                 throw new TemplateError('UNSUPPORTED_FEATURE', `The value of {{${key}}} is rich text. Rich text in a cell outside the area is not supported yet. Fix: give a plain value.`)

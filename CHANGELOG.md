@@ -9,6 +9,16 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.36.0 (2026-12-26)
+
+### Added
+
+- **Comments on cells**, the notes of Excel. `comment(value, note)` puts a note on a value in `writeRows`, `writeObjects` and `writeHeader`. A note has a text (plain or `richText`), an author, a box size and `visible`. See [Comments](README.md#comments).
+- **Comments from HTML** with the attributes `data-comment`, `data-comment-author`, `data-comment-width` and `data-comment-height`. Before, the writer ignored these attributes. Now a cell with `data-comment` has a comment.
+- The types `CommentNote` and `CommentValue`.
+
+A workbook without comments has the same bytes as before.
+
 ## 0.35.0 (2026-12-26)
 
 ### Added

@@ -1,3 +1,4 @@
+import { CommentValue } from './comments'
 import { ImageStore } from './image-store'
 import { CellImage, HtmlImageSource, ImageError, ImageSource, MAX_IMAGE_SIDE, PlacedImage } from './image-types'
 import { requestedSize } from './drawing-part'
@@ -75,7 +76,9 @@ async function resolveCell(input: CellInput, image: CellImage, store: ImageStore
     const media = await resolveMedia(image.source as ImageSource | HtmlImageSource, store, where)
     const copy: ResolvedImageCell = { ...input, image: undefined }
     if (media === undefined) {
-        if ((input.value === null || input.value === '') && image.alt) copy.value = image.alt
+        const note = input.value instanceof CommentValue ? input.value.note : undefined
+        const value = input.value instanceof CommentValue ? input.value.value : input.value
+        if ((value === null || value === '') && image.alt) copy.value = note === undefined ? image.alt : new CommentValue(image.alt, note)
         return copy
     }
     const size = requestedSize(store.widthOf(media), store.heightOf(media), width, height)

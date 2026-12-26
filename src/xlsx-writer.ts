@@ -1,5 +1,6 @@
 import { mentionLeftover, openFileOutput } from './file-output'
-import { FormulaValue, ImageValue, LinkValue } from './object-values'
+import { FormulaValue, ImageValue, LinkValue, plainValue } from './object-values'
+import { CommentValue, MAX_COMMENT_SIDE, MIN_COMMENT_SIDE } from './comments'
 import { Writable } from 'stream'
 import { ByteSink, WritableSink } from './byte-sink'
 import { openOutput } from './encrypted-sink'
@@ -233,16 +234,6 @@ function pixelOffset(value: number | undefined, name: string): number {
     return value
 }
 
-export function plainValue(value: unknown): CellValue {
-    if (value === null || value === undefined) return null
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) return value
-    if (typeof value === 'bigint') return value.toString()
-    if (typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) {
-        return value instanceof RichTextValue ? value as unknown as CellValue : String(value)
-    }
-    return JSON.stringify(value)
-}
-
 export function objectCell(value: unknown, column: ObjectColumn): CellInput {
     const input: CellInput = { value: null, style: column.style }
     if (value instanceof FormulaValue) {
@@ -252,6 +243,8 @@ export function objectCell(value: unknown, column: ObjectColumn): CellInput {
     } else if (value instanceof LinkValue) {
         input.link = value.url
         input.value = value.text
+    } else if (value instanceof CommentValue) {
+        input.value = value
     } else {
         input.value = plainValue(value)
     }
@@ -322,6 +315,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private readonly htmlBudget: Budget | undefined
     private readonly rowBudget: Budget | undefined
     private readonly htmlRichText: HtmlRichText | undefined
+    private badCommentSizeReported = false
 
     constructor(sink: ByteSink, private readonly options: KeptOptions, private readonly maxRows: number, budget: Budget | undefined) {
         this.htmlBudget = budget
@@ -347,7 +341,7 @@ class StreamingXlsxWriter implements XlsxWriter {
         this.headerWritten = true
         await this.guard(async () => {
             const isHtml = typeof header === 'string' || header instanceof HtmlFragment
-            const rows = asHeaderRows(isHtml ? parseHtmlRows(header, this.writer.protectsSheet, this.htmlRichText) : header)
+            const rows = asHeaderRows(isHtml ? this.parseHtml(header) : header)
             assertExpectedRows(this.expectedRows === undefined ? undefined : this.expectedRows + rows.length, this.maxRows)
             await this.addRows(rows, isHtml ? this.htmlBudget : this.rowBudget)
             this.writer.markHeaderRows()
@@ -393,7 +387,15 @@ class StreamingXlsxWriter implements XlsxWriter {
 
     async writeChunk(html: HtmlInput): Promise<void> {
         this.dataWritten = true
-        await this.guard(() => this.addRows(parseHtmlRows(html, this.writer.protectsSheet, this.htmlRichText), this.htmlBudget))
+        await this.guard(() => this.addRows(this.parseHtml(html), this.htmlBudget))
+    }
+
+    private parseHtml(html: HtmlInput): RowInput[] {
+        return parseHtmlRows(html, this.writer.protectsSheet, this.htmlRichText, () => {
+            if (this.badCommentSizeReported) return
+            this.badCommentSizeReported = true
+            this.log(`A comment size must be from ${MIN_COMMENT_SIDE} to ${MAX_COMMENT_SIDE} pixels. The writer uses the default size.`)
+        })
     }
 
     async addImage(source: ImageSource, options: AddImageOptions): Promise<void> {

@@ -1,5 +1,6 @@
 import { CellValue } from './cell-values'
 import { CellImage, ImageSource } from './image-types'
+import { RichTextValue } from './rich-text'
 
 /**
  * A formula cell. The reader gives it with `formulas: true`, and `writeObjects` and `writeRows` write it as a live formula.
@@ -33,4 +34,14 @@ export class ImageValue {
 /** Makes a picture cell for `writeObjects`. The size is in CSS pixels. See `CellImage`. */
 export function image(source: ImageSource, options: { width?: number, height?: number, alt?: string } = {}): ImageValue {
     return new ImageValue({ source, ...options })
+}
+
+export function plainValue(value: unknown): CellValue {
+    if (value === null || value === undefined) return null
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) return value
+    if (typeof value === 'bigint') return value.toString()
+    if (typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) {
+        return value instanceof RichTextValue ? value as unknown as CellValue : String(value)
+    }
+    return JSON.stringify(value)
 }

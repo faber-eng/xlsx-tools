@@ -85,7 +85,7 @@ function hasFormat(fields: ArrayLike<number>, index: number, format: RunFormat):
     return fields[index + 1] === format.bits && fields[index + 2] === format.color && fields[index + 3] === format.size
 }
 
-function splitsPair(text: string, position: number): boolean {
+export function splitsPair(text: string, position: number): boolean {
     const before = text.charCodeAt(position - 1)
     const after = text.charCodeAt(position)
     return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
@@ -241,8 +241,8 @@ function runPropertiesXml(font: RunFont, bits: number, color: number, size: numb
     return `${xml}</${prefix}rPr>`
 }
 
-/** The `<c>` element of a cell with runs. `prefix` is the namespace prefix of the sheet with its colon, or an empty text. */
-export function richCellXml(reference: string, styleIndex: number, text: string, runs: Uint32Array, font: RunFont, prefix = ''): string {
+/** The content of a text with runs. With `plainRuns`, each run without a format has no `rPr`, not only the first one. */
+export function runsXml(text: string, runs: Uint32Array, font: RunFont, prefix: string, plainRuns: boolean): string {
     const textStart = `<${prefix}t xml:space="preserve">`
     const textEnd = `</${prefix}t>`
     let content = ''
@@ -251,11 +251,15 @@ export function richCellXml(reference: string, styleIndex: number, text: string,
         const escaped = escapeExcelText(text.slice(runs[index], end))
         if (escaped === '') continue
         // Excel gives the cell font only to a first run without `rPr`. A later one gets the default font of the workbook.
-        const properties = content === '' && isPlain(runs, index) ? '' : runPropertiesXml(font, runs[index + 1], runs[index + 2], runs[index + 3], prefix)
+        const properties = (plainRuns || content === '') && isPlain(runs, index) ? '' : runPropertiesXml(font, runs[index + 1], runs[index + 2], runs[index + 3], prefix)
         content += `<${prefix}r>${properties}${textStart}${escaped}${textEnd}</${prefix}r>`
     }
-    if (content === '') content = textStart + textEnd
-    return `<${prefix}c r="${reference}" s="${styleIndex}" t="inlineStr"><${prefix}is>${content}</${prefix}is></${prefix}c>`
+    return content === '' ? textStart + textEnd : content
+}
+
+/** The `<c>` element of a cell with runs. `prefix` is the namespace prefix of the sheet with its colon, or an empty text. */
+export function richCellXml(reference: string, styleIndex: number, text: string, runs: Uint32Array, font: RunFont, prefix = ''): string {
+    return `<${prefix}c r="${reference}" s="${styleIndex}" t="inlineStr"><${prefix}is>${runsXml(text, runs, font, prefix, false)}</${prefix}is></${prefix}c>`
 }
 
 export function largestRunSize(runs: Uint32Array): number {

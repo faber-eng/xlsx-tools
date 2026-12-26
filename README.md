@@ -565,7 +565,7 @@ await writer.writeRows([{ cells: [{ value: 10 }, { value: null, formula: '=A2*2'
 - A column type in the header does not change a formula cell. The saved result uses the column type when it can.
 - A formula has a length limit. See [Limits](#limits).
 - The library does not calculate formulas. Excel and LibreOffice do.
-- LibreOffice does not decode text of the form `_xHHHH_` in a formula, for example `_x0041_`. The text in the formula then shows `_x005F_`, and a formula with a sheet name of this form gives `#NAME?`. Excel shows both correctly.
+- LibreOffice does not decode text of the form `_xHHHH_`, for example `_x0041_`, in some places. These are a formula, the values of a drop-down list and the number format of a chart. The text there then shows `_x005F_`, and a formula with a sheet name of this form gives `#NAME?`. Excel shows both correctly.
 
 #### Links
 

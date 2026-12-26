@@ -1,9 +1,10 @@
 import { absolutePath } from './src/absolute-path'
 import { BufferSink } from './src/byte-sink'
+import { openOutput } from './src/encrypted-sink'
+import { checkOutputPassword } from './src/password-rules'
 import { mentionLeftover, openFileOutput } from './src/file-output'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'
 import { HtmlInput } from './src/html-template'
-import { refuseOutputPassword } from './src/password-rules'
 import { Budget, budgetOf, cellLimitError } from './src/limits'
 import { WorkbookLimitError } from './src/workbook-limits'
 import { CellStyle } from './src/style-registry'
@@ -88,6 +89,11 @@ export interface HtmlConvertOptions extends CellTypingOptions {
      * The default is a last stop: a server that reads HTML from users sets a lower value.
      */
     maxHtmlCells?: number
+    /**
+     * The password to open the file, 1 to 255 UTF-16 units (AES-256, SHA-512). `undefined` makes a file without a password.
+     * A file with a password needs a temporary file in the temporary folder of the system.
+     */
+    password?: string
 }
 
 export interface StreamOptions extends HtmlConvertOptions {
@@ -131,7 +137,8 @@ async function writeTable(
     const minimumColumnCount = tableWidth(rows, budget)
     assertSheetLayout(widthOptions(typingOptions))
     const bufferSink = outputPath ? undefined : new BufferSink()
-    const writer = new WorkbookStreamWriter(bufferSink ?? openFileOutput(outputPath as string), { ...widthOptions(typingOptions), backgroundDeflate: bufferSink === undefined && typingOptions.backgroundCompression === true })
+    const sink = openOutput(() => bufferSink ?? openFileOutput(outputPath as string), typingOptions.password)
+    const writer = new WorkbookStreamWriter(sink, { ...widthOptions(typingOptions), backgroundDeflate: bufferSink === undefined && typingOptions.backgroundCompression === true })
     const layout = new TableLayout(writer, { ...typingOptions, minimumColumnCount })
     try {
         for (const row of rows) {
@@ -178,8 +185,8 @@ export default class XlsxTools {
      * Without `outputPath`, the function returns a buffer that contains the file.
      */
     static async convert(html: HtmlInput, outputPath?: string, options: HtmlConvertOptions = {}): Promise<string | Buffer> {
-        refuseOutputPassword(options)
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
+        checkOutputPassword(options.password)
         try {
             return await writeTable(readTableRows(html), outputPath, options, budget)
         } catch (error) {
@@ -206,9 +213,9 @@ export default class XlsxTools {
      * The full HTML string stays in memory. For large exports, use `createXlsxWriter`.
      */
     static async convertStream(html: HtmlInput, outputPath?: string, options: StreamOptions = {}): Promise<string | Buffer> {
-        refuseOutputPassword(options)
         const chunkSize = chunkSizeOf(options)
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
+        checkOutputPassword(options.password)
         let chunkNumber = 0
         let totalRows = 0
         try {
@@ -231,11 +238,12 @@ export default class XlsxTools {
      * For an async API with backpressure, use `createXlsxWriter`.
      */
     static createStreamProcessor(outputPath?: string, options: StreamOptions = {}): TableStreamProcessor {
-        refuseOutputPassword(options)
         const chunkSize = chunkSizeOf(options)
         const log = options.logger ?? (() => {})
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         const outputFile = outputPath ? absolutePath(outputPath) : undefined
+        let password = options.password
+        checkOutputPassword(password)
         let session: { writer: WorkbookStreamWriter, layout: TableLayout, bufferSink?: BufferSink } | undefined
         let dataRows = 0
         let chunkNumber = 0
@@ -265,7 +273,9 @@ export default class XlsxTools {
                 try {
                     assertSheetLayout(widthOptions(options))
                     const bufferSink = outputFile ? undefined : new BufferSink()
-                    const writer = new WorkbookStreamWriter(bufferSink ?? openFileOutput(outputFile as string, { syncWrites: true }), widthOptions(options))
+                    const sink = openOutput(() => bufferSink ?? openFileOutput(outputFile as string, { syncWrites: true }), password)
+                    password = undefined
+                    const writer = new WorkbookStreamWriter(sink, widthOptions(options))
                     session = { writer, layout: new TableLayout(writer, options), bufferSink }
                     const rows = asHeaderRows(parseHtmlRows(headerHtml))
                     for (const row of rows) session.layout.addRow(row, budget)

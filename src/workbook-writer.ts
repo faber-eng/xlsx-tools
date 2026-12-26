@@ -4,6 +4,8 @@ import * as path from 'path'
 import { mentionLeftover } from './file-output'
 import { utf8Bytes, ZipWriter } from './zip-writer'
 import { ByteSink } from './byte-sink'
+import { EncryptingSink } from './encrypted-sink'
+import type { SpoolCipher } from './spool-cipher'
 import { ChartDataSheet, chartPartXml } from './chart-part'
 import { ChartError, MAX_CHARTS, MAX_CHARTS_PER_SHEET, ResolvedChart } from './chart-types'
 import {
@@ -588,6 +590,7 @@ export class WorkbookStreamWriter {
     private directoryBytes = ZIP_END_RECORD_BYTES
     private ending = false
     private readonly backgroundDeflate: boolean
+    private readonly spoolCipher: SpoolCipher | undefined
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
@@ -607,6 +610,7 @@ export class WorkbookStreamWriter {
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
         this.backgroundDeflate = options.backgroundDeflate === true
         this.imageOptions = resolveImageOptions(options)
+        if (sink instanceof EncryptingSink) this.spoolCipher = sink.spoolCipher
 
         this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)
         this.entryLimit = Math.min(options.maxEntryBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)
@@ -652,7 +656,7 @@ export class WorkbookStreamWriter {
     /** The store of the images. The writer makes it at the first image. */
     get imageStore(): ImageStore {
         this.assertOpen()
-        if (this.images === undefined) this.images = new ImageStore(this.imageOptions, media => this.checkEntryBudget(media))
+        if (this.images === undefined) this.images = new ImageStore(this.imageOptions, media => this.checkEntryBudget(media), this.spoolCipher)
         return this.images
     }
 
@@ -987,7 +991,7 @@ export class WorkbookStreamWriter {
     private drawingOf(sheet: OpenSheet): DrawingSheet {
         if (sheet.drawing === undefined) {
             this.drawingSheets++
-            const drawing = new DrawingSheet(() => this.drawingDirectory(), `anchors-${sheet.record.sheetId}.tmp`)
+            const drawing = new DrawingSheet(() => this.drawingDirectory(), `anchors-${sheet.record.sheetId}.tmp`, this.spoolCipher)
             sheet.drawing = drawing
             this.checkEntryBudget(this.images?.count ?? 0)
         }

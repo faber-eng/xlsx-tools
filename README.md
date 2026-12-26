@@ -23,7 +23,7 @@ Write, read and convert Excel files in Node.js and Bun, with flat memory. The re
 
 | Format | File names | Read | Write | Convert from | Convert to | Notes |
 |---|---|---|---|---|---|---|
-| Excel workbook (Office Open XML) | `.xlsx` | Yes | Yes | To CSV, JSON, NDJSON | From CSV, JSON, NDJSON, `.xls`, `.ods`, HTML, SpreadsheetML, tab text | The reader opens a file with a password. The writer does not set one. |
+| Excel workbook (Office Open XML) | `.xlsx` | Yes | Yes | To CSV, JSON, NDJSON | From CSV, JSON, NDJSON, `.xls`, `.ods`, HTML, SpreadsheetML, tab text | The reader opens a file with a password. The writer can set one. |
 | Excel 97-2003 (BIFF8) | `.xls` | Yes | No | To CSV, JSON, NDJSON, `.xlsx` | No | 65,536 rows and 256 columns in each sheet. The reader opens a file with an RC4 password. Excel 5.0, 95 and 2.x to 4.x files cause `UNSUPPORTED`. |
 | OpenDocument spreadsheet (LibreOffice) | `.ods`, `.ots` | Yes | No | To CSV, JSON, NDJSON, `.xlsx` | No | Results of formulas only. A file with a password causes `ENCRYPTED`. |
 | HTML table | `.html`, `.htm`, or `.xls` | Yes. One sheet for each `<table>`. | The input of the writer | To CSV, JSON, NDJSON, `.xlsx` | No | The writer takes HTML rows as input. It does not write an HTML file. |
@@ -35,7 +35,7 @@ Write, read and convert Excel files in Node.js and Bun, with flat memory. The re
 
 **The reader finds the format from the first bytes, not from the file name.** A file with the wrong extension works. This is the reason that bank and SAP `.xls` files work. See [Read HTML tables, SpreadsheetML and tab-separated text](#read-html-tables-spreadsheetml-and-tab-separated-text) for the detection order.
 
-Not supported: `.xlsb`, `.fods`, Excel 5.0/95 and older `.xls` files, and the write of `.xls`, `.ods`, HTML or XML files. Also not supported: the write of a file with a password, `.ods` files with a password, and XOR obfuscation in old `.xls` files. See [Read a file with a password](#read-a-file-with-a-password).
+Not supported: `.xlsb`, `.fods`, Excel 5.0/95 and older `.xls` files, and the write of `.xls`, `.ods`, HTML or XML files. Also not supported: `.ods` files with a password, and XOR obfuscation in old `.xls` files. See [Write a file with a password](#write-a-file-with-a-password) and [Read a file with a password](#read-a-file-with-a-password).
 
 ### Text encodings
 
@@ -863,6 +863,42 @@ A row with `header: true` throws an error. The header is in the template.
 
 The memory does not grow with the number of rows. The library holds the template row, the list of hidden names, one block of rows and the small tables of the template. See [Memory of templates](#memory-of-templates) and the [limits](#limits).
 
+### Write a file with a password
+
+Give the option `password`. Excel and LibreOffice then ask for this password when a person opens the file. The library uses AES with a key of 256 bits and SHA-512, as Excel does (agile encryption).
+
+```ts
+import { createXlsxWriter } from '@faber-eng/xlsx-tools'
+
+const password = process.env.REPORT_PASSWORD
+if (!password) throw new Error('REPORT_PASSWORD is not set')
+
+const writer = createXlsxWriter('salary.xlsx', { password })
+await writer.writeObjects([{ name: 'Ann', salary: 5000 }])
+await writer.end()
+```
+
+**Do the check in the example.** `undefined` means no password. A variable that is not set thus gives a plain file and no error. `null` and `''` cause a `TypeError`.
+
+| Function | Option |
+|---|---|
+| `createXlsxWriter`, `csvToXlsx`, `jsonToXlsx`, `convert`, `convertToFile`, `convertToBuffer`, `convertStream`, `createStreamProcessor` | `password` |
+| `createWriter` of a template | `password` |
+| `xlsToXlsx` | `outputPassword` |
+
+- **A source with a password does not protect the output.** `xlsToXlsx` and a filled template write a file without a password, unless you give `outputPassword` or `password`.
+- **The password.** It has 1 to 255 UTF-16 units. The library refuses `VelvetSweatshop`, because Excel opens such a file without a question. A bad value causes a `TypeError`, before the library opens the output.
+- **The password is for the workbook.** `addSheet` does not take it.
+- **The first byte comes at the end.** A stream gets no byte before `end()`. An HTTP response thus starts late, and a proxy or a browser can stop a request that is silent for too long.
+- **Disk space.** The library writes the package to a temporary folder in `tempDir`, named `xlsx-tools-encrypt-*`. You need disk space for two times the size of the file. `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` also have the option `tempDir`. The `convert` functions and templates use the temporary folder of the system.
+- **Temporary files.** The temporary files of the writer hold encrypted bytes only: the package, pictures and picture places. The temporary copy of a plain source stays plain: a `Readable`, a converted text file and `content.xml` of an `.ods` file.
+- **Cost.** The password adds the time for the key (100,000 rounds of SHA-512) and for the encryption of the file. The memory that the writer keeps does not grow with the number of rows. See [Memory of the writer](#memory-of-the-writer).
+- **Size.** The file before the encryption can have 2,097,152,000 bytes. More causes `WorkbookLimitError` with the code `LIMIT`.
+- **A lost password cannot be found again.** Keep it in a safe place.
+- **What the password does not do.** It does not prove who made the file. A short or common password does not protect the file, because a person can try many passwords on a copy.
+
+On the command line, see [Command line](#command-line).
+
 ### Write a CSV file
 
 `createCsvWriter` writes rows to a CSV file or to a `Writable`, for example an HTTP response. It writes each row at once, so memory stays flat for any number of rows.
@@ -1014,9 +1050,9 @@ try {
 }
 ```
 
-`readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `openTemplate` take the same option. In `xlsToXlsx`, the option has the name `sourcePassword`, because that function also writes a workbook. There, `password` causes a `TypeError`. On the command line, see [Command line](#command-line).
+`readRows`, `readObjects`, `xlsxToCsv`, `xlsxToJson` and `openTemplate` take the same option. In `xlsToXlsx`, the option has the name `sourcePassword`, because that function also writes a workbook. There, `password` causes a `TypeError`, and `outputPassword` sets the password of the new file. On the command line, see [Command line](#command-line).
 
-**The output has no password.** `xlsToXlsx`, the conversions and a filled template write a file without a password, also when the input has one. The library cannot set a password on an output in this version. An option `password` in a function that writes a workbook causes a `TypeError`, so that nobody gets a file without protection by mistake.
+**The password of the input does not go to the output.** `xlsToXlsx` and a filled template write a file without a password, also when the input has one. To protect the output, see [Write a file with a password](#write-a-file-with-a-password).
 
 | File | What the reader opens |
 |---|---|
@@ -1310,7 +1346,7 @@ await csvToXlsx('orders-kr.csv', 'orders.xlsx', { encoding: 'euc-kr' })
 - An error value such as `#DIV/0!` becomes text.
 - A row that is missing in the source stays missing. The row numbers do not change. The new file has no XML for a missing row or an empty cell, so its size follows the number of cells in the source.
 - A date before 1900-03-01, and a time without a date, become text such as `1899-12-30 12:00:00`. The writer cannot store them as a date.
-- The option `sourcePassword` opens a source that has a password. **The new file has no password.**
+- The option `sourcePassword` opens a source that has a password. **The new file does not get this password.** Give `outputPassword` to protect the new file.
 - The new sheet has the name of the source sheet, unless you set `sheetName`. A sheet of an HTML file is `Table1`, `Table2` and so on. A sheet name that `.xlsx` cannot hold causes `BAD_XLS` (for `.xls`) or `BAD_XML` (for SpreadsheetML). Set `sheetName` to fix it.
 - The first row is the header row. It is bold and frozen. Set `header: false` to turn this off.
 - `sheetOverflow: 'newSheet'` works as in `csvToXlsx`. An `.xls` sheet has 65,536 rows, so a sheet is full only when you set a smaller `maxRows`.
@@ -1345,7 +1381,19 @@ XLSX_TOOLS_PASSWORD="$(cat password.txt)" xlsx-tools sheets salary.xlsx
 - `--password-file <file>` takes the first line of a UTF-8 file. The file has 4,096 bytes at most.
 - The variable `XLSX_TOOLS_PASSWORD` applies when there is no `--password-file`.
 - There is no `--password` option, because other users of the computer can see the arguments of a process.
-- **The output of `convert` has no password in this version,** also when the input has one.
+
+To write an `.xlsx` output with a password, `convert` takes it from a second file or variable:
+
+```sh
+xlsx-tools convert salary.csv salary.xlsx --output-password-file password.txt
+XLSX_TOOLS_OUTPUT_PASSWORD="$(cat password.txt)" xlsx-tools convert old.xls new.xlsx
+```
+
+- `--output-password-file <file>` takes the first line of a UTF-8 file. The file has 4,096 bytes at most.
+- The variable `XLSX_TOOLS_OUTPUT_PASSWORD` applies when there is no `--output-password-file`.
+- An empty variable is an error. It does not give a plain file.
+- A CSV or JSON output cannot have a password. With the option or the variable set, the command fails and writes nothing.
+- Without the option and the variable, **the output has no password,** also when the input has one.
 
 The options and the exit codes are in [Command line options](#command-line-options).
 
@@ -1383,7 +1431,7 @@ The library makes a temporary file in the folder of the output. At the end it re
 - **Mode and owner (Linux and macOS).** The new file gets the mode, the group and the owner of the old file. Only root can keep the owner of a different user. When the group or the owner cannot stay, the writer makes the mode smaller, so nobody gets more access from the mode.
 - **Windows.** When another program has the old file open, the library tries for 2 seconds. Then `end()` fails, and the old file stays.
 - **Links.** A symbolic link stays, and the file behind it is new. The other name of a hard link keeps the old bytes.
-- **Files that stay.** When somebody stops the process (`process.exit()`, Ctrl+C, a kill), a temporary file stays in the folder. Its name is `.xlsx-tools-<16 hex characters>.tmp`. The library does not remove old ones, because another process can own them. Call `abort()` in your handler for Ctrl+C.
+- **Files that stay.** When somebody stops the process (`process.exit()`, Ctrl+C, a kill), a temporary file stays in the folder. Its name is `.xlsx-tools-<16 hex characters>.tmp`. The library does not remove old ones, because another process can own them. Call `abort()` in your handler for Ctrl+C. An export with a password can also leave a folder `xlsx-tools-encrypt-*` in `tempDir`. It holds encrypted bytes only, and its key is gone with the process.
 - **Programs that watch the folder.** They see the temporary file and then a rename. They do not see a file that grows.
 - **Power failure.** After a power failure, the old file can still be at the path, also when `end()` reported success. When there was no old file, the new file can be empty or incomplete.
 - **Extended attributes.** The new file does not keep them.
@@ -1428,7 +1476,8 @@ The writer opens the output at once. Always call `end()` or `abort()`. An old fi
 | `backgroundCompression` | `false` | `true`: compress in a zlib stream in the thread pool, so the event loop stays free. See [Compression and the event loop](#compression-and-the-event-loop). |
 | `detectNumbers` | `false` | Converts plain number text such as `1234.5` in body cells to numbers. Text with a leading zero (`007`) or more than 11 digits, for example a phone number, stays text. See [Numbers and dates](#numbers-and-dates). |
 | `dateTimeZone` | `"local"` | The time zone for a `Date` object. Use `"utc"` to keep UTC times. Date text with `Z` or an offset always gives the UTC time, and this option has no effect on it. |
-| `tempDir` | the temporary folder of the system | The folder for the temporary picture files. The writer makes no temporary file for a workbook without pictures. |
+| `tempDir` | the temporary folder of the system | The folder for the temporary files. Without a password, the writer makes no temporary file for a workbook without pictures. |
+| `password` | none | The password to open the file. See [Write a file with a password](#write-a-file-with-a-password). |
 | `resolveImage` | none | A function that gives the source for an HTML `<img>` that is not a `data:` URI. It gets the `src`. It returns a source, or nothing to skip the image. See [HTML images](#html-images). |
 | `onImageError` | `'skip'` | `'skip'` skips a bad image. `'error'` stops the export with an `ImageError`. |
 | `maxImageBytes` | see [Limits](#limits) | The size of one image. The writer checks the length of a `data:` URI before it decodes the URI. |
@@ -1436,7 +1485,7 @@ The writer opens the output at once. Always call `end()` or `abort()`. An old fi
 | `maxImageFiles` | see [Limits](#limits) | The different images in the workbook. |
 | `maxImageTotalBytes` | see [Limits](#limits) | The bytes of the different images. |
 
-`detectNumbers`, `dateTimeZone`, `autoWidth` and `maxColumnWidth` also work in `convert`, `convertToFile`, `convertToBuffer`, `convertStream` and `createStreamProcessor`. These functions have no fixed widths, so `autoWidth: true` is the same as no value.
+`password`, `detectNumbers`, `dateTimeZone`, `autoWidth` and `maxColumnWidth` also work in `convert`, `convertToFile`, `convertToBuffer`, `convertStream` and `createStreamProcessor`. These functions have no fixed widths, so `autoWidth: true` is the same as no value.
 
 | Method or property | What it does |
 |---|---|
@@ -1615,7 +1664,7 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `sheet` | all sheets | Only this sheet can hold an area. A `{{key}}` cell on another sheet is a single value. |
 | `area` | the `{{key}}` row | `{ table: 'Sales' }` or `{ sheet: 'Data', cell: 'A5' }`. With this option, the one area has this place, and every other `{{key}}` cell is a single value. |
 | `allowActiveContent` | `false` | Copy external links, OLE objects, form controls, data connections, macro sheets, web extensions and external relationships (other than hyperlinks) as they are. Without it, a template with such a part fails with `ACTIVE_CONTENT`. |
-| `password` | none | The password of an encrypted `.xlsx` template. The files that you fill have no password. See [Read a file with a password](#read-a-file-with-a-password). |
+| `password` | none | The password of an encrypted `.xlsx` template. The files that you fill do not get it. To protect them, give `password` to `createWriter`. See [Write a file with a password](#write-a-file-with-a-password). |
 
 `openTemplate` reads and checks everything that it can before an output exists. A bad template fails here, and no output file exists. When the areas depend on the option `values` of `createWriter`, the library cannot check the rows of the areas yet. It checks them at the first write, and the error comes from `writeRows`, `writeObjects`, `writeChunk` or `end`. `maxSourceBytes` and `maxUncompressedBytes` must be finite numbers of 0 or more. Another value is a `TypeError`.
 
@@ -1748,6 +1797,7 @@ It takes the read options `sheet`, `dates`, `dateTimeZone`, `types`, `encoding`,
 |---|---|
 | `--from <format>`, `--to <format>` | `xlsx`, `xls`, `ods`, `html`, `xml`, `spreadsheetml`, `csv`, `tsv`, `json` or `ndjson`. They replace the extension. `xls`, `ods`, `html`, `xml` and `spreadsheetml` all mean a workbook file, and they are for input only. `--to html` and `--to xml` cause a usage error. |
 | `--password-file <file>` | The first line of the file is the password of an `.xlsx` or `.xls` input. The variable `XLSX_TOOLS_PASSWORD` does the same. A conversion from CSV or JSON does not take this option. |
+| `--output-password-file <file>` | The first line of the file is the password to open the `.xlsx` output. The variable `XLSX_TOOLS_OUTPUT_PASSWORD` does the same. A CSV or JSON output does not take them. |
 | `--sheet <name or index>` | The sheet to read. A value of only digits is the name of a sheet that has this name, and an index when there is none. For `.xlsx` output from CSV or JSON, it is the name of the sheet. For `.xls` to `.xlsx`, it is the sheet to read, and the new sheet has the same name. |
 | `--delimiter <character>` | Also `tab`, `comma`, `semicolon`, `pipe`, and `auto` for CSV input. |
 | `--bom`, `--eol <lf\|crlf>`, `--escape-formulas` | CSV output. |
@@ -1830,9 +1880,11 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
 | | `WorkbookLimitError` (code `LIMIT`) | More cells than `maxCells`, in `csvToXlsx` or `jsonToXlsx`, or more cells than `maxHtmlCells` from HTML input. | Set the limit higher, or reject the input. |
 | | `TypeError` | `maxTextChars`, `maxCells`, `maxHtmlCells` or `maxOutputBytes` is not a number of 0 or more. | Give a number, or `Infinity`. |
-| | `TypeError` | The option `password` or `sourcePassword` is not a string of 1 to 255 UTF-16 units. | Give a valid password. |
-| | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword`. |
-| | `TypeError` | A function that writes a workbook got the option `password`. This version cannot set a password on a file. | Remove the option. |
+| | `TypeError` | The option `password`, `sourcePassword` or `outputPassword` is not a string of 1 to 255 UTF-16 units. | Give a valid password. |
+| | `TypeError` | The password of an output is `VelvetSweatshop`. | Use a different password. |
+| | `TypeError` | `addSheet` got the option `password`. | Give the password to `createXlsxWriter`. |
+| | `WorkbookLimitError` (code `LIMIT`) | An export with a password is larger than 2,097,152,000 bytes. | Write more than one file. |
+| | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword` or `outputPassword`. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
 The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage error).
@@ -1887,6 +1939,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Rows that `toArray()` collects | 100,000 | `maxRows` of `toArray` (1 to 1,048,576) | `LIMIT`, and the reader closes the source |
 | Shared strings | 256 MiB | `maxSharedStringBytes` | `LIMIT` |
 | Password | 1 to 255 UTF-16 units | fixed | `TypeError` |
+| Size of an export with a password, before the encryption | 2,097,152,000 bytes | fixed | `LIMIT` |
 | Key rounds of an encrypted `.xlsx` file | 1,000,000 | fixed | `LIMIT` |
 | `EncryptionInfo` stream of an encrypted `.xlsx` file | 65,536 bytes | fixed | `LIMIT` |
 | Key encryptors of an encrypted `.xlsx` file | 16 | fixed | `LIMIT` |
@@ -2249,6 +2302,7 @@ The tests in [`test/memory-safety.test.ts`](https://github.com/faber-eng/xlsx-to
 | Links | None. Each link is a `HYPERLINK` formula in its own cell. |
 | Pictures | No image bytes. Each different picture goes one time to a temporary file with the mode `0600`. SHA-256 finds equal images. The anchors of one sheet go to a second temporary file. The writer removes the files when the export ends, stops or fails. `tempDir` sets the folder. A workbook without pictures makes no temporary file. |
 | Charts | A small description for each chart, until its sheet closes. |
+| Password | 64 KiB for the segments and 64 KiB for the copy at the end. The package goes to a temporary file, and the disk needs two times the size of the file. |
 
 ### Memory of the reader
 
@@ -2448,7 +2502,8 @@ Other agents can read the same file. It is a Markdown file.
 
 - [x] Step 8: read `.ods` files
 - [x] Step 9, first part: read files with a password
-- [ ] Step 9: protection, write with a password, comments, conditional formats and rich text
+- [x] Step 9, second part: write files with a password
+- [ ] Step 9: protection, comments, conditional formats and rich text
 - [ ] Speed pass and API review
 - [ ] 1.0.0
 
@@ -2467,7 +2522,7 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read files<br/>with a password"] --> s9["9. Protection, write<br/>passwords, comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9["9. Protection, comments,<br/>conditional formats,<br/>rich text"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 

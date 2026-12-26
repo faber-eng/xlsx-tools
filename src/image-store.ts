@@ -1,10 +1,11 @@
-import { createHash, Hash } from 'crypto'
+import { Cipher, createHash, Hash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { promisify } from 'util'
 import { ImageHeaderError, ImageHeaderParser, ImageInfo, ImageType } from './image-header'
 import { ImageError, ImageSource, ResolvedImageOptions } from './image-types'
+import { SpoolCipher } from './spool-cipher'
 
 const readAsync = promisify(fs.read)
 const BLOCK_SIZE = 64 * 1024
@@ -48,6 +49,7 @@ export class ImageStore {
     private readonly types: ImageType[] = []
     private readonly widths: number[] = []
     private readonly heights: number[] = []
+    private readonly starts: Buffer[] = []
     private readonly digests = new Map<string, number>()
     private readonly objectCache = new WeakMap<object, number>()
     private readonly stringCache = new Map<string, number>()
@@ -56,7 +58,8 @@ export class ImageStore {
     private htmlSourcesLength = 0
     private stopped = false
 
-    constructor(readonly options: ResolvedImageOptions, private readonly checkEntries: (mediaCount: number) => void) {}
+    /** With `cipher`, the temporary file holds encrypted bytes. */
+    constructor(readonly options: ResolvedImageOptions, private readonly checkEntries: (mediaCount: number) => void, readonly cipher?: SpoolCipher) {}
 
     get count(): number {
         return this.offsets.length
@@ -140,7 +143,9 @@ export class ImageStore {
     readBlock(index: number, offset: number, target: Uint8Array): number {
         const wanted = Math.min(target.length, this.lengths[index] - offset)
         if (wanted <= 0 || this.descriptor === undefined) return 0
-        return fs.readSync(this.descriptor, target, 0, wanted, this.offsets[index] + offset)
+        const read = fs.readSync(this.descriptor, target, 0, wanted, this.offsets[index] + offset)
+        if (this.cipher !== undefined) target.set(this.cipher.cipherAt(this.starts[index], offset).update(target.subarray(0, read)))
+        return read
     }
 
     lengthOf(index: number): number {
@@ -164,7 +169,7 @@ export class ImageStore {
         }
     }
 
-    register(digest: string, startPosition: number, length: number, info: ImageInfo): number {
+    register(digest: string, startPosition: number, length: number, info: ImageInfo, start: Buffer | undefined): number {
         this.assertActive()
         const existing = this.digests.get(digest)
         if (existing !== undefined) return existing
@@ -182,6 +187,7 @@ export class ImageStore {
         this.types.push(info.type)
         this.widths.push(info.width)
         this.heights.push(info.height)
+        if (start !== undefined) this.starts.push(start)
         this.end = startPosition + length
         const index = this.offsets.length - 1
         this.digests.set(digest, index)
@@ -271,10 +277,14 @@ class Ingest {
     private readonly parser = new ImageHeaderParser()
     private readonly startPosition: number
     private length = 0
+    private readonly start: Buffer | undefined
+    private readonly encryption: Cipher | undefined
 
     constructor(private readonly store: ImageStore, private readonly where: string) {
         store.openSpool()
         this.startPosition = store.spoolEnd
+        this.start = store.cipher?.newStart()
+        if (this.start !== undefined) this.encryption = store.cipher?.cipherAt(this.start, 0)
     }
 
     push(chunk: Uint8Array): void {
@@ -290,7 +300,8 @@ class Ingest {
         } catch (error) {
             throw this.headerError(error)
         }
-        this.store.writeSpool(chunk, this.startPosition + this.length - chunk.length)
+        const stored = this.encryption === undefined ? chunk : this.encryption.update(chunk)
+        this.store.writeSpool(stored, this.startPosition + this.length - chunk.length)
     }
 
     finish(): number {
@@ -300,7 +311,7 @@ class Ingest {
         } catch (error) {
             throw this.headerError(error)
         }
-        return this.store.register(this.hash.digest('base64'), this.startPosition, this.length, info)
+        return this.store.register(this.hash.digest('base64'), this.startPosition, this.length, info, this.start)
     }
 
     private headerError(error: unknown): Error {

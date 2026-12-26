@@ -6,11 +6,11 @@ import { XlsxReadError } from './xlsx-read-error'
 export const ROUNDS_PER_SLICE = 4096
 export const SEGMENT_BYTES = 4096
 
-const VERIFIER_INPUT_BLOCK = Buffer.from('fea7d2763b4b9e79', 'hex')
-const VERIFIER_HASH_BLOCK = Buffer.from('d7aa0f6d3061344e', 'hex')
-const KEY_VALUE_BLOCK = Buffer.from('146e0be7abacd0d6', 'hex')
-const HMAC_KEY_BLOCK = Buffer.from('5fb2ad010cb9e1f6', 'hex')
-const HMAC_VALUE_BLOCK = Buffer.from('a0677f02b22c8433', 'hex')
+export const VERIFIER_INPUT_BLOCK = Buffer.from('fea7d2763b4b9e79', 'hex')
+export const VERIFIER_HASH_BLOCK = Buffer.from('d7aa0f6d3061344e', 'hex')
+export const KEY_VALUE_BLOCK = Buffer.from('146e0be7abacd0d6', 'hex')
+export const HMAC_KEY_BLOCK = Buffer.from('5fb2ad010cb9e1f6', 'hex')
+export const HMAC_VALUE_BLOCK = Buffer.from('a0677f02b22c8433', 'hex')
 
 export interface StopSignal {
     readonly closed: boolean
@@ -74,12 +74,12 @@ export function segmentIv(hash: OfficeHash, salt: Buffer, segment: number): Buff
     return fit(digest(hash, salt, block), 16)
 }
 
-function digest(hash: OfficeHash, first: Buffer, second: Buffer): Buffer {
+export function digest(hash: OfficeHash, first: Buffer, second: Buffer): Buffer {
     return createHash(hash).update(first).update(second).digest()
 }
 
 /** Cuts the value, or fills it with 0x36. It clears `value`. */
-function fit(value: Buffer, length: number): Buffer {
+export function fit(value: Buffer, length: number): Buffer {
     const result = Buffer.alloc(length, 0x36)
     value.copy(result)
     value.fill(0)

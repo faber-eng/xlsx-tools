@@ -3,7 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as util from 'util'
 import { csvToXlsx, jsonToXlsx, openWorkbook, xlsToXlsx, xlsxToCsv, xlsxToJson } from './index'
-import { checkPassword } from './src/password-rules'
+import { checkOutputPassword, checkPassword } from './src/password-rules'
 import { isSameFile } from './src/same-file'
 import { labelEncoding, TEXT_ENCODING_NAMES } from './src/text-encoding'
 import type { CsvToXlsxOptions, JsonToXlsxOptions, XlsToXlsxOptions, XlsxToCsvOptions, XlsxToJsonOptions } from './index'
@@ -13,8 +13,10 @@ const EXIT_CONVERSION_ERROR = 1
 const EXIT_USAGE_ERROR = 2
 
 const PASSWORD_VARIABLE = 'XLSX_TOOLS_PASSWORD'
+const OUTPUT_PASSWORD_VARIABLE = 'XLSX_TOOLS_OUTPUT_PASSWORD'
 const MAX_PASSWORD_FILE_BYTES = 4096
 const PASSWORD_WAYS = `Use --password-file <file> or the variable ${PASSWORD_VARIABLE}.`
+const OUTPUT_PASSWORD_WAYS = `For the password of an .xlsx output, use --output-password-file <file> or the variable ${OUTPUT_PASSWORD_VARIABLE}.`
 
 type Format = 'xlsx' | 'workbook' | 'csv' | 'tsv' | 'json' | 'ndjson'
 
@@ -53,7 +55,14 @@ Files with a password, for convert and sheets:
   --password-file <file>     The first line of the file is the password of an .xlsx or .xls input. The file has 4,096 bytes at most.
   XLSX_TOOLS_PASSWORD        The variable gives the password when there is no --password-file.
   There is no --password option, because other users of the computer can see the arguments of a process.
-  The output of convert has no password in this version, also when the input has one.
+
+An .xlsx output with a password, for convert:
+  --output-password-file <file>
+                             The first line of the file is the password to open the output. The file has 4,096 bytes at most.
+  XLSX_TOOLS_OUTPUT_PASSWORD The variable gives the password when there is no --output-password-file.
+  Without one of them, the output has no password, also when the input has one.
+  A CSV or JSON output cannot have a password. With the option or the variable set, such a conversion fails.
+  A lost password cannot be found again.
 
 Options for all conversions:
   --from <format>            xlsx, xls, ods, html, xml, spreadsheetml, csv, tsv, json or ndjson. Overrides the extension of the input.
@@ -141,6 +150,7 @@ const OPTIONS = {
     'sheet-overflow': { type: 'string' },
     'extra-keys': { type: 'string' },
     'password-file': { type: 'string' },
+    'output-password-file': { type: 'string' },
     encoding: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
     version: { type: 'boolean', short: 'v' }
@@ -228,8 +238,9 @@ function columnWidthOf(value: string | undefined): number | undefined {
 /** The value of the option would be in the message of a parse error, so this check comes before the parser. */
 function refusePasswordOption(argv: string[]): void {
     for (let index = 0; index < argv.length && argv[index] !== '--'; index++) {
-        if (argv[index] === '--password' || argv[index].startsWith('--password=')) {
-            fail(`There is no --password option, because other users of the computer can see the arguments of a process. ${PASSWORD_WAYS}`)
+        const name = argv[index].split('=', 1)[0]
+        if (name === '--password' || name === '--output-password') {
+            fail(`There is no ${name} option, because other users of the computer can see the arguments of a process. ${PASSWORD_WAYS} ${OUTPUT_PASSWORD_WAYS}`)
         }
     }
 }
@@ -265,17 +276,35 @@ function firstLineOf(file: string): string {
     }
 }
 
+function validPassword(password: string, source: string, check: (password: string) => void): string {
+    try {
+        check(password)
+    } catch (error) {
+        fail(`The password in ${source} is not valid: ${(error as Error).message}`)
+    }
+    return password
+}
+
 function passwordOf(values: Values): string | undefined {
     const file = values['password-file']
     const password = file !== undefined ? firstLineOf(file) : process.env[PASSWORD_VARIABLE] || undefined
     if (password === undefined) return undefined
-    try {
-        checkPassword(password)
-    } catch (error) {
-        const source = file !== undefined ? 'the first line of the password file' : `the variable ${PASSWORD_VARIABLE}`
-        fail(`The password in ${source} is not valid: ${(error as Error).message}`)
+    return validPassword(password, file !== undefined ? 'the first line of the password file' : `the variable ${PASSWORD_VARIABLE}`, checkPassword)
+}
+
+/** An empty variable is an error here: the user asked for a password, and a plain output would look protected. */
+function outputPasswordOf(values: Values): string | undefined {
+    const file = values['output-password-file']
+    const password = file !== undefined ? firstLineOf(file) : process.env[OUTPUT_PASSWORD_VARIABLE]
+    if (password === undefined) return undefined
+    return validPassword(password, file !== undefined ? 'the first line of the output password file' : `the variable ${OUTPUT_PASSWORD_VARIABLE}`, checkOutputPassword)
+}
+
+function refuseOutputPasswordFor(values: Values): void {
+    if (values['output-password-file'] !== undefined) fail('--output-password-file works for an .xlsx output only. A CSV or JSON output cannot have a password.')
+    if (process.env[OUTPUT_PASSWORD_VARIABLE] !== undefined) {
+        fail(`The variable ${OUTPUT_PASSWORD_VARIABLE} is set, but a CSV or JSON output cannot have a password. Remove the variable, or write an .xlsx output.`)
     }
-    return password
 }
 
 async function sheetOf(input: string, sheet: string | undefined, encoding?: string, password?: string): Promise<string | number | undefined> {
@@ -316,9 +345,11 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
         fail(`Converting ${from} to ${to} is not supported. This tool converts to and from .xlsx. Convert to .xlsx first.`)
     }
     if (!readsWorkbook && values['password-file'] !== undefined) {
-        fail('--password-file opens a workbook file. The output of this tool has no password.')
+        fail(`--password-file opens a workbook file. ${OUTPUT_PASSWORD_WAYS}`)
     }
+    if (to !== 'xlsx') refuseOutputPasswordFor(values)
     const password = readsWorkbook ? passwordOf(values) : undefined
+    const outputPassword = to === 'xlsx' ? outputPasswordOf(values) : undefined
 
     const source: string | NodeJS.ReadableStream = input === '-' ? process.stdin : input
     if (input === '-') streams.stdinUsed = true
@@ -335,6 +366,7 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
         const options: XlsToXlsxOptions = {
             sheet: await sheetOf(input, values.sheet, encoding, password),
             sourcePassword: password,
+            outputPassword,
             maxUncompressedBytes: finiteLimitOf('--max-uncompressed-bytes', values['max-uncompressed-bytes']),
             maxSourceBytes: finiteLimitOf('--max-source-bytes', values['max-source-bytes']),
             maxTextChars: limitOf('--max-text-chars', values['max-text-chars']),
@@ -377,6 +409,7 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
 
     if (from === 'csv' || from === 'tsv') {
         const options: CsvToXlsxOptions = {
+            password: outputPassword,
             delimiter: delimiter ?? 'auto',
             header: values['no-header'] === true ? false : undefined,
             types: values['no-types'] === true ? false : undefined,
@@ -391,6 +424,7 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
         await csvToXlsx(source as string, destination, options)
     } else {
         const options: JsonToXlsxOptions = {
+            password: outputPassword,
             format: from === 'ndjson' ? 'ndjson' : 'auto',
             types: values.types === true ? true : undefined,
             extraKeys: choice(values['extra-keys'], ['error', 'ignore'] as const, '--extra-keys'),
@@ -408,6 +442,7 @@ async function convert(positionals: string[], values: Values, streams: { stdinUs
 async function listSheets(positionals: string[], values: Values, streams: { stdinUsed: boolean }): Promise<void> {
     if (positionals.length !== 2) fail('The sheets command needs one input: xlsx-tools sheets <input>')
     const input = positionals[1]
+    if (values['output-password-file'] !== undefined) fail('The sheets command writes no file. Remove --output-password-file.')
     const password = passwordOf(values)
     if (input === '-') streams.stdinUsed = true
     const workbook = await openWorkbook(input === '-' ? process.stdin : input, { password })

@@ -2,7 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
-- [Encrypted files](memory/2026-12-25-passwords.md) — The reader decrypts at each read and writes no decrypted file. It checks each 64 KiB block against a table of hashes. It tries the fixed password of Excel. An agile file without an integrity element fails. One new code, `WRONG_PASSWORD`.
+- [Encrypted files](memory/2026-12-25-passwords.md) — The writer encrypts into a temporary file and writes the compound file at the end. The reader decrypts at each read and writes no decrypted file. It checks each 64 KiB block against a table of hashes. It tries the fixed password of Excel. An agile file without an integrity element fails. One new code, `WRONG_PASSWORD`.
 - [The .ods reader](memory/2026-12-25-ods-reader.md) - Values and results of formulas, no formulas. The value attributes win over the text. A repeat is a number. A temporary file for a loop over many sheets.
 - [A kept text owns its characters](memory/2026-12-25-own-text.md) - A substring of 13 characters or more keeps its full block in V8. Use `ownText`, `appendText` and `BlockTexts` in `src/own-text.ts`.
 - [The cost guard](memory/2026-12-24-cost-guard.md) - Each release is compared with 0.29.1, not with the release before it. The limit is 4% more instructions. Only the owner moves the base.

@@ -9,6 +9,19 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.33.0 (2026-12-26)
+
+### Added
+
+- **Write files with a password.** The option `password` of `createXlsxWriter` makes an `.xlsx` file that needs a password to open (AES with a key of 256 bits and SHA-512). `csvToXlsx`, `jsonToXlsx`, `convert`, `convertToFile`, `convertToBuffer`, `convertStream`, `createStreamProcessor` and `createWriter` of a template take it too. In `xlsToXlsx`, the option has the name `outputPassword`. A stream gets its first byte only in `end()`. See "Write a file with a password" in the README.
+- The command line takes the password of an `.xlsx` output from `--output-password-file <file>` or from the variable `XLSX_TOOLS_OUTPUT_PASSWORD`.
+
+### Changed
+
+- The option `password` of a function that writes a file caused a `TypeError` in 0.32.0, and older versions ignored it. Now it protects the file. If your code gives this option by mistake, remove it.
+- A value of `password` that is not `undefined` and not a valid password causes a `TypeError`.
+- With `XLSX_TOOLS_OUTPUT_PASSWORD` set, a conversion to CSV or JSON now fails. Remove the variable for such a conversion.
+
 ## 0.32.0 (2026-12-26)
 
 ### Added

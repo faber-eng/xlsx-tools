@@ -1,7 +1,7 @@
 import { Writable } from 'stream'
 import { absolutePath } from './absolute-path'
 import { ConvertError } from './convert-error'
-import { refuseOutputPassword } from './password-rules'
+import { checkOutputPassword } from './password-rules'
 import { RowInput } from './table-layout'
 import { XlsxWriteResult, XlsxWriter, XlsxWriterOptions, createXlsxWriter } from './xlsx-writer'
 
@@ -32,10 +32,10 @@ export class XlsxTarget {
         private readonly options: XlsxWriterOptions,
         private readonly overflow: SheetOverflow
     ) {
-        refuseOutputPassword(options)
         if ((options as { sheetState?: unknown }).sheetState !== undefined) {
             throw new ConvertError('BAD_OPTION', 'A conversion writes one visible sheet. Remove the sheetState option.')
         }
+        checkOutputPassword(options.password)
         this.destination = typeof destination === 'string' ? absolutePath(destination) : destination
     }
 

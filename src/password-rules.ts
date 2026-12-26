@@ -13,10 +13,13 @@ export function checkPassword(password: unknown, option = 'password'): asserts p
     if (/\p{Surrogate}/u.test(password)) throw new TypeError(`${option} must not have a lone surrogate`)
 }
 
-/** Without this check, JavaScript code gets a file without protection and no error. */
-export function refuseOutputPassword(options: object): void {
-    if ((options as { password?: unknown }).password === undefined) return
-    throw new TypeError('This version cannot set a password on a file that it writes. Remove the option "password".')
+/** `undefined` means a file without a password. */
+export function checkOutputPassword(password: unknown, option = 'password'): asserts password is string | undefined {
+    if (password === undefined) return
+    checkPassword(password, option)
+    if (password === FIXED_PASSWORD) {
+        throw new TypeError(`${option} must not be the fixed password of Excel. Excel opens such a file without a question, so it protects nothing.`)
+    }
 }
 
 export function passwordsToTry(spinCount: number, password: string | undefined): string[] {

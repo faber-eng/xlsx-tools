@@ -6,6 +6,7 @@ import { FormulaValue, ReadCellValue } from './object-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
 import { ownText } from './own-text'
+import { decodeEscapes } from './read-values'
 import { RowQueue, yieldQueued } from './row-queue'
 import { RowConversion, SheetRowsHandler, TextBudget } from './sheet-rows'
 import { labelEncoding, TextEncoding } from './text-encoding'
@@ -332,7 +333,7 @@ class WorkbookReader implements RawWorkbook {
             const sheet = workbookHandler.sheets[index]
             const relationship = relationships.get(sheet.relationshipId)
             const type = relationship === undefined || relationship.external ? 'other' : sheetTypeOf(relationship.type)
-            sheets.push({ name: sheet.name, index, state: sheet.state, type })
+            sheets.push({ name: ownText(decodeEscapes(sheet.name)), index, state: sheet.state, type })
             sheetParts.push(relationship !== undefined && type === 'worksheet' ? resolveTarget(baseDirectory, relationship.target) : undefined)
         }
         let sharedStringsPart: string | undefined

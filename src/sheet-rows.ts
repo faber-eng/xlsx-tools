@@ -139,6 +139,7 @@ export class SheetRowsHandler implements XmlHandler {
     private inInline = false
     private inInlineText = false
     private inlineText = ''
+    private earlierRuns = ''
     private phoneticDepth = 0
     private rowTextChars = 0
     private readonly formulas: boolean
@@ -178,9 +179,10 @@ export class SheetRowsHandler implements XmlHandler {
                 this.wantsText = true
                 break
             case 'row': this.openRow(attributes); break
-            case 'is': this.inInline = true; this.inlineText = ''; this.hasValue = true; break
+            case 'is': this.inInline = true; this.inlineText = ''; this.earlierRuns = ''; this.hasValue = true; break
             case 't':
                 if (this.inInline && this.phoneticDepth === 0) {
+                    if (this.inlineText !== '') this.endRun()
                     this.inInlineText = true
                     this.wantsText = true
                 }
@@ -196,7 +198,7 @@ export class SheetRowsHandler implements XmlHandler {
             if (this.valueText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
         } else if (this.inInlineText) {
             this.inlineText = appendText(this.inlineText, text)
-            if (this.inlineText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
+            if (this.earlierRuns.length + this.inlineText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
         } else if (this.inFormula) {
             this.formulaText = appendText(this.formulaText, text)
             if (this.formulaText.length > MAX_XML_TOKEN_CHARS) this.textTooLong()
@@ -225,6 +227,12 @@ export class SheetRowsHandler implements XmlHandler {
                 break
             case 'sheetData': this.finished = true; break
         }
+    }
+
+    /** Excel decodes `_xHHHH_` in each run alone. */
+    private endRun(): void {
+        this.earlierRuns = appendText(this.earlierRuns, decodeEscapes(this.inlineText))
+        this.inlineText = ''
     }
 
     private updateWantsText(): void {
@@ -273,6 +281,7 @@ export class SheetRowsHandler implements XmlHandler {
         this.hasValue = false
         this.valueText = ''
         this.inlineText = ''
+        this.earlierRuns = ''
         this.formulaKind = FORMULA_NONE
     }
 
@@ -466,7 +475,7 @@ export class SheetRowsHandler implements XmlHandler {
                 if (value === undefined) this.badCell(`it points to the shared string ${text}, which does not exist`)
                 return value
             }
-            case 'inlineStr': return decodeEscapes(this.inlineText)
+            case 'inlineStr': return appendText(this.earlierRuns, decodeEscapes(this.inlineText))
             case 'str': return decodeEscapes(text)
             case 'b': return text === '1' || text === 'true'
             case 'e': return text

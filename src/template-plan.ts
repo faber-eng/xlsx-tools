@@ -121,7 +121,10 @@ export interface TemplateStylesPlan {
 }
 
 export interface TemplateSheetPlan {
+    /** As `workbook.xml` has it, which is how the formulas of the file name the sheet. */
     name: string
+    /** As Excel shows it. */
+    shownName: string
     index: number
     part: string | undefined
     state: string

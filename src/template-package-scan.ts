@@ -3,17 +3,19 @@ import { StrictUtf8Decoder } from './strict-utf8'
 import { MAX_ROW } from './formula-references'
 import { appendText, ownText } from './own-text'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS } from './read-styles'
-import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
+import { decodeEscapes, isBuiltinDateFormat, isDateFormatCode } from './read-values'
 import { MAX_NAME_FORMULA_CHARS, MAX_PLACEHOLDER_STRINGS, MAX_RAW_XF_CHARS, MAX_TEMPLATE_CELLXFS, PLACEHOLDER_PATTERN, RawXf } from './template-plan'
 import { TemplateError } from './template-error'
 import { parseCellPosition, cellPosition } from './template-refs'
 import { PlanSet, mentionsSheet } from './template-plan-set'
+import { escapeForms } from './xml'
 import { StreamRegistry, ZipArchive } from './zip-reader'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const MAX_CONTENT_TYPE_OVERRIDES = 40000
-const MAX_SI_TEXT_CHARS = 260
+// A key has 259 characters at most, and the file can hold each one as `_xHHHH_`.
+const MAX_SI_TEXT_CHARS = 7 * 260
 
 /** Reads the parts that are not worksheets. */
 export async function scanPart(archive: ZipArchive, name: string, registry: StreamRegistry, handler: XmlHandler, required = true): Promise<boolean> {
@@ -88,12 +90,13 @@ export class ContentTypesScan implements XmlHandler {
     close(_name: string): void {}
 }
 
-/** Finds the shared strings that hold only a `{{key}}` text. A text of more than 260 characters cannot be one. */
+/** Finds the shared strings that hold only a `{{key}}` text. A very long text cannot be one. */
 export class PlaceholderScan implements XmlHandler {
     wantsText = false
     readonly found = new Map<number, string>()
     private index = -1
     private buffer = ''
+    private earlierRuns = ''
     private tooLong = false
     private inItem = false
     private phonetic = 0
@@ -103,11 +106,16 @@ export class PlaceholderScan implements XmlHandler {
             this.index++
             this.inItem = true
             this.buffer = ''
+            this.earlierRuns = ''
             this.tooLong = false
             this.phonetic = 0
         } else if (name === 'rPh') {
             this.phonetic++
         } else if (name === 't' && this.inItem && this.phonetic === 0) {
+            if (this.buffer !== '') {
+                this.earlierRuns = appendText(this.earlierRuns, decodeEscapes(this.buffer))
+                this.buffer = ''
+            }
             this.wantsText = true
         }
     }
@@ -115,9 +123,10 @@ export class PlaceholderScan implements XmlHandler {
     text(text: string): void {
         if (this.tooLong) return
         this.buffer = appendText(this.buffer, text)
-        if (this.buffer.length > MAX_SI_TEXT_CHARS) {
+        if (this.earlierRuns.length + this.buffer.length > MAX_SI_TEXT_CHARS) {
             this.tooLong = true
             this.buffer = ''
+            this.earlierRuns = ''
         }
     }
 
@@ -128,8 +137,10 @@ export class PlaceholderScan implements XmlHandler {
             this.phonetic--
         } else if (name === 'si') {
             this.inItem = false
-            if (this.tooLong || this.buffer.length < 5) return
-            const match = PLACEHOLDER_PATTERN.exec(this.buffer)
+            if (this.tooLong) return
+            const text = appendText(this.earlierRuns, decodeEscapes(this.buffer))
+            if (text.length < 5) return
+            const match = PLACEHOLDER_PATTERN.exec(text)
             if (match === null) return
             if (this.found.size >= MAX_PLACEHOLDER_STRINGS) throw new XlsxReadError('LIMIT', `The shared strings have more than ${MAX_PLACEHOLDER_STRINGS} {{key}} texts`)
             this.found.set(this.index, ownText(match[1]))
@@ -219,8 +230,8 @@ export class TableScan implements XmlHandler {
 
     open(name: string, attributes: XmlAttributes): void {
         if (name === 'table') {
-            this.name = ownText(attributes.get('name') ?? '')
-            this.displayName = ownText(attributes.get('displayName') ?? this.name)
+            this.name = ownText(decodeEscapes(attributes.get('name') ?? ''))
+            this.displayName = ownText(decodeEscapes(attributes.get('displayName') ?? attributes.get('name') ?? ''))
             this.ref = ownText(attributes.get('ref') ?? '')
             this.headerRowCount = tableRowCount(attributes.get('headerRowCount'), 1)
             this.totalsRowCount = tableRowCount(attributes.get('totalsRowCount'), 0)
@@ -228,7 +239,7 @@ export class TableScan implements XmlHandler {
             this.tableType = ownText(attributes.get('tableType') ?? '')
         } else if (name === 'tableColumn') {
             if (this.columns.length >= 16384) throw new XlsxReadError('LIMIT', 'A table has more than 16384 columns')
-            this.columns.push(ownText(attributes.get('name') ?? ''))
+            this.columns.push(ownText(decodeEscapes(attributes.get('name') ?? '')))
         }
     }
 
@@ -246,7 +257,7 @@ export class FormulaTextScan implements XmlHandler {
 
     constructor(
         private readonly names: ReadonlySet<string>, private readonly plans: PlanSet, private readonly owner: number, private readonly where: string,
-        private readonly sheetKeys: readonly string[] = []
+        private readonly sheetKeys: readonly string[] = [], private readonly isChart = false
     ) {}
 
     open(name: string): void {
@@ -265,7 +276,7 @@ export class FormulaTextScan implements XmlHandler {
         if (!this.active || !this.names.has(name)) return
         this.active = false
         this.wantsText = false
-        const text = this.buffer
+        const text = this.isChart ? escapeForms(this.buffer) : this.buffer
         this.buffer = ''
         if (text.length > MAX_NAME_FORMULA_CHARS) throw new XlsxReadError('LIMIT', `A formula in ${this.where} is longer than ${MAX_NAME_FORMULA_CHARS} characters`)
         if (text.length === 0 || (text.indexOf('!') === -1 && this.owner < 0)) return

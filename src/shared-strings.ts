@@ -89,6 +89,7 @@ export class SharedStringsHandler implements XmlHandler {
     private phoneticDepth = 0
     private readonly blockTexts = new BlockTexts()
     private current = ''
+    private earlierRuns = ''
 
     constructor(private readonly table: SharedStringTable) {}
 
@@ -99,18 +100,20 @@ export class SharedStringsHandler implements XmlHandler {
     open(name: string, _attributes: XmlAttributes): void {
         if (name === 't') {
             if (this.phoneticDepth === 0) {
+                if (this.current !== '') this.endRun()
                 this.wantsText = true
             }
         } else if (name === 'rPh') {
             this.phoneticDepth++
         } else if (name === 'si') {
             this.current = ''
+            this.earlierRuns = ''
         }
     }
 
     text(text: string): void {
         this.current = appendText(this.current, text)
-        if (this.current.length > MAX_XML_TOKEN_CHARS) {
+        if (this.earlierRuns.length + this.current.length > MAX_XML_TOKEN_CHARS) {
             throw new XlsxReadError('LIMIT', `A shared string is longer than ${MAX_XML_TOKEN_CHARS} characters`)
         }
     }
@@ -121,8 +124,16 @@ export class SharedStringsHandler implements XmlHandler {
         } else if (name === 'rPh') {
             this.phoneticDepth--
         } else if (name === 'si') {
-            this.table.add(this.blockTexts.keep(decodeEscapes(this.current)))
+            const last = decodeEscapes(this.current)
+            this.table.add(this.blockTexts.keep(appendText(this.earlierRuns, last)))
             this.current = ''
+            this.earlierRuns = ''
         }
+    }
+
+    /** Excel decodes `_xHHHH_` in each run alone. */
+    private endRun(): void {
+        this.earlierRuns = appendText(this.earlierRuns, decodeEscapes(this.current))
+        this.current = ''
     }
 }

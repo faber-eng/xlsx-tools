@@ -28,7 +28,7 @@ import { objectCell } from './xlsx-writer'
 import { XlsxReadError } from './xlsx-read-error'
 import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 import { prefixElements, rewriteXml } from './xml-rewriter'
-import { columnName } from './xml'
+import { columnName, escapeXml } from './xml'
 
 const KEEP = '\u0001keep\u0001'
 const DATE_FORMAT = 'yyyy-mm-dd'
@@ -331,9 +331,8 @@ class AreaFill {
         switch (template.kind) {
             case 'formula': {
                 const text = shiftFormula(this.formulas[position] as CompiledFormula, index, 0)
-                const cell: GridCell = { value: null, formula: text }
-                if (template.arrayCell === true) cell.arrayRange = reference
-                return this.cellXml(reference, template.style, cell)
+                const array = template.arrayCell === true ? ` t="array" ref="${reference}"` : ''
+                return `${this.tags.c} r="${reference}" s="${template.style}">${this.tags.f}${array}>${escapeXml(text)}${this.tags.fEnd}${this.tags.cEnd}`
             }
             case 'constant':
                 return `${this.tags.c} r="${reference}" s="${template.style}"${template.attributes}>${this.bodies[position]}${this.tags.cEnd}`
@@ -800,7 +799,7 @@ class FillWriter implements TemplateWriter {
             templateMergeCount += area.merges.length
         }
         return {
-            sheetName: plan.sheets[sheetIndex].name,
+            sheetName: plan.sheets[sheetIndex].shownName,
             areas,
             getPlan: () => this.planSet.planOf(sheetIndex),
             moveFormula: (text, where, rule) => this.planSet.move(text, sheetIndex, where, -1, false, rule === true),
@@ -962,7 +961,7 @@ export class XlsxTemplate {
         for (let index = 0; index < markers.length; index++) {
             const marker = markers[index]
             const split = splitAreaKey(marker.key)
-            list.push({ key: marker.key, area: split === undefined ? null : split.name, sheet: this.base.sheets[marker.sheetIndex].name, cell: `${columnName(marker.column - 1)}${marker.row}` })
+            list.push({ key: marker.key, area: split === undefined ? null : split.name, sheet: this.base.sheets[marker.sheetIndex].shownName, cell: `${columnName(marker.column - 1)}${marker.row}` })
         }
         return list
     }

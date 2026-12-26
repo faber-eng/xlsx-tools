@@ -535,6 +535,7 @@ Know these points:
 - **A bad size** makes `comment()` throw an `Error`. From HTML, the writer uses the default size and tells the `logger` one time.
 - **The box moves with its cell** and keeps its size. In the last rows of a sheet it moves up. At the last columns it goes to the left of the cell.
 - **Limits.** A workbook has 65,536 comments and 67,108,864 characters of comment text at most. A sheet has 1,024 different authors at most. The writer keeps the first 32,767 characters of a text. See [Limits](#limits).
+- **The last cell of a sheet.** Do not put a comment on `XFD1048576`. LibreOffice did not open such a file in 10 minutes. Excel opens it.
 - **Not supported:** threaded comments, a picture or a color of the box, comments on a chart, and comments in a template writer. The reader and the conversions do not read comments.
 
 ### Merged cells

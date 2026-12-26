@@ -1822,9 +1822,9 @@ await processor.finalize()
 - Without a file path, `finalize()` returns a `Buffer` with the full file in memory.
 - If your data source fails, call `await processor.abort(error)`. An old file at the path does not change.
 
-Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells`, `richText`.
+Options: `chunkSize`, `onChunk(chunkNumber, rows)`, `onComplete(totalRows, outputPath)`, `onError(error)`, `logger(message)`, `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells`, `richText`, `password`.
 
-The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells` and `richText`.
+The `options` of `convert`, `convertToFile` and `convertToBuffer` are `detectNumbers`, `dateTimeZone`, `autoWidth`, `maxColumnWidth`, `maxHtmlCells`, `richText` and `password`. `convert` and `convertToFile` also take `backgroundCompression` when the output is a file.
 
 `maxHtmlCells` (default 500,000,000) is the limit for the cells of the sheet, with the cells of `colspan`, `rowspan` and padding. `convert`, `convertToFile` and `convertToBuffer` then throw an `Error` with the code `LIMIT`. Its `cause` is a `WorkbookLimitError`. They stop before they open the output file. `createStreamProcessor` throws the `WorkbookLimitError` itself, and an old file at the path does not change.
 
@@ -1916,7 +1916,7 @@ Opens a template and checks it. Returns a `Promise<XlsxTemplate>`. The `source` 
 | `createWriter(output, options?)` | Makes a `TemplateWriter`. It is sync. `output` is a path or a `Writable`. It throws `BAD_AREA`, `NO_AREA` or `MISSING_VALUE` before an output exists. It throws `CLOSED` after `template.close()`, a `TypeError` for a `maxRows` that is not a whole number of 1 or more, and `LIMIT` for more than 64 areas. The library opens the output file at the first write, when the plan of the areas is ready. An error that comes while the library builds the plan (`UNSUPPORTED_FEATURE`, `LIMIT`, `NO_AREA` or `BAD_AREA` from the analysis of the template) leaves an existing file untouched. Each later error (`UNKNOWN_KEYS`, `NO_KEYS`, `AREA_ORDER`, the row limit or any write error) also keeps an existing file. See [The output file](#the-output-file). |
 | `close()` | Removes the temporary copy of a `Readable` source. A writer that is still open fails with `CLOSED`, and an existing output file does not change. After `close()`, `createWriter` throws `CLOSED`. |
 
-The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers`, `dateTimeZone` (`'local'` by default), `maxHtmlCells` and `richText` (see [Rich text](#rich-text)).
+The options of `createWriter` are `values` (the single values, by key), `maxRows` (the most rows in a sheet, 1,048,576 by default. A higher number becomes 1,048,576), `backgroundCompression` (as in `createXlsxWriter`), `logger`, `detectNumbers`, `dateTimeZone` (`'local'` by default), `maxHtmlCells`, `password` and `richText`. `password` is the password of the new file: see [Write a file with a password](#write-a-file-with-a-password). For `richText`, see [Rich text](#rich-text).
 
 `maxHtmlCells` (default 500,000,000) is the limit for the cells that the writer makes from HTML input (`writeChunk`), over all areas and sheets. It counts the cells of `colspan`, `rowspan` and padding. It does not count `writeRows` and `writeObjects`. Past the limit, the writer throws `WorkbookLimitError` with the code `LIMIT`, and an existing output file does not change. `Infinity` sets no limit.
 
@@ -1976,7 +1976,7 @@ An `.xls` file gives the same values as the same workbook saved as `.xlsx`. A ro
 
 #### xlsxToCsv options
 
-Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars`, `maxCells`) and these:
+Options: all `readRows` options (`sheet`, `dates`, `dateTimeZone`, `blankRows`, `encoding`, `maxSharedStringBytes`, `maxUncompressedBytes`, `maxSourceBytes`, `maxTextChars`, `maxCells`, `password`) and these:
 
 | Option | Default | Meaning |
 |---|---|---|

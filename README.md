@@ -892,7 +892,7 @@ await writer.end()
 - **The first byte comes at the end.** A stream gets no byte before `end()`. An HTTP response thus starts late, and a proxy or a browser can stop a request that is silent for too long.
 - **Disk space.** The library writes the package to a temporary folder in `tempDir`, named `xlsx-tools-encrypt-*`. You need disk space for two times the size of the file. `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx` also have the option `tempDir`. The `convert` functions and templates use the temporary folder of the system.
 - **Temporary files.** The temporary files of the writer hold encrypted bytes only: the package, pictures and picture places. The temporary copy of a plain source stays plain: a `Readable`, a converted text file and `content.xml` of an `.ods` file.
-- **Cost.** The password adds the time for the key (100,000 rounds of SHA-512) and for the encryption of the file. The memory that the writer keeps grows by less than 1 MB, for any number of rows.
+- **Cost.** The password adds the time for the key (100,000 rounds of SHA-512) and for the encryption of the file. The memory that the writer keeps does not grow with the number of rows. See [Memory of the writer](#memory-of-the-writer).
 - **Size.** The file before the encryption can have 2,097,152,000 bytes. More causes `WorkbookLimitError` with the code `LIMIT`.
 - **A lost password cannot be found again.** Keep it in a safe place.
 - **What the password does not do.** It does not prove who made the file. A short or common password does not protect the file, because a person can try many passwords on a copy.

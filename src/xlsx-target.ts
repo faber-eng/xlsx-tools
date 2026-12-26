@@ -1,8 +1,11 @@
 import { Writable } from 'stream'
 import { absolutePath } from './absolute-path'
+import { conditionalFormatPlan } from './conditional-formats'
 import { ConvertError } from './convert-error'
 import { checkOutputPassword } from './password-rules'
+import { protectionPlan } from './sheet-protection'
 import { RowInput } from './table-layout'
+import type { SheetLayoutOptions } from './workbook-writer'
 import { XlsxWriteResult, XlsxWriter, XlsxWriterOptions, createXlsxWriter } from './xlsx-writer'
 
 export type SheetOverflow = 'error' | 'newSheet'
@@ -10,7 +13,7 @@ export type SheetOverflow = 'error' | 'newSheet'
 export const BOLD_HEADER = { fontWeight: 'bold' } as const
 
 const MAX_SHEET_NAME_CHARS = 31
-const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight', 'autoWidth', 'maxColumnWidth'] as const
+const LAYOUT_KEYS = ['columnWidths', 'columns', 'freezeRows', 'autoFilter', 'maxRowHeight', 'autoWidth', 'maxColumnWidth', 'protection', 'conditionalFormats'] as const
 
 export function assertSheetOverflow(value: unknown): SheetOverflow {
     if (value === undefined) return 'error'
@@ -36,6 +39,10 @@ export class XlsxTarget {
             throw new ConvertError('BAD_OPTION', 'A conversion writes one visible sheet. Remove the sheetState option.')
         }
         checkOutputPassword(options.password)
+        protectionPlan(options.protection)
+        const sheet = options.sheetName === undefined ? 'the first sheet' : `the sheet "${options.sheetName}"`
+        const layout = options as SheetLayoutOptions
+        layout.conditionalFormats = conditionalFormatPlan(layout.conditionalFormats, options.dateTimeZone, sheet)
         this.destination = typeof destination === 'string' ? absolutePath(destination) : destination
     }
 

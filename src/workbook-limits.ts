@@ -1,3 +1,4 @@
+export const EXCEL_MAX_COLUMNS = 16384
 export const MAX_SHEETS = 4096
 export const MAX_ZIP32_BYTES = 0xFFFFFFFF
 export const ZIP_END_RECORD_BYTES = 22

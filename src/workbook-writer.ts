@@ -8,6 +8,7 @@ import { EncryptingSink } from './encrypted-sink'
 import type { SpoolCipher } from './spool-cipher'
 import { ChartDataSheet, chartPartXml } from './chart-part'
 import { ChartError, MAX_CHARTS, MAX_CHARTS_PER_SHEET, ResolvedChart } from './chart-types'
+import { ConditionalFormat, ConditionalFormatPlan, MAX_FORMATS_PER_WORKBOOK, conditionalFormatPlan, conditionalFormatXml } from './conditional-formats'
 import {
     DrawingSheet, IMAGE_PADDING, POINTS_PER_PIXEL, PixelSize, alignedOffset, cellAnchorXml, chartAnchorXml, drawingRelationshipsXml, fitBox, fitWidth, fixedAnchorXml,
     columnPixels, rowPixels, sheetRelationshipsXml, spanPixels
@@ -15,9 +16,10 @@ import {
 import { ImageType } from './image-header'
 import { ImageStore } from './image-store'
 import { ImageError, ImageOptions, PlacedImage, ResolvedImageOptions, resolveImageOptions } from './image-types'
+import { ProtectionHashes, SheetProtection, SheetProtectionPlan, protectionPlan } from './sheet-protection'
 import { MAX_ZIP_ENTRIES } from './zip-reader'
 import type { SheetState } from './xlsx-reader'
-import { MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
+import { EXCEL_MAX_COLUMNS, MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
 import type { PackedColumns } from './table-layout'
@@ -80,6 +82,8 @@ export interface ColumnOptions {
     wrap?: boolean
     /** The vertical position of the text. The default is `center`. */
     verticalAlign?: VerticalAlign
+    /** `false` unlocks the cells that the writer makes in this column, on a sheet with `protection`. The default is `true`. */
+    locked?: boolean
 }
 
 export interface SheetLayoutOptions {
@@ -90,6 +94,8 @@ export interface SheetLayoutOptions {
     maxRowHeight?: number
     autoWidth?: boolean
     maxColumnWidth?: number
+    protection?: boolean | SheetProtection | SheetProtectionPlan
+    conditionalFormats?: readonly ConditionalFormat[] | ConditionalFormatPlan
 }
 
 export interface WorkbookWriterOptions extends SheetLayoutOptions, ImageOptions {
@@ -131,6 +137,7 @@ function assertColumns(columns: readonly (ColumnOptions | undefined)[] | undefin
         if (column.verticalAlign !== undefined && !VERTICAL_ALIGNS.includes(column.verticalAlign)) {
             throw new Error(`Column ${index + 1}: verticalAlign must be "top", "center" or "bottom"`)
         }
+        if (column.locked !== undefined && typeof column.locked !== 'boolean') throw new Error(`Column ${index + 1}: locked must be true or false`)
     }
 }
 
@@ -151,6 +158,7 @@ export function assertSheetLayout(options: SheetLayoutOptions): void {
     if (maxRowHeight !== undefined && (typeof maxRowHeight !== 'number' || !(maxRowHeight >= MIN_ROW_HEIGHT && maxRowHeight <= MAX_ROW_HEIGHT))) {
         throw new Error(`maxRowHeight must be a number from ${MIN_ROW_HEIGHT} to ${MAX_ROW_HEIGHT}`)
     }
+    protectionPlan(options.protection)
 }
 
 function fixedColumnWidths(options: SheetLayoutOptions): (number | undefined)[] | undefined {
@@ -178,6 +186,47 @@ function columnStyleOverrides(columns: readonly (ColumnOptions | undefined)[] | 
     for (let index = 0; index < columns.length; index++) {
         const column = columns[index]
         if (column && (column.wrap !== undefined || column.verticalAlign !== undefined)) overrides[index] = column
+    }
+    return overrides
+}
+
+type ColumnStyler = (styles: StyleRegistry, indexes: Map<number, number>[], columnIndex: number, column: ColumnOptions, baseIndex: number, style: CellStyle | undefined) => number
+
+const columnStyle: ColumnStyler = (styles, columnStyleIndexes, columnIndex, column, baseIndex, style) => {
+    let indexes = columnStyleIndexes[columnIndex]
+    if (!indexes) {
+        indexes = new Map()
+        columnStyleIndexes[columnIndex] = indexes
+    }
+    const key = baseIndex * 12 + wrapCode(style?.wrapText) * 4 + verticalAlignCode(style?.verticalAlign)
+    const cached = indexes.get(key)
+    if (cached !== undefined) return cached
+    const index = styles.indexOf({
+        ...style,
+        wrapText: style?.wrapText ?? column.wrap,
+        verticalAlign: style?.verticalAlign ?? column.verticalAlign
+    })
+    indexes.set(key, index)
+    return index
+}
+
+const protectedColumnStyle: ColumnStyler = (styles, columnStyleIndexes, columnIndex, column, baseIndex, style) => {
+    const index = column.wrap === undefined && column.verticalAlign === undefined
+        ? baseIndex
+        : columnStyle(styles, columnStyleIndexes, columnIndex, column, baseIndex, style)
+    return (style?.locked ?? column.locked) === false ? styles.unlockedIndexOf(index) : index
+}
+
+let everyColumn: ColumnOptions[] | undefined
+
+/** A protected sheet has an entry for each column, so that all its cells reach `protectedColumnStyle` and no other sheet needs a check. */
+function protectedColumnOverrides(columns: readonly (ColumnOptions | undefined)[] | undefined): ColumnOptions[] {
+    everyColumn ??= new Array<ColumnOptions>(EXCEL_MAX_COLUMNS).fill({})
+    if (columns === undefined) return everyColumn
+    const overrides = everyColumn.slice()
+    for (let index = 0; index < columns.length; index++) {
+        const column = columns[index]
+        if (column) overrides[index] = column
     }
     return overrides
 }
@@ -255,6 +304,11 @@ interface OpenSheet {
     rowWidths: (number | undefined)[] | undefined
     columnOverrides: (ColumnOptions | undefined)[]
     columnStyleIndexes: Map<number, number>[]
+    columnStyle: ColumnStyler
+    protection: SheetProtectionPlan | undefined
+    passwordHash: Promise<string | Error> | undefined
+    passwordAttributes: string | undefined
+    conditionalFormats: ConditionalFormatPlan | undefined
     maxRowHeight: number
     autoFilter: boolean
     headerRows: number
@@ -591,6 +645,9 @@ export class WorkbookStreamWriter {
     private ending = false
     private readonly backgroundDeflate: boolean
     private readonly spoolCipher: SpoolCipher | undefined
+    private readonly protectionHashes = new ProtectionHashes()
+    private readonly countedFormatPlans = new WeakSet<ConditionalFormatPlan>()
+    private conditionalFormatCount = 0
 
     constructor(private readonly sink: ByteSink, options: WorkbookWriterOptions = {}) {
         this.defaultSheetName = options.sheetName ?? 'Sheet1'
@@ -604,7 +661,9 @@ export class WorkbookStreamWriter {
             autoFilter: options.autoFilter,
             maxRowHeight: options.maxRowHeight,
             autoWidth: options.autoWidth,
-            maxColumnWidth: options.maxColumnWidth
+            maxColumnWidth: options.maxColumnWidth,
+            protection: protectionPlan(options.protection),
+            conditionalFormats: conditionalFormatPlan(options.conditionalFormats, undefined, 'the first sheet')
         }
         this.widthSampleRows = Math.max(1, options.widthSampleRows ?? DEFAULT_WIDTH_SAMPLE_ROWS)
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
@@ -669,6 +728,11 @@ export class WorkbookStreamWriter {
         return this.tabs.length
     }
 
+    /** True when the next row goes to a sheet with protection. */
+    get protectsSheet(): boolean {
+        return (this.sheet === undefined ? this.defaultLayout.protection : this.sheet.protection) !== undefined
+    }
+
     get styleCount(): number {
         return this.styles.size
     }
@@ -685,6 +749,8 @@ export class WorkbookStreamWriter {
         assertSheetPosition(position)
         assertSheetLayout(options)
         assertSheetState(options.state)
+        const conditionalFormats = conditionalFormatPlan(options.conditionalFormats, undefined, `the sheet "${name}"`)
+        if (conditionalFormats !== undefined) this.countConditionalFormats(conditionalFormats)
 
         this.closeSheet()
         this.createdSheets++
@@ -696,6 +762,8 @@ export class WorkbookStreamWriter {
         const usesColumnLayout = fixedWidths !== undefined || options.columns !== undefined
         const mergesFixedWidths = options.autoWidth === true && fixedWidths !== undefined
         const immediateWidths = mergesFixedWidths ? undefined : fixedWidths ?? (options.autoWidth === false ? [] : undefined)
+        const protection = protectionPlan(options.protection)
+        const writer = this
         const sheet: OpenSheet = {
             record,
             entry,
@@ -710,8 +778,13 @@ export class WorkbookStreamWriter {
             fixedOverrides: mergesFixedWidths ? fixedWidths : undefined,
             maxColumnCharacters: options.maxColumnWidth ?? MAX_COLUMN_CHARACTERS,
             rowWidths: usesColumnLayout ? [] : undefined,
-            columnOverrides: columnStyleOverrides(options.columns),
+            columnOverrides: protection === undefined ? columnStyleOverrides(options.columns) : protectedColumnOverrides(options.columns),
             columnStyleIndexes: [],
+            columnStyle: protection === undefined ? columnStyle : protectedColumnStyle,
+            protection,
+            passwordHash: protection?.passwordAttributes(this.protectionHashes, { get closed() { return writer.state === 'aborted' } }),
+            passwordAttributes: undefined,
+            conditionalFormats,
             maxRowHeight: options.maxRowHeight ?? MAX_ROW_HEIGHT,
             autoFilter: options.autoFilter === true,
             headerRows: 0,
@@ -725,6 +798,15 @@ export class WorkbookStreamWriter {
         this.append(xmlDeclaration + `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">`)
         if (options.freezeRows) this.append(frozenPaneXml(options.freezeRows))
         if (immediateWidths) this.startSheetData(sheet)
+    }
+
+    /** The sheets that share a plan, as the sheets of `sheetOverflow` do, count one time. */
+    private countConditionalFormats(plan: ConditionalFormatPlan): void {
+        if (this.countedFormatPlans.has(plan)) return
+        const count = this.conditionalFormatCount + plan.formats.length
+        if (count > MAX_FORMATS_PER_WORKBOOK) throw new WorkbookLimitError(`A workbook can have ${MAX_FORMATS_PER_WORKBOOK} conditional formats at most.`)
+        this.conditionalFormatCount = count
+        this.countedFormatPlans.add(plan)
     }
 
     markHeaderRows(): void {
@@ -1093,6 +1175,7 @@ export class WorkbookStreamWriter {
 
     /** Completes the open sheet. The drawing of the sheet goes to the output with back pressure. */
     async completeSheet(): Promise<void> {
+        if (this.sheet?.passwordHash !== undefined) await this.awaitPasswordHash(this.sheet, this.sheet.passwordHash)
         const sheet = this.backgroundDeflate ? await this.finishSheetXmlFlowing() : this.finishSheetXml()
         if (sheet === undefined) return
         try {
@@ -1101,6 +1184,13 @@ export class WorkbookStreamWriter {
         } finally {
             sheet.drawing?.close()
         }
+    }
+
+    private async awaitPasswordHash(sheet: OpenSheet, passwordHash: Promise<string | Error>): Promise<void> {
+        const attributes = await passwordHash
+        this.throwZipFailure()
+        if (attributes instanceof Error) throw attributes
+        sheet.passwordAttributes = attributes
     }
 
     private closeSheet(): void {
@@ -1123,6 +1213,10 @@ export class WorkbookStreamWriter {
             for (let index = 0; index < sheet.merges.length; index++) this.append(`<mergeCell ref="${sheet.merges.reference(index)}"/>`)
             this.append('</mergeCells>')
         }
+        const plan = sheet.conditionalFormats
+        if (plan !== undefined) {
+            for (let index = 0; index < plan.formats.length; index++) this.appendConditionalFormat(sheet, plan, index)
+        }
         this.finishSheetTail(sheet)
         return sheet
     }
@@ -1139,14 +1233,29 @@ export class WorkbookStreamWriter {
             }
             this.append('</mergeCells>')
         }
+        const plan = sheet.conditionalFormats
+        if (plan !== undefined) {
+            for (let index = 0; index < plan.formats.length; index++) {
+                this.appendConditionalFormat(sheet, plan, index)
+                if (this.queueFull) await this.flushed()
+            }
+        }
         this.finishSheetTail(sheet)
         return sheet
+    }
+
+    private appendConditionalFormat(sheet: OpenSheet, plan: ConditionalFormatPlan, index: number): void {
+        this.append(conditionalFormatXml(plan.formats[index], index + 1, sheet.record.rows, dxf => this.styles.dxfIndexOf(dxf)))
     }
 
     private finishSheetHead(sheet: OpenSheet): void {
         if (sheet.sampleRows) this.startSheetData(sheet)
 
         this.append('</sheetData>')
+        if (sheet.protection !== undefined) {
+            if (sheet.passwordHash !== undefined && sheet.passwordAttributes === undefined) throw new Error('Call completeSheet before startSheet')
+            this.append(sheet.protection.elementXml(sheet.passwordAttributes ?? ''))
+        }
         if (sheet.autoFilter && sheet.record.rows > 0 && sheet.columnCount > 0) {
             const firstRow = Math.min(Math.max(sheet.headerRows, 1), sheet.record.rows)
             const lastColumn = columnName(sheet.columnCount - 1)
@@ -1282,21 +1391,7 @@ export class WorkbookStreamWriter {
         const baseIndex = this.styles.indexOf(style)
         const column = sheet.columnOverrides[columnIndex]
         if (!column) return baseIndex
-        let indexes = sheet.columnStyleIndexes[columnIndex]
-        if (!indexes) {
-            indexes = new Map()
-            sheet.columnStyleIndexes[columnIndex] = indexes
-        }
-        const key = baseIndex * 12 + wrapCode(style?.wrapText) * 4 + verticalAlignCode(style?.verticalAlign)
-        const cached = indexes.get(key)
-        if (cached !== undefined) return cached
-        const index = this.styles.indexOf({
-            ...style,
-            wrapText: style?.wrapText ?? column.wrap,
-            verticalAlign: style?.verticalAlign ?? column.verticalAlign
-        })
-        indexes.set(key, index)
-        return index
+        return sheet.columnStyle(this.styles, sheet.columnStyleIndexes, columnIndex, column, baseIndex, style)
     }
 
     private append(xml: string): void {

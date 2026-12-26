@@ -103,6 +103,8 @@ await writer.writeChunk(summaryRowsHtml)
 - Without fixed widths, the writer calculates each column width from the content. A wide character (Chinese, Japanese, Korean) counts 2. A text with line breaks counts its longest line. A number counts the text of its number format. A cell with a `colspan` of 2 or more does not count. The width is 10 to 50 characters. `maxColumnWidth: 30` sets the largest width. `autoWidth: false` calculates nothing and holds back no rows, so the first rows reach the output at once.
 - Use the same options in `addSheet` for a new sheet.
 - A `Buffer` holds the full file. Use it only for small files.
+- To protect a sheet from changes by accident: `protection: true`, or `protection: { password, allow: { sort: true, autoFilter: true } }`, in `createXlsxWriter`, `addSheet`, `csvToXlsx`, `jsonToXlsx` and `xlsToXlsx`. Unlock cells with `style: { locked: false }`, `columns: [{ locked: false }]` or `data-locked="false"`. It is not security: to protect the content, use `password`. Excel sorts only unlocked cells. No protection of the workbook structure, no protected ranges, no hidden formulas.
+- Conditional formats: `conditionalFormats: [{ type: 'cellValue', range: 'C2:C', operator: 'greaterThan', value: 1000, style: { color: '#9c0006' } }]` in the same functions. Types: `cellValue`, `colorScale` (`min`, `mid`, `max`) and `dataBar` (`color`). `C2:C` ends at the last row. Colors are hex only. Never put text from a stranger into `{ formula }`. No icon sets, formula rules or text rules.
 
 ## Styles
 

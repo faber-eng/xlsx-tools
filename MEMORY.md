@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [Conditional formats](memory/2026-12-25-conditional-formats.md) — Three types. The writer copies the rules one time and writes them after the data, so a range can end at the last row. No check for a row or a cell. Excel limits: 8,192 and 255 characters.
 - [Encrypted files](memory/2026-12-25-passwords.md) — The writer encrypts into a temporary file and writes the compound file at the end. The reader decrypts at each read and writes no decrypted file. It checks each 64 KiB block against a table of hashes. It tries the fixed password of Excel. An agile file without an integrity element fails. One new code, `WRONG_PASSWORD`.
 - [The .ods reader](memory/2026-12-25-ods-reader.md) - Values and results of formulas, no formulas. The value attributes win over the text. A repeat is a number. A temporary file for a loop over many sheets.
 - [A kept text owns its characters](memory/2026-12-25-own-text.md) - A substring of 13 characters or more keeps its full block in V8. Use `ownText`, `appendText` and `BlockTexts` in `src/own-text.ts`.
@@ -40,3 +41,4 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [Merged cells have a packed list and a limit](memory/2026-12-14-packed-merges.md) — 12 bytes per merged cell, 1,048,576 per sheet, error past the limit.
 - [One inflate limit and dropdown lists from a formula](memory/2026-12-14-inflate-budget-list-formula.md) — `maxUncompressedBytes` counts real bytes for all entries, default no limit. `listFormula` keeps the formula as it is.
 - [Sheet type and real-file tests](memory/2026-12-17-sheet-type-and-real-file-tests.md) — `sheets` items have a `type`. The reader reads the first worksheet by default. Results of the test with 850 real files.
+- [Sheet protection](memory/2026-12-25-sheet-protection.md) — `protection` stops an accident and is not security. The writer keeps the last password hash. No new check for each cell of a plain sheet.

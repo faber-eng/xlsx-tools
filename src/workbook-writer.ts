@@ -4,7 +4,6 @@ import * as path from 'path'
 import { mentionLeftover } from './file-output'
 import { utf8Bytes, ZipWriter } from './zip-writer'
 import { ByteSink } from './byte-sink'
-import { EncryptingSink } from './encrypted-sink'
 import type { SpoolCipher } from './spool-cipher'
 import { ChartDataSheet, chartPartXml } from './chart-part'
 import { ChartError, MAX_CHARTS, MAX_CHARTS_PER_SHEET, ResolvedChart } from './chart-types'
@@ -18,16 +17,15 @@ import { ImageType } from './image-header'
 import { ImageStore } from './image-store'
 import { ImageError, ImageOptions, PlacedImage, ResolvedImageOptions, resolveImageOptions } from './image-types'
 import { ProtectionHashes, SheetProtection, SheetProtectionPlan, protectionPlan } from './sheet-protection'
-import { MAX_ZIP_ENTRIES } from './zip-reader'
 import type { SheetState } from './xlsx-reader'
-import { EXCEL_MAX_COLUMNS, MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
+import { EXCEL_MAX_COLUMNS, MAX_SHEETS, MAX_ZIP32_BYTES, MAX_ZIP_ENTRIES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
 import { RUN_FIELDS, cellRunFont, largestRunSize, richCellXml, runSizes } from './rich-text'
 import type { PackedColumns } from './table-layout'
 import { CellStyle, DEFAULT_FONT_SIZE, StyleRegistry, VERTICAL_ALIGNS, VerticalAlign } from './style-registry'
 import { cellValueWidth } from './column-width'
-import { cellReference, columnName, escapeExcelText, hasInvalidXmlCharacter } from './xml'
+import { cellReference, columnName, escapeExcelText, hasInvalidXmlCharacter, needsSpaceAttribute } from './xml'
 
 export const EXCEL_MAX_ROWS = 1048576
 export const DEFAULT_WIDTH_SAMPLE_ROWS = 1000
@@ -476,7 +474,9 @@ export function cellXml(reference: string, styleIndex: number, cell: GridCell): 
     if (value === null || value === '') return `<c r="${reference}" s="${styleIndex}"/>`
     if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${reference}" s="${styleIndex}"><v>${value}</v></c>`
     if (typeof value === 'boolean') return `<c r="${reference}" s="${styleIndex}" t="b"><v>${value ? 1 : 0}</v></c>`
-    return `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${escapeExcelText(cellText(value))}</t></is></c>`
+    const text = escapeExcelText(cellText(value))
+    if (needsSpaceAttribute(text)) return `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t xml:space="preserve">${text}</t></is></c>`
+    return `<c r="${reference}" s="${styleIndex}" t="inlineStr"><is><t>${text}</t></is></c>`
 }
 
 /** The same cell as `cellXml`, with the tags of a sheet that writes its elements with a prefix. The plain `cellXml` stays as it is, because it is the hot path of the writer. */
@@ -487,7 +487,8 @@ export function prefixedCellXml(reference: string, styleIndex: number, cell: Gri
         if (value === null || value === '') return `${start}/>`
         if (typeof value === 'number' && Number.isFinite(value)) return `${start}>${tags.v}>${value}${tags.vEnd}${tags.cEnd}`
         if (typeof value === 'boolean') return `${start} t="b">${tags.v}>${value ? 1 : 0}${tags.vEnd}${tags.cEnd}`
-        return `${start} t="inlineStr">${tags.is}${tags.t} xml:space="preserve">${escapeExcelText(cellText(value))}${tags.tEnd}${tags.isEnd}${tags.cEnd}`
+        const text = escapeExcelText(cellText(value))
+        return `${start} t="inlineStr">${tags.is}${tags.t}${needsSpaceAttribute(text) ? ' xml:space="preserve"' : ''}>${text}${tags.tEnd}${tags.isEnd}${tags.cEnd}`
     }
     const text = escapeExcelText(cell.formula)
     const formulaXml = cell.arrayRange === undefined ? `${tags.f}>${text}${tags.fEnd}` : `${tags.f} t="array" ref="${cell.arrayRange}">${text}${tags.fEnd}`
@@ -711,7 +712,7 @@ export class WorkbookStreamWriter {
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
         this.backgroundDeflate = options.backgroundDeflate === true
         this.imageOptions = resolveImageOptions(options)
-        if (sink instanceof EncryptingSink) this.spoolCipher = sink.spoolCipher
+        this.spoolCipher = sink.spoolCipher
 
         this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)
         this.entryLimit = Math.min(options.maxEntryBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)

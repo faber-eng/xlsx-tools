@@ -1,6 +1,5 @@
 import { hash as hashOnce, randomBytes } from 'crypto'
-import { ROUNDS_PER_SLICE, StopSignal } from './office-password'
-import { checkPassword } from './password-rules'
+import { checkPassword, ROUNDS_PER_SLICE, StopSignal } from './password-rules'
 
 export type ProtectionAction =
     | 'formatCells' | 'formatColumns' | 'formatRows' | 'insertColumns' | 'insertRows' | 'insertHyperlinks' | 'deleteColumns' | 'deleteRows'

@@ -1,4 +1,5 @@
 import { Writable, finished } from 'stream'
+import type { SpoolCipher } from './spool-cipher'
 
 export interface ByteSink {
     write(chunk: Uint8Array): void
@@ -7,6 +8,8 @@ export interface ByteSink {
     abort(error?: Error): Promise<void>
     /** Only on a sink that holds no chunk after it wrote it. It waits until all chunks are written, so the caller can use its buffer again. */
     settled?(): Promise<void>
+    /** Only on a sink that encrypts. The other temporary files of the same export use it. */
+    readonly spoolCipher?: SpoolCipher
 }
 
 export class WritableSink implements ByteSink {

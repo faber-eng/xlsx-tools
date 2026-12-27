@@ -3,7 +3,7 @@ import { FormulaValue, ImageValue, LinkValue, plainValue } from './object-values
 import { CommentValue, MAX_COMMENT_SIDE, MIN_COMMENT_SIDE } from './comments'
 import { Writable } from 'stream'
 import { ByteSink, WritableSink } from './byte-sink'
-import { openOutput } from './encrypted-sink'
+import { openOutput } from './open-output'
 import { checkOutputPassword } from './password-rules'
 import { parseHtmlRows } from './html-rows'
 import { HtmlRichText, htmlRichText } from './html-runs'

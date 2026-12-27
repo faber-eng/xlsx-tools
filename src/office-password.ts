@@ -1,9 +1,8 @@
 import { createDecipheriv, createHash, hash as hashOnce, timingSafeEqual } from 'crypto'
 import type { AgileEncryption, EncryptionInfo, OfficeHash, StandardEncryption } from './encryption-info'
-import { checkPassword, damagedEncryption, passwordNeededError, passwordsToTry, STANDARD_SPIN_COUNT, wrongPasswordError } from './password-rules'
+import { checkPassword, damagedEncryption, passwordNeededError, passwordsToTry, ROUNDS_PER_SLICE, STANDARD_SPIN_COUNT, StopSignal, wrongPasswordError } from './password-rules'
 import { XlsxReadError } from './xlsx-read-error'
 
-export const ROUNDS_PER_SLICE = 4096
 export const SEGMENT_BYTES = 4096
 
 export const VERIFIER_INPUT_BLOCK = Buffer.from('fea7d2763b4b9e79', 'hex')
@@ -11,10 +10,6 @@ export const VERIFIER_HASH_BLOCK = Buffer.from('d7aa0f6d3061344e', 'hex')
 export const KEY_VALUE_BLOCK = Buffer.from('146e0be7abacd0d6', 'hex')
 export const HMAC_KEY_BLOCK = Buffer.from('5fb2ad010cb9e1f6', 'hex')
 export const HMAC_VALUE_BLOCK = Buffer.from('a0677f02b22c8433', 'hex')
-
-export interface StopSignal {
-    readonly closed: boolean
-}
 
 export interface AgilePackageKey {
     kind: 'agile'

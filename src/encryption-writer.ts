@@ -1,8 +1,9 @@
 import { createCipheriv, createHash, randomBytes } from 'crypto'
 import { CfbNode, CfbStream } from './cfb-writer'
 import {
-    digest, fit, HMAC_KEY_BLOCK, HMAC_VALUE_BLOCK, KEY_VALUE_BLOCK, spinPasswordHash, StopSignal, VERIFIER_HASH_BLOCK, VERIFIER_INPUT_BLOCK
+    digest, fit, HMAC_KEY_BLOCK, HMAC_VALUE_BLOCK, KEY_VALUE_BLOCK, spinPasswordHash, VERIFIER_HASH_BLOCK, VERIFIER_INPUT_BLOCK
 } from './office-password'
+import type { StopSignal } from './password-rules'
 
 /** The parts of an encrypted .xlsx file with agile encryption, with the values that Excel writes: AES-256, SHA-512, 100,000 rounds. */
 

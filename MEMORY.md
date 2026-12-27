@@ -2,6 +2,7 @@
 
 Decisions for this library, newest first. Read the entry before you change that area.
 
+- [Shorter text cells and late load](memory/2026-12-27-shorter-text-late-load.md) - `xml:space` only for white space at an edge, after the escape, with a fixed list. A line break inside does not need it, as in Excel. The writer imports no reader file.
 - [Comments](memory/2026-12-25-comments.md) - Excel decodes `_xHHHH_` in comment text and authors. The box waits in a queue of numbers for the row heights. A spool for the text and the VML part. No check for a normal cell. No HTML parser bit.
 - [Rich text](memory/2026-12-25-rich-text.md) - Excel gives the cell font only to a first run without `rPr`. Runs are numbers in `CellExtra`. A normal cell has no new check. HTML needs the option `richText`.
 - [Text of the form `_xHHHH_`](memory/2026-12-25-escaped-text.md) - Escape with `escapeExcelText` only where Excel decodes the form. Chart titles, alternative text and chart formulas do not decode. The reader decodes each run alone.

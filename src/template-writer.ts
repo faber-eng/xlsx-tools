@@ -24,7 +24,7 @@ import { CellTags, EXCEL_MAX_ROWS, GridCell, SheetRowLimitError, cellTags, cellX
 import { absolutePath } from './absolute-path'
 import { isSameFile } from './same-file'
 import { OpenedSource, openSource } from './workbook-source'
-import { openOutput } from './encrypted-sink'
+import { openOutput } from './open-output'
 import { checkOutputPassword, checkPassword } from './password-rules'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'

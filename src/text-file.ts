@@ -3,7 +3,8 @@ import * as path from 'path'
 import { BufferRandomAccess, FileRandomAccess, RandomAccess } from './random-access'
 import { removeTemporaryDirectory } from './workbook-source'
 import type { DetectedSource, OpenedSource } from './workbook-source'
-import { EightBitEncoding, isSingleByteEncoding, TextEncoding, TRANSCODED_FILE_NAME, transcodeToUtf8File, transcoderFor } from './text-encoding'
+import type { EightBitEncoding } from './latin1-view'
+import { isSingleByteEncoding, TextEncoding, TRANSCODED_FILE_NAME, transcodeToUtf8File, transcoderFor } from './text-encoding'
 import type { TextReadBudget } from './text-range'
 
 /** The encoding of the latin1 view of a file that the reader opened without `direct`. */

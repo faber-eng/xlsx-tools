@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { openWorkbook, readObjects, readRows, xlsxToCsv, xlsxToJson, xlsToXlsx } from '../index'
+import './support/late-code'
 import { CollectingWritable } from './support/convert-helpers'
 import { buildXlsx, sheetXml } from './support/build-xlsx'
 import { buildXls, cell } from './support/build-xls'

@@ -76,17 +76,6 @@ function columnsFromObject(keys: readonly string[], first: Record<string, unknow
     return columns
 }
 
-/**
- * Converts a JSON array of objects, or NDJSON, to an .xlsx file. Memory use does not increase with the number of objects.
- * A scanner finds each top-level object, and `JSON.parse` reads only that object. The function waits for the writer between batches,
- * so a slow destination slows the reading.
- *
- * One object has 16 MiB at most (`maxRecordBytes`) and 64 levels of nesting at most. Past a limit, or for bad JSON,
- * the function throws a `ConvertError` that names the object number. JSON input must be UTF-8.
- * A nested object or array becomes JSON text in its cell. A text that starts with `=` is always text, never a formula.
- * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
- * @param destination A file path or a `Writable`.
- */
 export async function jsonToXlsx(source: XlsxSource, destination: string | Writable, options: JsonToXlsxOptions = {}): Promise<XlsxWriteResult> {
     assertDestination(destination)
     const scanner = new JsonRecordScanner(checkFormat(options.format), checkMaxRecordBytes(options.maxRecordBytes))

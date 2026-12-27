@@ -2325,6 +2325,23 @@ Each row has 5 columns (a number, two texts, an amount and a status). This libra
 
 For 1,000,000 rows, this library and the `exceljs` streaming writer use about the same time and CPU time. With Node.js and no styles, the CPU time is 12.0 s against 12.0 s. The difference is in the memory: the peak RSS is 123 MB against 417 MB. With Bun it is 69 MB against 545 MB.
 
+### Load time
+
+`require` and `import` load only the code that writes files. The code that reads files, fills templates or converts files loads at the first call of its function, one time for each process. The code for encrypted output loads at the first export with a password.
+
+- **Servers:** the first call loads its code in one step, and the event loop waits for it. With 1 CPU, we measured a wait of 47 ms for `readRows` and 65 ms for `openTemplate` (medians). Some waits were above 100 ms. The example below does this load before the first request.
+- **Access to the package:** these functions need the files of the package at their first call. If your program loses this access after its start, make the first call before that. Examples are `chroot`, the permission model of Node.js, and an update of the package while the program runs.
+- **Bundlers:** each load has a fixed path in the code, so a bundler puts all files into the bundle.
+
+```ts
+import { openTemplate } from '@faber-eng/xlsx-tools'
+
+// At the start of a server: load the code that reads files and fills templates.
+await openTemplate(Buffer.alloc(0)).catch(() => undefined)
+```
+
+The call fails, because the source is empty, and `catch` ignores this error. A program that only reads files can use `openWorkbook(Buffer.alloc(0))` in the same way. A conversion loads up to 3 more small files at its first call.
+
 ### Compression and the event loop
 
 By default, `createXlsxWriter` compresses each chunk of the sheet on the main thread. Each chunk of 64 KiB takes a few milliseconds, and the event loop cannot do other work in that time. This is the best choice for scripts and for a process that runs one export at a time. It also uses the least CPU time.

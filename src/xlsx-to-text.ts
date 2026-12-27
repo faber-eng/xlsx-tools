@@ -87,17 +87,6 @@ async function runConversion(
     }
 }
 
-/**
- * Writes one sheet of an .xlsx file as CSV, row by row. Memory use does not increase with the number of rows,
- * and a slow destination slows the reading: the function waits for `drain` after about 64 KiB of text.
- *
- * Each row has its own number of fields: the reader gives no trailing empty cells, so a row can have fewer fields than the header.
- * A row that is missing in the file is not written, unless `blankRows` is true. Then it is an empty line.
- * A number is written as `String(number)`. A boolean is `TRUE` or `FALSE`. A date is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`.
- * With `dates: false`, a date cell gives its serial number.
- * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
- * @param destination A file path or a `Writable`. On an error, an old file at the path does not change, and a stream gets the error.
- */
 export async function xlsxToCsv(source: XlsxSource, destination: string | Writable, options: XlsxToCsvOptions = {}): Promise<ConvertSummary> {
     const format = csvFormat(options)
     const fields = new CsvFieldWriter({
@@ -155,14 +144,6 @@ class ObjectText {
     }
 }
 
-/**
- * Writes one sheet of an .xlsx file as JSON, row by row. The memory and backpressure rules are the same as for `xlsxToCsv`.
- *
- * With `format: 'json'` (the default) the output is one array of objects, written as `[\n{...},\n{...}\n]\n`.
- * With `format: 'ndjson'` it is one object on each line. The keys come from the header row and keep its order.
- * A key that is a number, such as `"2024"`, does not move to the front. Each object has all keys, with `null` for an empty cell.
- * A date is the same text as in the CSV output. `rows` in the result counts the objects, without the header row.
- */
 export async function xlsxToJson(source: XlsxSource, destination: string | Writable, options: XlsxToJsonOptions = {}): Promise<ConvertSummary> {
     const { ndjson, arrays } = checkJsonOptions(options)
     const timeZone = options.dateTimeZone ?? 'local'

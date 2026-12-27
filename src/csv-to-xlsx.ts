@@ -262,16 +262,6 @@ function headerRow(record: string[]): RowInput {
     return { cells }
 }
 
-/**
- * Converts CSV to an .xlsx file with a streaming parser. Memory use does not increase with the number of rows.
- * The function reads the next 64 KiB only after the writer accepts the rows: a slow destination slows the reading.
- *
- * One field has 32,767 characters at most (an Excel cell). A record has 16,384 fields at most and 33,554,432 characters of text at most.
- * Past a limit the function throws a `ConvertError`. An unclosed quote reaches the field limit and fails with a clear message.
- * Text that starts with `=` is always text, never a formula.
- * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
- * @param destination A file path or a `Writable`.
- */
 export async function csvToXlsx(source: XlsxSource, destination: string | Writable, options: CsvToXlsxOptions = {}): Promise<XlsxWriteResult> {
     assertDestination(destination)
     const delimiter = checkDelimiter(options.delimiter)

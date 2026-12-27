@@ -29,6 +29,7 @@ import { checkOutputPassword, checkPassword } from './password-rules'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
 import { XlsxReadError } from './xlsx-read-error'
+import { XlsxTemplate as PublicTemplate } from './xlsx-template'
 import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 import { prefixElements, rewriteXml } from './xml-rewriter'
 import { columnName, escapeXml } from './xml'
@@ -962,15 +963,16 @@ class FillWriter implements TemplateWriter {
     }
 }
 
-/** A template that was read and checked. One template can make many files. Call `close` when you finish. */
-export class XlsxTemplate {
+export class XlsxTemplate extends PublicTemplate {
     private readonly writers = new Set<FillWriter>()
     private readonly plans = new Map<string, Promise<TemplatePlan>>()
     private defaultPlan: TemplatePlan | undefined
     private readonly resolved = new Map<string, TemplatePlan>()
     private closed = false
 
-    constructor(private readonly base: TemplateBase, private readonly opened: OpenedSource, private readonly registry: StreamRegistry) {}
+    constructor(private readonly base: TemplateBase, private readonly opened: OpenedSource, private readonly registry: StreamRegistry) {
+        super()
+    }
 
     /** Analyzes the template for the default areas (the `{{key}}` cells without values). It does nothing when the areas depend on the values of `createWriter`. */
     async prepare(): Promise<void> {
@@ -985,17 +987,12 @@ export class XlsxTemplate {
         this.defaultPlan = await this.planFor(choices)
     }
 
-    /** The areas that the template has when you give no values. It is empty when the areas depend on the values of `createWriter`. */
     get areas(): TemplateAreaInfo[] {
         const plan = this.defaultPlan
         if (plan === undefined) return []
         return plan.areas.map(area => ({ name: area.name, sheet: area.sheetName, row: area.row, firstColumn: area.firstColumn, lastColumn: area.lastColumn, keys: area.keys.slice() }))
     }
 
-    /**
-     * Every `{{key}}` cell of the template (16,384 at most), in sheet order. It does not depend on the values, so it is the list to use when
-     * `areas` is empty because the areas depend on the values.
-     */
     get markers(): TemplateMarkerInfo[] {
         const list: TemplateMarkerInfo[] = []
         const markers = this.base.markers
@@ -1007,7 +1004,6 @@ export class XlsxTemplate {
         return list
     }
 
-    /** The first area of `areas`. */
     get area(): TemplateAreaInfo | undefined {
         return this.areas[0]
     }
@@ -1069,7 +1065,6 @@ export class XlsxTemplate {
         this.writers.delete(writer)
     }
 
-    /** Stops the writers that are open (they fail with `CLOSED`), and removes the temporary copy of a stream source. */
     async close(): Promise<void> {
         if (this.closed) return
         this.closed = true
@@ -1082,10 +1077,6 @@ export class XlsxTemplate {
     }
 }
 
-/**
- * Opens a template (.xlsx or .xltx) and checks it. It reads and checks everything that it can before an output exists, so a bad
- * template fails here. The area is the row of `{{key}}` cells, a table, or a cell that you name.
- */
 export async function openTemplate(source: XlsxSource, options: OpenTemplateOptions = {}): Promise<XlsxTemplate> {
     for (const name of ['maxSourceBytes', 'maxUncompressedBytes'] as const) {
         const value = options[name]

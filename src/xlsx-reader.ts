@@ -586,12 +586,6 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
     return handler.relationships
 }
 
-/**
- * Opens an .xlsx file, an Excel 97-2003 .xls file (BIFF8), an OpenDocument spreadsheet (.ods), an HTML table file, a SpreadsheetML 2003 file
- * or a tab-separated text file. An encrypted .xlsx or .xls file opens with the `password` option.
- * The reader finds the format from the first bytes, not from the file name. An HTML file has one sheet for each table.
- * Call `close()` when you finish. It removes the temporary file of a stream source, and the temporary file that an .ods file with many sheets can need.
- */
 export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<XlsxWorkbook> {
     const budget = options.maxUncompressedBytes
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
@@ -698,14 +692,6 @@ class StreamingWorkbook implements XlsxWorkbook {
     }
 }
 
-/**
- * Streams the rows of one sheet. The file closes when the loop ends, breaks or fails. With `formulas: true` a formula cell is a `FormulaValue`.
- * Use `.toArray()` on the result to collect the rows in memory.
- */
-export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: true }): ReadStream<ReadRow<ReadCellValue>>
-export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: false }): ReadStream<ReadRow>
-export function readRows(source: XlsxSource, options: ReadRowsOptions & { formulas: boolean }): ReadStream<ReadRow<ReadCellValue>>
-export function readRows(source: XlsxSource, options?: ReadRowsOptions): ReadStream<ReadRow>
 export function readRows(source: XlsxSource, options: ReadRowsOptions & FormulaReadOptions = {}): ReadStream<ReadRow<ReadCellValue>> {
     return readStream(streamRows(source, options))
 }
@@ -719,14 +705,6 @@ async function* streamRows(source: XlsxSource, options: ReadRowsOptions & Formul
     }
 }
 
-/**
- * Streams the rows of one sheet as objects. The keys come from the header row. With `formulas: true` a formula cell is a `FormulaValue`.
- * Use `.toArray()` on the result to collect the objects in memory.
- */
-export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: true }): ReadStream<ReadObject<ReadCellValue>>
-export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: false }): ReadStream<ReadObject>
-export function readObjects(source: XlsxSource, options: ReadObjectsOptions & { formulas: boolean }): ReadStream<ReadObject<ReadCellValue>>
-export function readObjects(source: XlsxSource, options?: ReadObjectsOptions): ReadStream<ReadObject>
 export function readObjects(source: XlsxSource, options: ReadObjectsOptions & FormulaReadOptions = {}): ReadStream<ReadObject<ReadCellValue>> {
     return readStream(streamObjects(source, options))
 }

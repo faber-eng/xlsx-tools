@@ -83,16 +83,6 @@ function rowOf(values: readonly CellValue[], timeZone: 'local' | 'utc', header: 
     return { cells, sparse: true }
 }
 
-/**
- * Converts one sheet of an .xls file (or any other file that `openWorkbook` reads: .xlsx, .ods, HTML tables, SpreadsheetML 2003, tab-separated text) to a new .xlsx file, row by row. Memory use does not increase with the number of rows.
- * The function copies values only: text, numbers, true/false and dates. It copies no formulas, styles, merged cells, charts or other sheets.
- * A formula gives its saved result. An error value such as `#DIV/0!` becomes text. A row that is missing in the source stays missing, so the row numbers
- * do not change. The new file has no XML for a missing row or for an empty cell, so its size follows the number of cells in the source. A date before 1900-03-01, and a time without a date, become text, because the writer cannot store them as a date.
- * The name of the new sheet is the name of the source sheet, unless you set `sheetName`.
- * The option `sourcePassword` opens an encrypted source. The new file has a password only with the option `outputPassword`.
- * @param source A file path, a `Buffer`, a `Uint8Array` or a `Readable`.
- * @param destination A file path or a `Writable`.
- */
 export async function xlsToXlsx(source: XlsxSource, destination: string | Writable, options: XlsToXlsxOptions = {}): Promise<XlsxWriteResult> {
     assertPasswordOptions(options)
     assertDestination(destination)

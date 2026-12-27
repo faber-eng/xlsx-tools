@@ -20,6 +20,10 @@ await xlsxToCsv('out.xlsx', 'copy.csv', { ...shared, bom: false })
 - `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` give the error at the first read, as for the other bad options.
 - TypeScript finds most of these names when you compile. It does not find them in an object that you make first and pass later.
 
+**`<br>`, `<p>`, `<div>` and `<li>` in a cell of HTML input now start a new line.** A line feed next to a `<br>` in your HTML does not add a second line. To keep the text on one line, use a space in place of the tag.
+
+**Rows with line feeds are higher.** This includes a cell with a line feed in the HTML source. To keep the old height, set `maxRowHeight: 15`, or set `white-space: nowrap` on the cell. If a line feed in your HTML source is only for the layout of your code, remove it.
+
 ## Upgrade from 0.28
 
 Three limits now have a default, so a very large file that worked before can stop with the code `LIMIT`:

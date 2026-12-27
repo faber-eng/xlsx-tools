@@ -344,7 +344,7 @@ Options: see [Sheet layout options](#sheet-layout-options).
 
 Row height:
 
-- Without `columns` and `columnWidths`, the row height does not depend on the column width. The writer counts 30 characters for each line.
+- Without `columns` and `columnWidths`, the row height does not depend on the column width. The writer counts 30 characters for each line. Each line break in the text starts a new line.
 - With `columns` or `columnWidths`, the writer uses the width of each column. A text of 100 characters in a column with a width of 20 gets 5 lines. Each line break in the text starts a new line. A column without a width uses the Excel default width of 8.43.
 - A cell with `wrap: false`, or with the CSS `white-space: nowrap`, has one line.
 - The CSS of a cell has priority over the settings of its column.
@@ -537,6 +537,12 @@ Know these points:
 - **Limits.** A workbook has 65,536 comments and 67,108,864 characters of comment text at most. A sheet has 1,024 different authors at most. The writer keeps the first 32,767 characters of a text. See [Limits](#limits).
 - **The last cell of a sheet.** Do not put a comment on `XFD1048576`. LibreOffice did not open such a file in 10 minutes. Excel opens it.
 - **Not supported:** threaded comments, a picture or a color of the box, comments on a chart, and comments in a template writer. The reader and the conversions do not read comments.
+
+### Line breaks in a cell
+
+- `<br>` starts a new line in the cell. `<p>`, `<div>` and `<li>` also start a new line in a cell that has text. Two `<br>` give one empty line. The writer removes spaces, tabs and line feeds directly before and after such a line break. `&nbsp;` stays.
+- A line feed in the HTML source stays in the text. Excel shows it as a new line, and the row is higher.
+- A carriage return in a text: other programs read it as a line feed. Our readers keep it.
 
 ### Merged cells
 

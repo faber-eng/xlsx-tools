@@ -47,6 +47,8 @@ const DEFAULT_COLUMN_WIDTH = 8.43
 export const MAX_CELL_TEXT_LENGTH = 32767
 const CHARACTERS_PER_LINE = 30
 const LINE_HEIGHT_FACTOR = 1.2
+/** Excel needs 15 points for a line of 11 points. The number of lines is exact here, so a smaller factor hides the last line. */
+const LINE_FEED_HEIGHT_FACTOR = 1.375
 const MIN_COLUMN_CHARACTERS = 10
 const MAX_COLUMN_CHARACTERS = 50
 const MAX_DIGIT_WIDTH = 6
@@ -568,9 +570,12 @@ export function rowHeight(cells: GridCell[], maxRowHeight = MAX_ROW_HEIGHT): num
     for (const cell of cells) {
         const length = displayLength(cell)
         if (length === 0) continue
-        const lineHeight = (cell.style?.fontSize ?? DEFAULT_FONT_SIZE) * LINE_HEIGHT_FACTOR
-        const lines = cell.style?.wrapText === false ? 1 : Math.ceil(length / CHARACTERS_PER_LINE)
-        height = Math.max(height, lineHeight, lines * lineHeight)
+        const fontSize = cell.style?.fontSize ?? DEFAULT_FONT_SIZE
+        const lineHeight = fontSize * LINE_HEIGHT_FACTOR
+        const value = cell.value
+        if (cell.style?.wrapText === false) height = Math.max(height, lineHeight)
+        else if (typeof value === 'string' && value.includes('\n')) height = Math.max(height, lineFeedHeight(value, CHARACTERS_PER_LINE, fontSize))
+        else height = Math.max(height, lineHeight, Math.ceil(length / CHARACTERS_PER_LINE) * lineHeight)
     }
     return Math.min(height, maxRowHeight)
 }
@@ -587,6 +592,10 @@ function wrappedLineCount(text: string, charactersPerLine: number): number {
     return lines
 }
 
+function lineFeedHeight(text: string, charactersPerLine: number, fontSize: number): number {
+    return wrappedLineCount(text, charactersPerLine) * fontSize * LINE_FEED_HEIGHT_FACTOR
+}
+
 export function rowHeightForWidths(
     cells: GridCell[],
     widths: readonly (number | undefined)[],
@@ -599,14 +608,15 @@ export function rowHeightForWidths(
         const cell = cells[index]
         const columnIndex = packedColumns === undefined ? index : packedColumns[index]
         if (displayLength(cell) === 0) continue
-        const lineHeight = (cell.style?.fontSize ?? DEFAULT_FONT_SIZE) * LINE_HEIGHT_FACTOR
+        const fontSize = cell.style?.fontSize ?? DEFAULT_FONT_SIZE
         const wrap = cell.style?.wrapText ?? columns[columnIndex]?.wrap ?? true
-        let lines = 1
+        let cellHeight = fontSize * LINE_HEIGHT_FACTOR
         if (wrap && typeof cell.value === 'string') {
             const charactersPerLine = Math.max(1, Math.floor(widths[columnIndex] ?? DEFAULT_COLUMN_WIDTH))
-            lines = wrappedLineCount(cell.value, charactersPerLine)
+            if (cell.value.includes('\n')) cellHeight = lineFeedHeight(cell.value, charactersPerLine, fontSize)
+            else cellHeight *= Math.ceil(cell.value.length / charactersPerLine)
         }
-        height = Math.max(height, lines * lineHeight)
+        height = Math.max(height, cellHeight)
         if (height >= maxRowHeight) return maxRowHeight
     }
     return Math.min(height, maxRowHeight)

@@ -15,6 +15,9 @@ import { XlsxReadError } from './xlsx-read-error'
 
 interface CellDraft {
     text: string
+    /** The white space at the end of the text. It is not in `text` yet, because a line break of a tag removes it. */
+    space: string
+    afterBreak: boolean
     attributes: HtmlAttributes
     link?: string
     image?: Record<string, string>
@@ -78,10 +81,44 @@ function firstTableTagName(html: string): string | undefined {
     return undefined
 }
 
-function appendCellText(current: string, text: string): string {
-    if (current.length >= MAX_CELL_TEXT_LENGTH) return current
-    const added = current === '' ? text.trimStart() : text
-    return current + added.slice(0, MAX_CELL_TEXT_LENGTH - current.length)
+function isBreakSpace(code: number): boolean {
+    return code === 32 || code === 10 || code === 13 || code === 9
+}
+
+function withoutStartSpace(text: string): string {
+    let start = 0
+    while (start < text.length && isBreakSpace(text.charCodeAt(start))) start++
+    return start === 0 ? text : text.slice(start)
+}
+
+function appendCellText(cell: CellDraft, text: string): void {
+    const start = cell.text.length + cell.space.length
+    if (start >= MAX_CELL_TEXT_LENGTH) return
+    let added = cell.text === '' ? text.trimStart() : cell.afterBreak ? withoutStartSpace(text) : text
+    if (added === '') return
+    if (added.length > MAX_CELL_TEXT_LENGTH - start) added = added.slice(0, MAX_CELL_TEXT_LENGTH - start)
+    cell.afterBreak = false
+    cell.formats?.mark(start)
+    let end = added.length
+    while (end > 0 && isBreakSpace(added.charCodeAt(end - 1))) end--
+    if (end === 0) {
+        cell.space += added
+        return
+    }
+    cell.text += cell.space + (end === added.length ? added : added.slice(0, end))
+    cell.space = end === added.length ? '' : added.slice(end)
+}
+
+/** `<br>` always starts a new line. A block tag does not, directly after another line break. */
+function breakLine(cell: CellDraft, always: boolean): void {
+    if (cell.text === '' || cell.text.length + cell.space.length >= MAX_CELL_TEXT_LENGTH) return
+    if (cell.space !== '') {
+        cell.space = ''
+        cell.formats?.cut(cell.text.length)
+    }
+    if (cell.afterBreak && !always) return
+    cell.text += '\n'
+    cell.afterBreak = true
 }
 
 function imageSide(text: string | undefined): number | undefined {
@@ -204,7 +241,10 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
             cell.formats ??= new CellFormats(this.richText)
             cell.formats.openTag(name, attributes?.get('style'))
         }
-        if (cell === undefined || attributes === undefined || this.tracker.depth !== 1) return
+        if (cell === undefined || this.tracker.depth !== 1) return
+        if (name === 'br') breakLine(cell, true)
+        else if (name === 'p' || name === 'div' || name === 'li') breakLine(cell, false)
+        if (attributes === undefined) return
         if (name === 'a') {
             const href = attributes.get('href')
             if (cell.link === undefined && href !== undefined) cell.link = href
@@ -221,11 +261,7 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     }
 
     text(text: string): void {
-        const cell = this.cell
-        if (cell === undefined) return
-        const start = cell.text.length
-        cell.text = appendCellText(cell.text, text)
-        if (cell.formats !== undefined && cell.text.length > start) cell.formats.mark(start)
+        if (this.cell !== undefined) appendCellText(this.cell, text)
     }
 
     styleText(_text: string): void {}
@@ -255,7 +291,7 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
         this.inCaption = name === 'caption'
         if (this.inCaption || attributes === undefined || this.row === undefined || this.row.overflowed) return
         if (name === 'td') this.row.onlyHeaderCells = false
-        this.cell = { text: '', attributes }
+        this.cell = { text: '', space: '', afterBreak: false, attributes }
         this.wantsText = true
     }
 

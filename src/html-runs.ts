@@ -90,6 +90,11 @@ export class CellFormats {
         if (!this.list.add(start, format)) this.richText.onRunLimit()
     }
 
+    /** The cell text lost its characters from `length`. */
+    cut(length: number): void {
+        this.list.cut(length)
+    }
+
     runs(text: string): Uint32Array | undefined {
         return this.list.finish(text)
     }

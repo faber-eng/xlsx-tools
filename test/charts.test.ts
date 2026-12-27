@@ -291,11 +291,15 @@ test('the rows read back the same with and without charts', async () => {
 function contentHash(zip: Uint8Array): string {
     const files = unzipSync(zip)
     const hash = createHash('sha256')
-    for (const name of Object.keys(files).sort()) hash.update(name).update('\0').update(files[name]).update('\0')
+    for (const name of Object.keys(files).sort()) {
+        // Version 0.23.0 wrote this attribute in each text cell.
+        const content = name.startsWith('xl/worksheets/sheet') ? Buffer.from(files[name]).toString('utf8').replace(/<t>/g, '<t xml:space="preserve">') : files[name]
+        hash.update(name).update('\0').update(content).update('\0')
+    }
     return hash.digest('hex')
 }
 
-test('plain and image-only workbooks have the same entries and bytes as 0.23.0 (the compression is not compared, because zlib builds differ)', async () => {
+test('plain and image-only workbooks have the same entries and bytes as 0.23.0, except the space attribute of the texts (the compression is not compared, because zlib builds differ)', async () => {
     const realNow = Date.now
     Date.now = () => 1700000000000
     try {

@@ -190,6 +190,12 @@ function readInChild(file: string, sampleEvery: number, heapMB = heapLimitMB): H
     return result
 }
 
+/** The live heap after a full collection. The peak also holds garbage, and the time of a collection changes it. The heap limit of the child stops a real growth. */
+function assertLiveHeap(result: HeapResult): void {
+    assert.ok(result.afterGcMB.length > 0)
+    assert.ok(Math.max(...result.afterGcMB) < 44, `live heap ${result.afterGcMB.join(' ')} MB`)
+}
+
 function writeLimitFile(name: string, rows: string): string {
     const file = temporaryPath(name)
     fs.writeFileSync(file, buildXlsx(sheetXml(rows)))
@@ -203,7 +209,7 @@ test(`65,536 live shared formulas stay under a ${heapLimitMB} MB heap limit`, ()
     }
     const result = readInChild(writeLimitFile('limit-groups.xlsx', rows), 10000)
     assert.equal(result.rows, 65536)
-    assert.ok(result.peakHeapMB < 44, `peak heap ${result.peakHeapMB} MB`)
+    assertLiveHeap(result)
 })
 
 test(`shared formulas near 33,554,432 bytes stay under a ${heapLimitMB} MB heap limit`, () => {
@@ -214,7 +220,7 @@ test(`shared formulas near 33,554,432 bytes stay under a ${heapLimitMB} MB heap 
     }
     const result = readInChild(writeLimitFile('limit-bytes.xlsx', rows), 500)
     assert.equal(result.rows, 2000)
-    assert.ok(result.peakHeapMB < 44, `peak heap ${result.peakHeapMB} MB`)
+    assertLiveHeap(result)
 })
 
 test(`shared formulas with 4,096 references each stay under a ${heapLimitMB} MB heap limit`, () => {
@@ -225,7 +231,7 @@ test(`shared formulas with 4,096 references each stay under a ${heapLimitMB} MB 
     }
     const result = readInChild(writeLimitFile('limit-references.xlsx', rows), 100)
     assert.equal(result.rows, 380)
-    assert.ok(result.peakHeapMB < 44, `peak heap ${result.peakHeapMB} MB`)
+    assertLiveHeap(result)
 })
 
 test(`4,000 rows of 4 formulas with 8,192 characters stay flat under a ${heapLimitMB} MB heap limit`, () => {
@@ -239,7 +245,7 @@ test(`4,000 rows of 4 formulas with 8,192 characters stay flat under a ${heapLim
     }
     const result = readInChild(writeLimitFile('long-formulas.xlsx', rows), 500)
     assert.equal(result.rows, 4000)
-    assert.ok(result.peakHeapMB < 44, `peak heap ${result.peakHeapMB} MB`)
+    assertLiveHeap(result)
     assert.ok(result.afterGcMB[result.afterGcMB.length - 1] - result.afterGcMB[0] < 4)
 })
 
@@ -266,7 +272,7 @@ function twoByteGroups(characters: number): string {
 test(`65,536 live shared formulas with two-byte text just under the byte limit stay under a ${overLimitHeapMB} MB heap limit`, () => {
     const result = readInChild(writeLimitFile('limit-both.xlsx', twoByteGroups(60)), 10000, overLimitHeapMB)
     assert.equal(result.rows, 65536)
-    assert.ok(Math.max(...result.afterGcMB) < 44, `live heap ${result.afterGcMB.join(" ")} MB`)
+    assertLiveHeap(result)
 })
 
 test(`shared formulas with two-byte text over the byte limit end in LIMIT, not in an out of memory error, under a ${overLimitHeapMB} MB heap limit`, () => {

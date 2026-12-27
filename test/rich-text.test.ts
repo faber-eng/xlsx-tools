@@ -467,7 +467,7 @@ const TEMPLATE_STYLES = '<fonts count="3"><font><sz val="11"/><name val="Calibri
     + '<cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf fontId="0"/><xf fontId="1" applyFont="1"/><xf fontId="2" applyFont="1"/></cellXfs>'
     + '<dxfs count="1"><dxf><font><b/><sz val="50"/></font></dxf></dxfs>'
 
-function templateOf(prefix: string): Buffer {
+function templateOf(prefix: string, styles = TEMPLATE_STYLES): Buffer {
     const name = prefix === '' ? '' : `${prefix}:`
     const xmlns = prefix === '' ? 'xmlns' : `xmlns:${prefix}`
     const prefixed = (xml: string) => xml.replace(/<(\/?)/g, `<$1${name}`)
@@ -480,7 +480,7 @@ function templateOf(prefix: string): Buffer {
             'xl/workbook.xml': root('workbook', '<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets>', ` xmlns:r="${REL_NS}"`),
             'xl/_rels/workbook.xml.rels': rels(`<Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${REL_NS}/styles" Target="styles.xml"/>`),
             'xl/worksheets/sheet1.xml': root('worksheet', `<sheetData>${rows}</sheetData>`),
-            'xl/styles.xml': root('styleSheet', TEMPLATE_STYLES)
+            'xl/styles.xml': root('styleSheet', styles)
         }
     })
 }
@@ -520,6 +520,32 @@ for (const prefix of ['', 'x']) {
         ])
     })
 }
+
+test('attribute values in the fonts of a template stay values in the runs', async () => {
+    const value = '1&quot;/&gt;&lt;evil a=&quot;&amp;x'
+    let attributes = ''
+    const names = ['u', 'vertAlign', 'sz', 'color', 'name', 'family', 'charset', 'scheme']
+    for (const name of names) attributes += name === 'color' ? `<color rgb="${value}" theme="${value}" tint="${value}"/>` : `<${name} val="${value}"/>`
+    const styles = TEMPLATE_STYLES.replace(/<font>.*?<\/font>/gs, `<font><b/>${attributes}</font>`)
+    assert.ok(styles.includes('evil'))
+    const template = await openTemplate(templateOf('', styles))
+    try {
+        const sink = collect()
+        const writer = template.createWriter(sink.stream, { values: { title: 'T' } })
+        await writer.writeObjects([{ one: richText([{ text: 'x', bold: true }, { text: 'y', italic: true }]), two: 'z' }])
+        await writer.end()
+        const file = sink.buffer()
+        const sheet = sheetXml(file)
+        assert.ok(sheet.includes('<rPr>'))
+        assert.ok(!sheet.includes('<evil'))
+        assert.ok(!/[<>]/.test(sheet.replace(/<(?:[^<>"]|"[^<"]*")*>/g, '')))
+        const workbook = await openWorkbook(file)
+        assert.deepEqual((await workbook.rows().toArray()).map(row => row.values), [['T'], ['xy', 'z']])
+        await workbook.close()
+    } finally {
+        await template.close()
+    }
+})
 
 test('empty rich text keeps the template cell', async () => {
     const empty = await filled('', writer => writer.writeRows([{ cells: [{ value: richText([]) }, { value: richText([{ text: '', bold: true }]) }] }]))

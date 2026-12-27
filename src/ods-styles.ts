@@ -55,7 +55,7 @@ export class OdsStyleTable {
     }
 
     private own(name: string | undefined): string | undefined {
-        return name === undefined || name.length > MAX_ODS_STYLE_NAME_CHARS ? undefined : ownText(name)
+        return name === undefined || name === '' || name.length > MAX_ODS_STYLE_NAME_CHARS ? undefined : ownText(name)
     }
 
     private count(chars: number): void {

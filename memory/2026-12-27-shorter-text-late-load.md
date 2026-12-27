@@ -13,4 +13,8 @@
 - The load of the package is mostly the lookup and compile time of each file. So the number of files counts, not the work at the start of a file.
 - `openOutput` in `src/open-output.ts` loads `encrypted-sink` only for a password, and before a folder or a file exists.
 - The writer must not import `zip-reader`, `text-encoding`, `legacy-decoders`, `random-access` or `office-password`. Shared constants are in `workbook-limits.ts` and `password-rules.ts`, and the byte views are in `latin1-view.ts`. `test/late-writer.test.ts` checks this.
+- `src/late-api.ts` has the public functions that read, fill and convert. Each one loads its code at the call, before an output exists. The full documentation of these functions is there.
+- `XlsxTemplate` is an abstract class in `src/xlsx-template.ts`, so `instanceof` works without the template code. The class in `template-writer.ts` extends it and has the same name.
+- `index.ts` must not import a reader file. ESM reads all export names at the import, so a getter for a late export does not help there.
+- Measured on the bench box at 1 CPU, 40 rounds, 0.36.0 against this change. The load goes from 153 to 71 ms of processor time. Load and one small export: -45%. Load and the first read: -14%. Load and the first template: no clear change. The longest block of the event loop at the first read is 47 ms (median), and at the first template 65 ms.
 - Each late `require` has a literal path, so that a bundler finds the file.

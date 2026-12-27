@@ -10,6 +10,7 @@ import { BufferByteSource, FileByteSource, StreamRegistry, ZipArchive } from '..
 import { copyRawEntry, RawZipEntry, ZipWriter } from '../src/zip-writer'
 import { XlsxReadError } from '../src/xlsx-read-error'
 import { openTemplate } from '../index'
+import './support/late-code'
 import { simpleTemplate } from './support/build-template'
 
 interface RawSpec {

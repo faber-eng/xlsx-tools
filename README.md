@@ -2340,7 +2340,7 @@ import { openTemplate } from '@faber-eng/xlsx-tools'
 await openTemplate(Buffer.alloc(0)).catch(() => undefined)
 ```
 
-The call fails, because the source is empty, and `catch` ignores this error. A program that only reads files can use `openWorkbook(Buffer.alloc(0))` in the same way. A conversion loads up to 3 more small files at its first call.
+The call fails, because the source is empty, and `catch` ignores this error. A program that only reads files can use `openWorkbook(Buffer.alloc(0))` in the same way. A conversion loads a few more small files at its first call. The first `.ods` file does the same.
 
 ### Compression and the event loop
 

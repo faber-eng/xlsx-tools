@@ -1,4 +1,3 @@
-import Module from 'module'
 import * as fs from 'fs'
 import * as path from 'path'
 
@@ -26,17 +25,14 @@ async function main(): Promise<void> {
     await write('plain.xlsx')
     const afterPlain = loaded()
 
-    const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
-    const load = loader._load
-    loader._load = (request, ...rest) => {
-        if (request === './encrypted-sink') throw new Error('the load failed')
-        return load(request, ...rest)
-    }
+    const late = require.resolve('../../src/encrypted-sink')
+    const failing = { get EncryptingSink(): never { throw new Error('the load failed') } }
+    require.cache[late] = { id: late, filename: late, loaded: true, exports: failing } as unknown as NodeModule
     const before = fs.readFileSync(path.join(folder, 'plain.xlsx'))
     const message = errorOf(() => createXlsxWriter(path.join(folder, 'plain.xlsx'), { password: 'secret', tempDir }))
     const kept = before.equals(fs.readFileSync(path.join(folder, 'plain.xlsx')))
     const files = [fs.readdirSync(folder), fs.readdirSync(tempDir)]
-    loader._load = load
+    delete require.cache[late]
 
     await write('password.xlsx', 'secret')
     console.log(JSON.stringify({ atStart, afterPlain, message, kept, files, afterPassword: loaded() }))

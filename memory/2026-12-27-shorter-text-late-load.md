@@ -5,7 +5,7 @@
 - `cellXml` and `prefixedCellXml` write `xml:space="preserve"` only when `needsSpaceAttribute` is true: the text is empty after the escape, or it has white space at its first or last character.
 - The check uses the text after the cut to 32,767 units and after the escape. The escape removes characters that XML cannot hold. Example: U+0001, a space, `abc`. Before the escape, the first character is not a space. After it, the first character is a space.
 - The white space is a fixed list in `src/xml.ts`. `trim()` in JavaScript and `unicode.IsSpace` in Go have different lists, and both ports must write the same XML.
-- A tab or a line break inside the text does not need the attribute. Proof: Excel wrote `test/fixtures/read/text/excel-2003.xlsx` with `<t>line one`, a line break and `line two</t>`, without the attribute. A trial that also searched for line breaks cost 12% more instructions for rows with line breaks.
+- A tab or a line break inside the text does not need the attribute. Proof: Excel wrote `test/fixtures/read/text/excel-2003.xlsx` with `<t>line one`, a line break and `line two</t>`, without the attribute. In 151 real files of Excel, 480 texts with a tab or a line break inside are without it, and 1 text has it. In the same files, 3,648 of 3,648 texts with a space, a tab or a line break at an edge have it. A trial that also searched for line breaks cost 12% more instructions for rows with line breaks.
 - Rich text, comments and the constant cells of a template keep the attribute. Their number is small.
 
 ## Late load

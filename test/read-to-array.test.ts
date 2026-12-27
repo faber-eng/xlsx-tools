@@ -5,6 +5,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { createXlsxWriter, openWorkbook, readObjects, readRows, ReadRow, ReadObject, XlsxReadError } from '../index'
+import './support/late-code'
 import { buildXlsx, sheetXml } from './support/build-xlsx'
 
 function numberRows(count: number): string {

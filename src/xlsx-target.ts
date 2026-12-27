@@ -6,7 +6,7 @@ import { checkOutputPassword } from './password-rules'
 import { protectionPlan } from './sheet-protection'
 import { RowInput } from './table-layout'
 import type { SheetLayoutOptions } from './workbook-writer'
-import { XlsxWriteResult, XlsxWriter, XlsxWriterOptions, createXlsxWriter } from './xlsx-writer'
+import { XlsxWriteResult, XlsxWriter, XlsxWriterOptions, openXlsxWriter } from './xlsx-writer'
 
 export type SheetOverflow = 'error' | 'newSheet'
 
@@ -51,7 +51,7 @@ export class XlsxTarget {
     }
 
     get current(): XlsxWriter {
-        if (this.writer === undefined) this.writer = createXlsxWriter(this.destination, this.options)
+        if (this.writer === undefined) this.writer = openXlsxWriter(this.destination, this.options)
         return this.writer
     }
 

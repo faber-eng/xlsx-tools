@@ -5,6 +5,7 @@ import { preferDamage } from './entry-damage'
 import { FormulaValue, ReadCellValue } from './object-values'
 import { StylesHandler } from './read-styles'
 import { DEFAULT_MAX_SHARED_STRING_BYTES, SharedStringsHandler, SharedStringTable } from './shared-strings'
+import { READ_OBJECTS_OPTIONS, READ_ROWS_OPTIONS, SHEET_OBJECTS_OPTIONS, SHEET_ROWS_OPTIONS, assertOptions, unknownOption } from './option-names'
 import { ownText } from './own-text'
 import { decodeEscapes } from './read-values'
 import { RowQueue, yieldQueued } from './row-queue'
@@ -586,7 +587,8 @@ async function parseRelationships(archive: ZipArchive, registry: StreamRegistry,
     return handler.relationships
 }
 
-export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<XlsxWorkbook> {
+/** `checksNames`: the caller of the library uses the workbook, so `rows` and `objects` check the names of their options. */
+export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}, checksNames = false): Promise<XlsxWorkbook> {
     const budget = options.maxUncompressedBytes
     if (budget !== undefined && (!Number.isFinite(budget) || budget < 0)) throw new TypeError('maxUncompressedBytes must be a number of bytes, 0 or more')
     const maxSourceBytes = options.maxSourceBytes
@@ -604,7 +606,7 @@ export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOpti
     try {
         const workbook = await openFormat(opened, budget, text, requested, password)
         workbook.cellBudget = cells
-        return new StreamingWorkbook(workbook)
+        return new StreamingWorkbook(workbook, checksNames)
     } catch (error) {
         await opened.dispose()
         throw error
@@ -660,8 +662,13 @@ async function openZip(
     return await WorkbookReader.load(archive, temporaryDirectory, text)
 }
 
+/** The error comes at the first read, as each other error of an option. */
+async function* refused(problem: string): AsyncGenerator<never, void, undefined> {
+    throw new TypeError(problem)
+}
+
 class StreamingWorkbook implements XlsxWorkbook {
-    constructor(private readonly inner: RawWorkbook) {}
+    constructor(private readonly inner: RawWorkbook, private readonly checksNames: boolean) {}
 
     get format(): WorkbookFormat {
         return this.inner.format
@@ -676,7 +683,8 @@ class StreamingWorkbook implements XlsxWorkbook {
     rows(sheet: string | number | undefined, options: ReadOptions & { formulas: boolean }): ReadStream<ReadRow<ReadCellValue>>
     rows(sheet?: string | number, options?: ReadOptions): ReadStream<ReadRow>
     rows(sheet?: string | number, options?: ReadOptions & FormulaReadOptions): ReadStream<ReadRow<ReadCellValue>> {
-        return readStream(this.inner.rows(sheet, options))
+        const problem = this.checksNames ? unknownOption(options, SHEET_ROWS_OPTIONS, 'rows') : undefined
+        return readStream(problem === undefined ? this.inner.rows(sheet, options) : refused(problem))
     }
 
     objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: true }): ReadStream<ReadObject<ReadCellValue>>
@@ -684,7 +692,8 @@ class StreamingWorkbook implements XlsxWorkbook {
     objects(sheet: string | number | undefined, options: ReadOptions & { headerRow?: number, formulas: boolean }): ReadStream<ReadObject<ReadCellValue>>
     objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number }): ReadStream<ReadObject>
     objects(sheet?: string | number, options?: ReadOptions & { headerRow?: number } & FormulaReadOptions): ReadStream<ReadObject<ReadCellValue>> {
-        return readStream(this.inner.objects(sheet, options))
+        const problem = this.checksNames ? unknownOption(options, SHEET_OBJECTS_OPTIONS, 'objects') : undefined
+        return readStream(problem === undefined ? this.inner.objects(sheet, options) : refused(problem))
     }
 
     close(): Promise<void> {
@@ -697,6 +706,7 @@ export function readRows(source: XlsxSource, options: ReadRowsOptions & FormulaR
 }
 
 async function* streamRows(source: XlsxSource, options: ReadRowsOptions & FormulaReadOptions): AsyncGenerator<ReadRow<ReadCellValue>, void, undefined> {
+    assertOptions(options, READ_ROWS_OPTIONS, 'readRows')
     const workbook = await openWorkbook(source, options)
     try {
         yield* workbook.rows(options.sheet, options)
@@ -710,6 +720,7 @@ export function readObjects(source: XlsxSource, options: ReadObjectsOptions & Fo
 }
 
 async function* streamObjects(source: XlsxSource, options: ReadObjectsOptions & FormulaReadOptions): AsyncGenerator<ReadObject<ReadCellValue>, void, undefined> {
+    assertOptions(options, READ_OBJECTS_OPTIONS, 'readObjects')
     const workbook = await openWorkbook(source, options)
     try {
         yield* workbook.objects(options.sheet, options)

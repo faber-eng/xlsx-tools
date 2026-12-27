@@ -35,9 +35,6 @@ export interface XlsToXlsxOptions extends Omit<XlsxWriterOptions, 'detectNumbers
 const ROWS_PER_BATCH = 256
 
 function assertPasswordOptions(options: XlsToXlsxOptions): void {
-    if ((options as { password?: unknown }).password !== undefined) {
-        throw new TypeError('xlsToXlsx has no option "password". Use "sourcePassword" for the password of the source, and "outputPassword" for the password of the new file.')
-    }
     if (options.sourcePassword !== undefined) checkPassword(options.sourcePassword, 'sourcePassword')
     checkOutputPassword(options.outputPassword, 'outputPassword')
 }

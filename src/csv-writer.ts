@@ -3,6 +3,7 @@ import { mentionLeftover, openFileOutput } from './file-output'
 import { DateTimeZone } from './cell-values'
 import { ByteSink, WritableSink } from './byte-sink'
 import { ConvertError } from './convert-error'
+import { CSV_WRITER_OPTIONS, assertOptions } from './option-names'
 import { assertDestination, TEXT_FLUSH_CHARS } from './text-output'
 import { CsvFieldWriter, checkedDelimiter } from './value-text'
 
@@ -183,6 +184,7 @@ class StreamingCsvWriter implements CsvWriter {
  */
 export function createCsvWriter(output: string | Writable, options: CsvWriterOptions = {}): CsvWriter {
     assertDestination(output)
+    assertOptions(options, CSV_WRITER_OPTIONS, 'createCsvWriter')
     const delimiter = checkedDelimiter(options.delimiter ?? ',')
     const eol = checkedLineEnding(options.lineEnding)
     const bom = checkedFlag(options.bom, 'bom')

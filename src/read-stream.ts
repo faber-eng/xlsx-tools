@@ -1,3 +1,4 @@
+import { TO_ARRAY_OPTIONS, assertOptions } from './option-names'
 import { MAX_SHEET_ROWS } from './workbook-limits'
 import { XlsxReadError } from './xlsx-read-error'
 
@@ -18,6 +19,7 @@ export interface ReadStream<T> extends AsyncGenerator<T, void, undefined> {
 }
 
 function validateMaxRows(options: ToArrayOptions | undefined): number {
+    assertOptions(options, TO_ARRAY_OPTIONS, 'toArray')
     const maxRows = options?.maxRows
     if (maxRows === undefined) return DEFAULT_TO_ARRAY_MAX_ROWS
     if (typeof maxRows !== 'number' || !Number.isInteger(maxRows) || maxRows < 1 || maxRows > MAX_SHEET_ROWS) {

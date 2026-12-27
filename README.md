@@ -2130,6 +2130,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `WorkbookLimitError` (code `LIMIT`) | An export with a password is larger than 2,097,152,000 bytes. | Write more than one file. |
 | | `WorkbookLimitError` (code `LIMIT`) | More than 65,536 comments or 67,108,864 characters of comment text in a workbook, or more than 1,024 different comment authors on a sheet. | Use fewer or shorter comments, or fewer authors. |
 | | `Error` | A bad value of `comment()`: an image or a comment, an unknown setting, or a bad type or size. | Change the value or the note. |
+| | `TypeError` | An option has a name that the function does not have. The message lists the right names. In `addChart`, it is a `ChartError` with the code `BAD_OPTION`. | Fix the name. Give each function only its own options. |
 | | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword` or `outputPassword`. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 

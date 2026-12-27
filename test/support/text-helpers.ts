@@ -1,14 +1,23 @@
 import * as assert from 'node:assert/strict'
 import { CellValue, openWorkbook, ReadOptions, XlsxReadError } from '../../index'
 import type { OpenWorkbookOptions, XlsxSource } from '../../index'
+import { OPEN_OPTIONS } from '../../src/option-names'
 
 export type Cells = CellValue[]
 
+function splitOptions(options: ReadOptions & OpenWorkbookOptions): { open: OpenWorkbookOptions, read: ReadOptions } {
+    const open: Record<string, unknown> = {}
+    const read: Record<string, unknown> = {}
+    for (const [name, value] of Object.entries(options)) (name in OPEN_OPTIONS ? open : read)[name] = value
+    return { open, read }
+}
+
 export async function rowsOf(source: XlsxSource, sheet?: string | number, options: ReadOptions & OpenWorkbookOptions = {}): Promise<{ number: number, values: Cells }[]> {
-    const workbook = await openWorkbook(source, options)
+    const { open, read } = splitOptions(options)
+    const workbook = await openWorkbook(source, open)
     try {
         const rows: { number: number, values: Cells }[] = []
-        for await (const row of workbook.rows(sheet, options)) rows.push({ number: row.number, values: row.values })
+        for await (const row of workbook.rows(sheet, read)) rows.push({ number: row.number, values: row.values })
         return rows
     } finally {
         await workbook.close()
@@ -33,10 +42,11 @@ export async function formatOf(source: XlsxSource): Promise<string> {
 
 export async function failureOf(source: XlsxSource, options: ReadOptions & OpenWorkbookOptions = {}): Promise<XlsxReadError> {
     try {
-        const workbook = await openWorkbook(source, options)
+        const { open, read } = splitOptions(options)
+        const workbook = await openWorkbook(source, open)
         try {
             for (let sheet = 0; sheet < workbook.sheets.length; sheet++) {
-                for await (const _row of workbook.rows(sheet, options)) {}
+                for await (const _row of workbook.rows(sheet, read)) {}
             }
         } finally {
             await workbook.close()

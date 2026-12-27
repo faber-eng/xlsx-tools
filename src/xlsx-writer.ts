@@ -4,6 +4,7 @@ import { CommentValue, MAX_COMMENT_SIDE, MIN_COMMENT_SIDE } from './comments'
 import { Writable } from 'stream'
 import { ByteSink, WritableSink } from './byte-sink'
 import { openOutput } from './open-output'
+import { ADD_IMAGE_OPTIONS, SHEET_OPTIONS, WRITER_OPTIONS, assertLayoutOptions, assertObjectColumns, assertOptions } from './option-names'
 import { checkOutputPassword } from './password-rules'
 import { parseHtmlRows } from './html-rows'
 import { HtmlRichText, htmlRichText } from './html-runs'
@@ -355,8 +356,11 @@ class StreamingXlsxWriter implements XlsxWriter {
 
     async writeObjects(objects: readonly Record<string, unknown>[], columns?: readonly ObjectColumn[]): Promise<void> {
         await this.guard(async () => {
-            if (columns) this.objectColumns = columns
-            else if (!this.objectColumns && objects.length > 0) this.objectColumns = columnsFromKeys(objects)
+            if (columns) {
+                if (columns !== this.objectColumns) assertObjectColumns(columns, 'writeObjects')
+                this.objectColumns = columns
+            }
+            if (!this.objectColumns && objects.length > 0) this.objectColumns = columnsFromKeys(objects)
             const active = this.objectColumns
             if (!active || active.length === 0) return
             this.recordKeys(active)
@@ -401,6 +405,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     async addImage(source: ImageSource, options: AddImageOptions): Promise<void> {
         await this.guard(async () => {
             if (this.closed) throw new Error('The writer is closed')
+            assertOptions(options, ADD_IMAGE_OPTIONS, 'addImage')
             const position = parseCellReference(options.cell)
             const width = imageSide(options.width, 'width')
             const height = imageSide(options.height, 'height')
@@ -466,6 +471,7 @@ class StreamingXlsxWriter implements XlsxWriter {
             assertExpectedRows(options.expectedRows, this.maxRows)
             assertSheetState(options.state)
             if ((options as { password?: unknown }).password !== undefined) throw new TypeError('The password belongs to the workbook. Give it to createXlsxWriter. To protect this sheet from changes, use protection.password.')
+            assertLayoutOptions(options, SHEET_OPTIONS, 'addSheet')
             const protection = protectionPlan(options.protection) ?? (options.protection as false | undefined)
             const conditionalFormats = conditionalFormatPlan(options.conditionalFormats, this.options.dateTimeZone, `the sheet "${name}"`)
             const finishedName = this.writer.openSheetName
@@ -565,6 +571,12 @@ class StreamingXlsxWriter implements XlsxWriter {
  * await writer.end()
  */
 export function createXlsxWriter(output: string | Writable, options: XlsxWriterOptions = {}): XlsxWriter {
+    assertLayoutOptions(options, WRITER_OPTIONS, 'createXlsxWriter')
+    return openXlsxWriter(output, options)
+}
+
+/** `createXlsxWriter` without the check of the names, for the conversions: their options have more names. */
+export function openXlsxWriter(output: string | Writable, options: XlsxWriterOptions): XlsxWriter {
     const maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
     assertExpectedRows(options.expectedRows, maxRows)
     if (options.sheetName !== undefined) assertSheetName(options.sheetName)

@@ -1,5 +1,6 @@
 import { CellValue } from './cell-values'
 import { CellImage, ImageSource } from './image-types'
+import { IMAGE_VALUE_OPTIONS, assertOptions } from './option-names'
 import { RichTextValue } from './rich-text'
 
 /**
@@ -33,6 +34,7 @@ export class ImageValue {
 
 /** Makes a picture cell for `writeObjects`. The size is in CSS pixels. See `CellImage`. */
 export function image(source: ImageSource, options: { width?: number, height?: number, alt?: string } = {}): ImageValue {
+    assertOptions(options, IMAGE_VALUE_OPTIONS, 'image')
     return new ImageValue({ source, ...options })
 }
 

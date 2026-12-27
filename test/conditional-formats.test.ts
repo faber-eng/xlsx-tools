@@ -476,15 +476,13 @@ test('a file with rules opens in the reader', async () => {
     await workbook.close()
 })
 
-test('convert and createStreamProcessor do not take the option', async () => {
-    const options = { conditionalFormats: 'not used' } as object
-    assert.doesNotMatch(sheetXml(await convertToBuffer('<table><tr><td>1</td></tr></table>', options)), /conditionalFormatting/)
-    const processor = XlsxTools.createStreamProcessor(undefined, options)
-    processor.writeHeader('<tr><th>a</th></tr>')
-    assert.doesNotMatch(sheetXml(await processor.finalize() as Buffer), /conditionalFormatting/)
+test('convert and createStreamProcessor refuse the option', async () => {
+    const options = { conditionalFormats: [cellRule(1)] } as object
+    await assert.rejects(convertToBuffer('<table><tr><td>1</td></tr></table>', options), /convertToBuffer has no option "conditionalFormats"/)
+    assert.throws(() => XlsxTools.createStreamProcessor(undefined, options), /createStreamProcessor has no option "conditionalFormats"/)
 })
 
-test('the rules of a template move and grow as before, and its writer does not take the option', async () => {
+test('the rules of a template move and grow as before, and its writer refuses the option', async () => {
     const source = await written({
         conditionalFormats: [cellRule({ formula: '$A$3' }, 'A2:A2'), { ...SCALE, range: 'A3:A3' }]
     }, async writer => {
@@ -492,7 +490,8 @@ test('the rules of a template move and grow as before, and its writer does not t
     })
     const template = await openTemplate(source)
     const sink = collect()
-    const writer = template.createWriter(sink.stream, { conditionalFormats: [SCALE] } as object)
+    assert.throws(() => template.createWriter(sink.stream, { conditionalFormats: [SCALE] } as object), /createWriter has no option "conditionalFormats"/)
+    const writer = template.createWriter(sink.stream)
     await writer.writeObjects([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }])
     await writer.end()
     await template.close()

@@ -13,6 +13,7 @@ Each version has these sections when they apply:
 
 ### Changed
 
+- **An option with a wrong name is now an error.** Before, the library ignored it. For example, `jsonToXlsx` with `outputPassword` wrote a file without a password. Now it throws a `TypeError` that names the option and lists the right ones. An old output file does not change. The check also covers the entries of `columns` and `objectColumns`, and the options of `addSheet`, `addImage`, `addChart`, `toArray` and the template functions. See [UPGRADING.md](https://github.com/faber-eng/xlsx-tools/blob/main/UPGRADING.md).
 - **A date before 1904 in a SpreadsheetML file with the 1904 date system is now a date.** Before, 1902-05-05 gave the number -606. With `dates: false`, it still gives -606, the serial number of that system.
 - **A tag, a text or a comment with more than 1,048,576 characters in an XML part of a workbook always fails with the code `LIMIT`.** Before, it failed with `BAD_XML`, or the reader read it. This depended on where a block of the file ended. If your code looks for `BAD_XML` to find such a file, look for `LIMIT` also.
 - More than 65,490 different cell styles now cause a `WorkbookLimitError` with the code `LIMIT`. Before, this was a plain `Error`. The message is the same.

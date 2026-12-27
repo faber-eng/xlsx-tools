@@ -56,7 +56,7 @@ function sourceFile(): Buffer {
 }
 
 /** The same rows with one `CellInput` for each slot, which is what `xlsToXlsx` wrote before it packed rows. */
-async function unpackedOutput(options: XlsxWriterOptions & { sheetOverflow?: 'newSheet' }): Promise<Buffer> {
+async function unpackedOutput({ sheetOverflow, ...options }: XlsxWriterOptions & { sheetOverflow?: 'newSheet' }): Promise<Buffer> {
     const sink = new CollectingWritable()
     const writer = createXlsxWriter(sink, { ...options, sheetName: 'Data', freezeRows: options.freezeRows ?? 1 })
     const [first, ...body] = sourceRows()
@@ -67,7 +67,7 @@ async function unpackedOutput(options: XlsxWriterOptions & { sheetOverflow?: 'ne
     for (const row of body) {
         let gap = row.number - nextNumber
         nextNumber = row.number + 1
-        if (options.sheetOverflow === 'newSheet' && writer.remainingRows - gap <= 0) {
+        if (sheetOverflow === 'newSheet' && writer.remainingRows - gap <= 0) {
             await writer.addSheet(`Data (${++sheet})`, { freezeRows: 1 })
             await writer.writeHeader([header])
             gap = 0

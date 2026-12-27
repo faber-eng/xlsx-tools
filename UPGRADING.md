@@ -2,6 +2,24 @@
 
 This file tells you what to change when you upgrade. The newest version is first. The full list of changes is in [CHANGELOG.md](https://github.com/faber-eng/xlsx-tools/blob/main/CHANGELOG.md).
 
+## Upgrade from 0.37
+
+**An option with a wrong name is now a `TypeError`.** Before, the library ignored it. An option of a different function is also a wrong name.
+
+If you pass one options object to more than one function, give each function only its own options:
+
+```js
+const shared = { dateTimeZone: 'utc' }
+await csvToXlsx('in.csv', 'out.xlsx', { ...shared, delimiter: ';' })
+await xlsxToCsv('out.xlsx', 'copy.csv', { ...shared, bom: false })
+```
+
+- `openWorkbook` and `workbook.rows()` have different options. The limits, `password` and `encoding` belong to `openWorkbook`. `dates`, `types`, `blankRows` and `formulas` belong to `rows()`.
+- An option with the value `undefined` is never an error.
+- In a chart, the error is a `ChartError` with the code `BAD_OPTION`.
+- `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` give the error at the first read, as for the other bad options.
+- TypeScript finds most of these names when you compile. It does not find them in an object that you make first and pass later.
+
 ## Upgrade from 0.28
 
 Three limits now have a default, so a very large file that worked before can stop with the code `LIMIT`:

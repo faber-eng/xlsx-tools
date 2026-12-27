@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { MAX_XML_DEPTH, XmlAttributes, XmlHandler, XmlScanner } from '../src/xml-scanner'
+import { MAX_XML_DEPTH, MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from '../src/xml-scanner'
 import { XlsxReadError } from '../src/xlsx-read-error'
 
 class Recorder implements XmlHandler {
@@ -216,4 +216,45 @@ test('get keeps the old result for attributes without prefixes', () => {
     const handler: XmlHandler = { wantsText: false, open(_name, found) { attributes.push(found.get('r') ?? '-', found.get('t') ?? '-') }, text() {}, close() {} }
     new XmlScanner(handler, 'a.xml').write('<c r="A1" t="s"><v/></c><c r="A2"/>')
     assert.deepEqual(attributes, ['A1', 's', '-', '-', 'A2', '-'])
+})
+
+const TOKENS: [string, (chars: number) => string][] = [
+    ['a text', chars => 'x'.repeat(chars)],
+    ['a start tag', chars => `<b c="${'x'.repeat(chars - 8)}"></b>`],
+    ['an empty tag', chars => `<b c="${'x'.repeat(chars - 9)}"/>`],
+    ['an end tag', chars => `<b></b${' '.repeat(chars - 4)}>`],
+    ['a comment', chars => `<!--${'x'.repeat(chars - 7)}-->`],
+    ['a CDATA section', chars => `<![CDATA[${'x'.repeat(chars - 12)}]]>`],
+    ['an instruction', chars => `<?p ${'x'.repeat(chars - 6)}?>`]
+]
+
+function resultOf(content: string, blockSize: number, skip?: string): string {
+    const recorder = new Recorder()
+    recorder.skip = skip
+    const scanner = new XmlScanner(recorder, 'part.xml')
+    recorder.scanner = scanner
+    try {
+        for (let at = 0; at < content.length; at += blockSize) scanner.write(content.substring(at, at + blockSize))
+        scanner.end()
+        return 'read'
+    } catch (error) {
+        assert.ok(error instanceof XlsxReadError, String(error))
+        return `${error.code}: ${error.message}`
+    }
+}
+
+test('the token limit does not depend on the place where a block ends', () => {
+    const tooLong = 'LIMIT: part.xml has a tag, a text or a comment longer than 1048576 characters'
+    for (const [name, make] of TOKENS) {
+        const largest = `<a>${make(MAX_XML_TOKEN_CHARS)}</a>`
+        const longer = `<a>${make(MAX_XML_TOKEN_CHARS + 1)}</a>`
+        for (const blockSize of [100000, MAX_XML_TOKEN_CHARS + 10, Infinity]) {
+            assert.equal(resultOf(largest, blockSize), 'read', `${name}, blocks of ${blockSize}`)
+            assert.equal(resultOf(longer, blockSize), tooLong, `${name}, blocks of ${blockSize}`)
+            if (name === 'a text') continue
+            assert.equal(resultOf(largest, blockSize, 'a'), 'read', `${name} in a skipped element, blocks of ${blockSize}`)
+            assert.equal(resultOf(longer, blockSize, 'a'), tooLong, `${name} in a skipped element, blocks of ${blockSize}`)
+        }
+    }
+    assert.equal(resultOf(`<a>${'x'.repeat(2 * MAX_XML_TOKEN_CHARS)}</a>`, 100000, 'a'), 'read', 'a skipped text')
 })

@@ -83,10 +83,10 @@ test('a text token over 1 MiB fails and does not grow the buffer', async () => {
     const huge = 'x'.repeat(2 * 1048576)
     const file = buildXlsx(sheetXml(`<row r="1"><c r="A1" t="inlineStr"><is><t>${huge}</t></is></c></row>`))
     const error = await failure(file)
-    assert.equal(error.code, 'BAD_XML')
+    assert.equal(error.code, 'LIMIT')
     assert.match(error.message, /longer than 1048576/)
     const attribute = buildXlsx(sheetXml(`<row r="1" x="${huge}"><c r="A1"><v>1</v></c></row>`))
-    assert.equal((await failure(attribute)).code, 'BAD_XML')
+    assert.equal((await failure(attribute)).code, 'LIMIT')
 })
 
 test('a row with more than 16,384 cells fails', async () => {

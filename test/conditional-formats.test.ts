@@ -7,7 +7,7 @@ import * as path from 'path'
 import { strFromU8, unzipSync } from 'fflate'
 import XlsxTools, {
     ConditionalFormat, ConditionalOperator, ConditionalValue, convertToBuffer, createXlsxWriter, csvToXlsx, jsonToXlsx, openTemplate, openWorkbook,
-    WorkbookLimitError, xlsToXlsx, XlsxWriter, XlsxWriterOptions
+    WorkbookLimitError, xlsToXlsx, XlsxWriter, XlsxWriterOptions, richText
 } from '../index'
 import { collect } from './support/build-template'
 import { cpuTimed } from './support/cpu-time'
@@ -287,6 +287,9 @@ const BAD_RULES: [unknown, RegExp][] = [
     [{ ...base, value: { formula: '  = ' } }, /value\.formula is empty/],
     [{ ...base, value: { formula: '\u0001' } }, /value\.formula is empty/],
     [{ ...base, value: { formula: 'A1', result: 1 } }, /value has no setting "result"/],
+    [{ ...base, value: richText([{ text: 'a' }]) }, /value must be a number, a text, a boolean, a Date or \{ formula \}/],
+    [{ ...base, value: { text: 'a' } }, /value must be a number, a text, a boolean, a Date or \{ formula \}/],
+    [{ ...scale, min: { type: 'formula', value: { text: 'a' }, color: '#fff' } }, /min\.value must be \{ formula \}/],
     [{ ...base, operator: 'between' }, /value2 must be a number/],
     [{ ...base, value2: 2 }, /only "between" and "notBetween" have value2/],
     [{ ...base, style: undefined }, /style must be an object with one of "color"/],

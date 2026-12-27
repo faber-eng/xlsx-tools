@@ -209,8 +209,8 @@ test('HTML: nested tables read each byte at most 17 times', async () => {
 test('SpreadsheetML: a 2 MiB attribute fails', async () => {
     const file = spreadsheetMl(`<Worksheet ss:Name="${'x'.repeat(2 * 1048576)}"><Table/></Worksheet>`)
     const error = await failureOf(file)
-    assert.equal(error.code, 'BAD_XML')
-    assert.match(error.message, /token is longer than 1048576 characters/)
+    assert.equal(error.code, 'LIMIT')
+    assert.match(error.message, /a tag, a text or a comment longer than 1048576 characters/)
 })
 
 test('SpreadsheetML: a sheet name past 1,024 characters fails with LIMIT', async () => {

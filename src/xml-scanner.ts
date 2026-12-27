@@ -372,12 +372,14 @@ export class XmlScanner {
         if (this.pending.length > MAX_XML_TOKEN_CHARS) this.tokenTooLong()
     }
 
-    protected tokenTooLong(): never {
-        this.fail(`a token is longer than ${MAX_XML_TOKEN_CHARS} characters`)
+    private tokenTooLong(): never {
+        throw new XlsxReadError('LIMIT', `${this.partName} has a tag, a text or a comment longer than ${MAX_XML_TOKEN_CHARS} characters`)
     }
 
-    /** `NamespaceScanner` checks each complete token. This scanner checks only a token that is not complete at the end of a block. */
-    protected checkToken(_chars: number): void {}
+    /** The result must not depend on the place where a block ends, so a complete token has the same limit as an open one. */
+    protected checkToken(chars: number): void {
+        if (chars > MAX_XML_TOKEN_CHARS) this.tokenTooLong()
+    }
 
     protected raw(text: string): string {
         return this.rawDecoder === undefined ? text : this.rawDecoder(text)
@@ -397,13 +399,16 @@ export class XmlScanner {
                 const end = buffer.indexOf(closer ?? '>', open + (closer === '-->' ? 4 : closer === undefined ? 2 : 9))
                 if (end === -1) return open
                 position = end + (closer === undefined ? 1 : closer.length)
+                this.checkToken(position - open)
             } else if (kind === 63) {
                 const end = buffer.indexOf('?>', open + 2)
                 if (end === -1) return open
                 position = end + 2
+                this.checkToken(position - open)
             } else if (kind === 47) {
                 const end = buffer.indexOf('>', open + 2)
                 if (end === -1) return open
+                this.checkToken(end + 1 - open)
                 let nameStart = open + 2
                 const limit = Math.min(end, nameStart + MAX_PREFIX_CHARS)
                 for (let index = nameStart; index < limit; index++) {
@@ -426,6 +431,7 @@ export class XmlScanner {
             } else {
                 const end = this.endOfStartTag(buffer, open + 1, length)
                 if (end === -1) return open
+                this.checkToken(end - open)
                 position = end
             }
         }
@@ -457,6 +463,7 @@ export class XmlScanner {
         if (kind === 47) {
             const end = buffer.indexOf('>', position + 2)
             if (end === -1) return -1
+            this.checkToken(end + 1 - position)
             if (this.depth === 0) this.fail('an end tag has no start tag')
             let nameEnd = end
             while (nameEnd > position + 2 && isSpace(buffer.charCodeAt(nameEnd - 1))) nameEnd--
@@ -471,6 +478,7 @@ export class XmlScanner {
         if (kind === 63) {
             const end = buffer.indexOf('?>', position + 2)
             if (end === -1) return -1
+            this.checkToken(end + 2 - position)
             if (this.strict) this.checkInstruction(buffer, position, end)
             return end + 2
         }
@@ -496,12 +504,14 @@ export class XmlScanner {
         if (buffer.startsWith('<!--', position)) {
             const end = buffer.indexOf('-->', position + 4)
             if (end === -1) return -1
+            this.checkToken(end + 3 - position)
             if (this.strict && buffer.indexOf('--', position + 4) < end) this.fail('a comment has two hyphens together')
             return end + 3
         }
         if (buffer.startsWith('<![CDATA[', position)) {
             const end = buffer.indexOf(']]>', position + 9)
             if (end === -1) return -1
+            this.checkToken(end + 3 - position)
             if (this.strict && this.depth === 0) this.fail('text is outside the root element')
             if (this.handler.wantsText) this.handler.text(this.raw(buffer.substring(position + 9, end)))
             return end + 3
@@ -544,6 +554,7 @@ export class XmlScanner {
             if (index >= length) return -1
             const code = buffer.charCodeAt(index)
             if (code === 62) {
+                this.checkToken(index + 1 - position)
                 this.depth++
                 if (this.depth > MAX_XML_DEPTH) this.tooDeep()
                 if (this.strict) {
@@ -560,6 +571,7 @@ export class XmlScanner {
             if (code === 47) {
                 if (index + 1 >= length) return -1
                 if (buffer.charCodeAt(index + 1) !== 62) this.fail(`the element ${name} has a bad end`)
+                this.checkToken(index + 2 - position)
                 if (this.depth + 1 > MAX_XML_DEPTH) this.tooDeep()
                 this.finish = this.pendingOffset + index + 2
                 this.rootSeen = true

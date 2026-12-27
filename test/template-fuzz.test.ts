@@ -5,7 +5,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { deflateRawSync } from 'zlib'
 import { unzipSync } from 'fflate'
-import { openTemplate, openWorkbook, TemplateError, XlsxReadError } from '../index'
+import { openTemplate, openWorkbook, richText, TemplateError, XlsxReadError } from '../index'
 import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate, twoAreaTemplate } from './support/build-template'
 import { collectGarbage } from './support/runtime'
 
@@ -511,7 +511,7 @@ function isExpectedError(error: unknown): boolean {
 
 function rowFor(index: number, keys: readonly string[]): Record<string, unknown> {
     const row: Record<string, unknown> = { date: 45000 + index, item: `item ${index}`, qty: index + 1, amount: index * 1.5, name: `n${index}`, v: index, k: 'k', a: 1, b: 2 }
-    for (const key of keys) row[key] = index % 2 === 0 ? index : `text ${key}`
+    for (const key of keys) row[key] = [index, `text ${key}`, richText([{ text: 'a <b>', bold: true }, { text: key, italic: true }, { text: ' & end' }])][index % 3]
     return row
 }
 

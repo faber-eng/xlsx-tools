@@ -46,6 +46,44 @@ export function isDateFormatCode(code: string): boolean {
     return false
 }
 
+/**
+ * True when a custom number format shows an amount of time, such as `[h]:mm`, and no date. A `y` or a `d` in any section makes it a date format.
+ * The reader gives the number of days for it, because a `Date` cannot hold 36 hours.
+ */
+export function isDurationFormatCode(code: string): boolean {
+    const length = code.length
+    let elapsed = false
+    let index = 0
+    while (index < length) {
+        const character = code.charCodeAt(index)
+        if (character === 34 || character === 91) {
+            const end = code.indexOf(character === 34 ? '"' : ']', index + 1)
+            if (end === -1) break
+            if (character === 91 && elapsedTimePattern.test(code.substring(index + 1, end).toLowerCase())) elapsed = true
+            index = end + 1
+        } else if (character === 92 || character === 95 || character === 42) {
+            index += 2
+        } else {
+            const lower = character | 32
+            if (lower === 100 || lower === 121) return false
+            index++
+        }
+    }
+    return elapsed
+}
+
+const BUILTIN_DURATION_FORMAT = 46
+
+/** True when the reader gives a `Date` for a number with this built-in format. */
+export function readsBuiltinAsDate(id: number): boolean {
+    return id !== BUILTIN_DURATION_FORMAT && isBuiltinDateFormat(id)
+}
+
+/** True when the reader gives a `Date` for a number with this format. */
+export function readsAsDate(code: string): boolean {
+    return isDateFormatCode(code) && !isDurationFormatCode(code)
+}
+
 export function fromUtcParts(utc: Date, timeZone: DateTimeZone): Date {
     if (timeZone === 'utc') return utc
     const local = new Date(0)

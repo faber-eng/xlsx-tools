@@ -22,7 +22,7 @@ await xlsxToCsv('out.xlsx', 'copy.csv', { ...shared, bom: false })
 
 **`<br>`, `<p>`, `<div>` and `<li>` in a cell of HTML input now start a new line.** A line feed next to a `<br>` in your HTML does not add a second line. To keep the text on one line, use a space in place of the tag.
 
-**Rows with line feeds are higher.** This includes a cell with a line feed in the HTML source. To keep the old height, set `maxRowHeight: 15`, or set `white-space: nowrap` on the cell. If a line feed in your HTML source is only for the layout of your code, remove it.
+**Rows with line feeds are higher.** This includes a cell with a line feed in the HTML source. To keep one line in a cell, set `white-space: nowrap` on it. The option `maxRowHeight` limits the height of all rows, also of rows with long text. If a line feed in your HTML source is only for the layout of your code, remove it.
 
 ## Upgrade from 0.28
 

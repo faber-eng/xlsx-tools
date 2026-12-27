@@ -6,13 +6,14 @@ import { excelSerialFromIsoText, isoSerialToDate, serialToDate } from './read-va
 import { appendText, BlockTexts, ownText } from './own-text'
 import { RowQueue } from './row-queue'
 import { MAX_ROW_CELLS, MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
+import type { TimeStyles } from './spreadsheetml-index'
 import { XlsxReadError } from './xlsx-read-error'
 import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
 import { columnName } from './xml'
 
 export interface SpreadsheetMlConversion {
     text: TextBudget | undefined
-    dateStyles: ReadonlySet<string> | undefined
+    styles: TimeStyles | undefined
     date1904: boolean
     dates: boolean
     dateTimeZone: DateTimeZone
@@ -293,7 +294,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
             throw new XlsxReadError('BAD_VALUE', `Cell ${columnName(this.cellColumn)}${this.rowNumber} is not valid: "${shown}" is not a number`)
         }
         const conversion = this.conversion
-        if (conversion.dates && conversion.dateStyles !== undefined && conversion.dateStyles.has(this.cellStyle)) {
+        if (conversion.dates && conversion.styles !== undefined && conversion.styles.dates.has(this.cellStyle)) {
             const date = serialToDate(number, conversion.date1904, conversion.dateTimeZone)
             if (date !== undefined) return date
         }
@@ -304,7 +305,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         const conversion = this.conversion
         const serial = excelSerialFromIsoText(text, conversion.date1904)
         if (serial === undefined) return text
-        if (!conversion.dates) return serial
+        if (!conversion.dates || conversion.styles?.durations.has(this.cellStyle)) return serial
         const date = isoSerialToDate(serial, conversion.date1904, conversion.dateTimeZone)
         return date === undefined ? serial : date
     }

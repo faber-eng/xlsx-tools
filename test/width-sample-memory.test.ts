@@ -144,7 +144,7 @@ test('a CSV record of 1,000 long fields of ampersands runs under a 128 MB heap l
     const text = '&amp;'.repeat(32760)
     let position = open.index + open[0].length
     for (let column = 0; column < 1000; column++) {
-        const expected: string = `<c r="${columnLabel(column)}1" s="${style[1]}" t="inlineStr"><is><t xml:space="preserve">${text}</t></is></c>`
+        const expected: string = `<c r="${columnLabel(column)}1" s="${style[1]}" t="inlineStr"><is><t>${text}</t></is></c>`
         assert.equal(sheet.startsWith(expected, position), true, `cell ${column}`)
         position += expected.length
     }

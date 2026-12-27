@@ -36,6 +36,22 @@ export function escapeExcelText(text: string): string {
     return escapeForms(escapeXml(text))
 }
 
+/** The list is fixed, because `trim()` and the Go port do not have the same white space. */
+function isSpace(code: number): boolean {
+    if (code < 0x85) return code <= 0x20
+    return code === 0x85 || code === 0xA0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200A) || code === 0x2028 || code === 0x2029
+        || code === 0x202F || code === 0x205F || code === 0x3000 || code === 0xFEFF
+}
+
+/**
+ * Tells if the `<t>` of a cell needs `xml:space="preserve"`. As in the files of Excel, a line break inside the text does not need it.
+ * Give the text after the escape, because the escape removes characters, and then a space can be at the edge.
+ */
+export function needsSpaceAttribute(escaped: string): boolean {
+    const length = escaped.length
+    return length === 0 || isSpace(escaped.charCodeAt(0)) || isSpace(escaped.charCodeAt(length - 1))
+}
+
 export function columnName(columnIndex: number): string {
     let name = ''
     let remaining = columnIndex + 1

@@ -49,7 +49,7 @@ function unescape(text: string): string {
 
 /** Each run of a cell as its `rPr` content and its text. A cell without runs is one run with the text of the cell. */
 function runsOf(cell: string): [string, string][] {
-    const texts = (xml: string) => unescape(/<t xml:space="preserve">(.*?)<\/t>/s.exec(xml)?.[1] ?? '')
+    const texts = (xml: string) => unescape(/<t(?: xml:space="preserve")?>(.*?)<\/t>/s.exec(xml)?.[1] ?? '')
     const runs = cell.match(/<r>.*?<\/r>/gs)
     if (runs === null) return [['', texts(cell)]]
     return runs.map(run => [/<rPr>(.*)<\/rPr>/.exec(run)?.[1] ?? '', texts(run)])

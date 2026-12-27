@@ -127,7 +127,7 @@ test('a very long cell text keeps only the Excel maximum while the HTML is read'
     const writer = createXlsxWriter(file, { columnWidths: [10] })
     await writer.writeChunk(`<tr><td>   ${'a'.repeat(5000000)}</td></tr>`)
     await writer.end()
-    const text = readPart(file, 'xl/worksheets/sheet1.xml').match(/<t xml:space="preserve">(a+)<\/t>/)
+    const text = readPart(file, 'xl/worksheets/sheet1.xml').match(/<t>(a+)<\/t>/)
     assert.equal(text?.[1].length, 32767)
 })
 

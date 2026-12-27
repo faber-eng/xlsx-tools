@@ -9,6 +9,13 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.37.0 (unreleased)
+
+### Changed
+
+- **The unpacked sheet is smaller.** A text cell has `xml:space="preserve"` only when the text has white space at its start or end, as in the files of Excel. The values in the cells do not change. If a test of yours compares the XML of a sheet, update the expected XML.
+- **A program that only writes files loads less code.** The code for encrypted output loads at the first export with a password, before the writer makes a file.
+
 ## 0.36.0 (2026-12-26)
 
 ### Added

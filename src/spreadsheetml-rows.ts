@@ -2,7 +2,7 @@ import { ArrayAreas, ArrayBounds, arrayRangeProblem, parseArrayBounds } from './
 import { CellValue, DateTimeZone } from './cell-values'
 import { MAX_R1C1_FORMULA_CHARS, checkFormulaLength, formulaTooLong, r1c1RangeToA1, r1c1ToA1 } from './formula-references'
 import { FormulaValue, ReadCellValue } from './object-values'
-import { excelSerialFromIsoText, serialToDate } from './read-values'
+import { excelSerialFromIsoText, isoSerialToDate, serialToDate } from './read-values'
 import { appendText, BlockTexts, ownText } from './own-text'
 import { RowQueue } from './row-queue'
 import { MAX_ROW_CELLS, MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
@@ -305,7 +305,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         const serial = excelSerialFromIsoText(text, conversion.date1904)
         if (serial === undefined) return text
         if (!conversion.dates) return serial
-        const date = serialToDate(serial, conversion.date1904, conversion.dateTimeZone)
+        const date = isoSerialToDate(serial, conversion.date1904, conversion.dateTimeZone)
         return date === undefined ? serial : date
     }
 }

@@ -59,7 +59,12 @@ export function fromUtcParts(utc: Date, timeZone: DateTimeZone): Date {
  * as the cell shows. Serial numbers outside the Excel range stay numbers (the function returns undefined).
  */
 export function serialToDate(serial: number, date1904: boolean, timeZone: DateTimeZone): Date | undefined {
-    if (!(serial >= 0 && serial <= MAX_SERIAL)) return undefined
+    return serial >= 0 ? isoSerialToDate(serial, date1904, timeZone) : undefined
+}
+
+/** As `serialToDate`, for a serial number from the text of a date. In the 1904 system, a date before 1904 has a negative serial number. */
+export function isoSerialToDate(serial: number, date1904: boolean, timeZone: DateTimeZone): Date | undefined {
+    if (serial > MAX_SERIAL) return undefined
     let days = serial - (date1904 ? SERIAL_OF_EPOCH_1904 : SERIAL_OF_EPOCH_1900)
     if (!date1904 && serial >= 1 && serial < 61) days += 1
     return fromUtcParts(new Date(Math.round(days * MILLISECONDS_PER_DAY)), timeZone)

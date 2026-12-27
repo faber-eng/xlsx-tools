@@ -1,6 +1,6 @@
 import { absolutePath } from './src/absolute-path'
 import { BufferSink } from './src/byte-sink'
-import { openOutput } from './src/encrypted-sink'
+import { openOutput } from './src/open-output'
 import { checkOutputPassword } from './src/password-rules'
 import { mentionLeftover, openFileOutput } from './src/file-output'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'

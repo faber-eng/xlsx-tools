@@ -249,8 +249,3 @@ export class EncryptingSink implements ByteSink {
         this.folder = undefined
     }
 }
-
-/** The one check of an export: without a password, the writer gets the output as it is. */
-export function openOutput(open: () => ByteSink, password: string | undefined, tempDir?: string): ByteSink {
-    return password === undefined ? open() : new EncryptingSink(open, password, tempDir)
-}

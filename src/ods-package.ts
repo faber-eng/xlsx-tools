@@ -1,7 +1,7 @@
 import { preferDamage } from './entry-damage'
 import { NamespaceScanner, NamespaceScope } from './namespace-scanner'
 import { CONTENT_PART, ODS_NAMESPACES, OdsIndexHandler, OdsSheet } from './ods-index'
-import { decodeLatin1View } from './text-encoding'
+import { decodeLatin1View } from './latin1-view'
 import { XlsxReadError } from './xlsx-read-error'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'

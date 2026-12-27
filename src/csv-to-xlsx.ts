@@ -9,9 +9,10 @@ import { budgetOf } from './limits'
 import { createLegacyDecoder, LegacyDecoder, LegacyEncoding, maxDecodedBytes, Utf8Sink } from './legacy-decoders'
 import { READ_BLOCK_BYTES } from './random-access'
 import {
-    decodeLatin1View, EightBitEncoding, isMultiByteEncoding, labelEncoding, legacyEncodingOf, TEXT_ENCODING_NAMES, TextEncoding, TextEncodingName,
+    isMultiByteEncoding, labelEncoding, legacyEncodingOf, TEXT_ENCODING_NAMES, TextEncoding, TextEncodingName,
     Utf16BigEndianSwapper
 } from './text-encoding'
+import { decodeLatin1View, EightBitEncoding } from './latin1-view'
 import { assertOtherFile } from './same-file'
 import { byteChunks } from './text-source'
 import { BOLD_HEADER, SheetOverflow, XlsxTarget, assertSheetOverflow } from './xlsx-target'

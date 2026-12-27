@@ -1,5 +1,5 @@
 import { htmlNamedReferences } from './html-entities'
-import { decodeLatin1View, EightBitEncoding, WINDOWS_1252_HIGH } from './text-encoding'
+import { decodeLatin1View, EightBitEncoding, WINDOWS_1252_HIGH } from './latin1-view'
 import { XlsxReadError } from './xlsx-read-error'
 
 export const MAX_HTML_TAG_CHARS = 1048576

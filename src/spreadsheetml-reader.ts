@@ -5,7 +5,7 @@ import { SpreadsheetMlConversion, SpreadsheetMlRowsHandler } from './spreadsheet
 import { Budget } from './limits'
 import { TextBudget } from './sheet-rows'
 import { eightBit, openTextFile, TextFile } from './text-file'
-import { decodeLatin1View } from './text-encoding'
+import { decodeLatin1View } from './latin1-view'
 import { rangeChunks, TextReadBudget } from './text-range'
 import type { DetectedSource, OpenedSource } from './workbook-source'
 import { XlsxReadError } from './xlsx-read-error'

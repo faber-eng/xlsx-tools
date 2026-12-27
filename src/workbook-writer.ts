@@ -4,7 +4,6 @@ import * as path from 'path'
 import { mentionLeftover } from './file-output'
 import { utf8Bytes, ZipWriter } from './zip-writer'
 import { ByteSink } from './byte-sink'
-import { EncryptingSink } from './encrypted-sink'
 import type { SpoolCipher } from './spool-cipher'
 import { ChartDataSheet, chartPartXml } from './chart-part'
 import { ChartError, MAX_CHARTS, MAX_CHARTS_PER_SHEET, ResolvedChart } from './chart-types'
@@ -18,9 +17,8 @@ import { ImageType } from './image-header'
 import { ImageStore } from './image-store'
 import { ImageError, ImageOptions, PlacedImage, ResolvedImageOptions, resolveImageOptions } from './image-types'
 import { ProtectionHashes, SheetProtection, SheetProtectionPlan, protectionPlan } from './sheet-protection'
-import { MAX_ZIP_ENTRIES } from './zip-reader'
 import type { SheetState } from './xlsx-reader'
-import { EXCEL_MAX_COLUMNS, MAX_SHEETS, MAX_ZIP32_BYTES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
+import { EXCEL_MAX_COLUMNS, MAX_SHEETS, MAX_ZIP32_BYTES, MAX_ZIP_ENTRIES, WorkbookLimitError, ZIP_DIRECTORY_ENTRY_BYTES, ZIP_END_RECORD_BYTES } from './workbook-limits'
 import { MergeList } from './merge-list'
 import { BackgroundZipDeflate, NativeZipDeflate } from './native-deflate'
 import { RUN_FIELDS, cellRunFont, largestRunSize, richCellXml, runSizes } from './rich-text'
@@ -711,7 +709,7 @@ export class WorkbookStreamWriter {
         this.maxRows = options.maxRows ?? EXCEL_MAX_ROWS
         this.backgroundDeflate = options.backgroundDeflate === true
         this.imageOptions = resolveImageOptions(options)
-        if (sink instanceof EncryptingSink) this.spoolCipher = sink.spoolCipher
+        this.spoolCipher = sink.spoolCipher
 
         this.zipLimit = Math.min(options.maxZipBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)
         this.entryLimit = Math.min(options.maxEntryBytes ?? MAX_ZIP32_BYTES, MAX_ZIP32_BYTES - 1)

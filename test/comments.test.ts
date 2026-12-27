@@ -10,7 +10,7 @@ import {
     CellInput, CommentNote, RowInput, TemplateError, XlsxWriter, XlsxWriterOptions, comment, convertToBuffer, createCsvWriter,
     createStreamProcessor, createXlsxWriter, formula, image, link, openTemplate, readRows, richText
 } from '../index'
-import { MAX_ZIP_ENTRIES } from '../src/zip-reader'
+import { MAX_ZIP_ENTRIES } from '../src/workbook-limits'
 import { collect } from './support/build-template'
 import { cpuTimed } from './support/cpu-time'
 import { decryptFile } from './support/decrypt-encrypted'

@@ -2,9 +2,9 @@ import { crc32 } from './crc32'
 import * as fs from 'fs'
 import { Readable, pipeline } from 'stream'
 import * as zlib from 'zlib'
+import { MAX_ZIP_ENTRIES } from './workbook-limits'
 import { XlsxReadError } from './xlsx-read-error'
 
-export const MAX_ZIP_ENTRIES = 20000
 export const INFLATE_CHUNK_BYTES = 65536
 const READ_BLOCK_BYTES = 262144
 const OVERLAP_INDEX_RANGE = 2 ** Math.ceil(Math.log2(MAX_ZIP_ENTRIES + 1))

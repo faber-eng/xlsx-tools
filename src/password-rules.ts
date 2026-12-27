@@ -5,6 +5,12 @@ export const FIXED_PASSWORD = 'VelvetSweatshop'
 export const MAX_FIXED_PASSWORD_SPIN = 100000
 export const MAX_PASSWORD_UNITS = 255
 export const STANDARD_SPIN_COUNT = 50000
+/** The rounds of a password hash between two turns of the event loop. */
+export const ROUNDS_PER_SLICE = 4096
+
+export interface StopSignal {
+    readonly closed: boolean
+}
 
 export function checkPassword(password: unknown, option = 'password'): asserts password is string {
     if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_UNITS) {

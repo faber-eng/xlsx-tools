@@ -13,5 +13,6 @@ The reader opens OpenDocument spreadsheets with the same functions, limits and f
 - **The token limit is exact.** The scanner checks each complete token, so the result does not depend on the end of a block. The base scanner does not do this yet. The review before 1.0.0 decides about it.
 - **Two old dates differ from LibreOffice on purpose.** LibreOffice gives 1899-12-31 the serial number 1, and we give 0 with `dates: false`. LibreOffice gives 1850-01-01 the number -18260, and we give the text. Excel has no dates before 1900.
 - **A duration gives a `Date`, as in `.xlsx`.** This is a poor type for 36 hours. The review before 1.0.0 decides about it.
+- **Changed on 2026-12-28 (version 0.38.0): a duration gives the number of days.** The type of a cell is still in the cell, but only its style tells a duration from a time of day. So the reader now reads the cell styles of `content.xml` and `styles.xml` for time cells. A file past the style limits fails only at a read with dates. The section of a format can come before or after the format.
 
 Not tested: a full disk and a read-only temporary folder. A test covers a missing temporary folder.

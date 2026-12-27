@@ -2,7 +2,7 @@ import { isCellType } from './cell-values'
 import { CommentValue, MAX_COMMENT_SIDE, MIN_COMMENT_SIDE, resolveNote } from './comments'
 import { parseCellStyle } from './css-style'
 import { CellFormats, HtmlRichText, INLINE_TAGS } from './html-runs'
-import { HtmlTableTracker, HtmlTableListener } from './html-table-tracker'
+import { HtmlTableTracker, HtmlTableListener, isLineBlock } from './html-table-tracker'
 import { HtmlAttributes, HtmlTokenHandler, HtmlTokenizer } from './html-tokenizer'
 import { HtmlInput } from './html-template'
 import { HtmlImageSource, ImageSource, MAX_IMAGE_SIDE, capAltText } from './image-types'
@@ -243,7 +243,7 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
         }
         if (cell === undefined || this.tracker.depth !== 1) return
         if (name === 'br') breakLine(cell, true)
-        else if (name === 'p' || name === 'div' || name === 'li') breakLine(cell, false)
+        else if (isLineBlock(name)) breakLine(cell, false)
         if (attributes === undefined) return
         if (name === 'a') {
             const href = attributes.get('href')
@@ -257,6 +257,7 @@ export class HtmlRowsBuilder implements HtmlTokenHandler, HtmlTableListener {
     endTag(name: string, offset: number, endOffset: number): void {
         if (name === 'table' && this.fragment && this.tracker.depth === 1) return
         this.cell?.formats?.closeTag(name)
+        if (this.cell !== undefined && this.tracker.depth === 1 && isLineBlock(name)) breakLine(this.cell, false)
         this.tracker.endTag(name, offset, endOffset)
     }
 

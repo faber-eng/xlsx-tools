@@ -1,7 +1,7 @@
 import { CellValue, DateTimeZone } from './cell-values'
 import { HtmlAttributes, HtmlTokenHandler } from './html-tokenizer'
 import { HtmlClassFormats, inlineFormatKind, NumberFormatKind } from './html-number-formats'
-import { HtmlTableListener, HtmlTableTracker } from './html-table-tracker'
+import { HtmlTableListener, HtmlTableTracker, isLineBlock } from './html-table-tracker'
 import { appendText, BlockTexts } from './own-text'
 import { RowQueue } from './row-queue'
 import { MAX_ROW_CELLS, MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
@@ -200,11 +200,12 @@ export class HtmlTableRows implements HtmlTokenHandler, HtmlTableListener {
         this.tracker.startTag(name, attributes, offset)
         if (this.inCell && this.tracker.depth === 1 && !this.cellIsCaption) {
             if (name === 'br') this.cellText.lineBreak(true)
-            else if (name === 'p' || name === 'div' || name === 'li') this.cellText.lineBreak(false)
+            else if (isLineBlock(name)) this.cellText.lineBreak(false)
         }
     }
 
     endTag(name: string, offset: number, endOffset: number): void {
+        if (this.inCell && this.tracker.depth === 1 && !this.cellIsCaption && isLineBlock(name)) this.cellText.lineBreak(false)
         this.tracker.endTag(name, offset, endOffset)
     }
 

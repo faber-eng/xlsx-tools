@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import * as path from 'path'
 import { CellValue, ReadOptions, openWorkbook, readRows } from '../index'
-import { MAX_ODS_STYLE_CHARS, MAX_ODS_STYLE_NAME_CHARS, MAX_ODS_STYLE_PARENTS, MAX_ODS_STYLES } from '../src/ods-styles'
+import { MAX_ODS_CELL_STYLES, MAX_ODS_FORMATS, MAX_ODS_STYLE_CHARS, MAX_ODS_STYLE_NAME_CHARS, MAX_ODS_STYLE_PARENTS } from '../src/ods-styles'
 import { ODS_DECLARATIONS, buildOds } from './support/build-ods'
 
 const NUMBER = 'xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0"'
@@ -96,11 +96,11 @@ test('a name in both parts: content.xml wins, and a common style uses the format
 test('a format with sections, a date style with hours, and a wrong value of the attribute', async () => {
     const map = (name: string): string => `<style:map style:condition="value()&lt;1" style:apply-style-name="${name}"/>`
     const section = (name: string, target: string): string => `<number:time-style style:name="${name}"><number:hours/>${map(target)}</number:time-style>`
-    const content = STYLES + section('S', 'D') + section('S2', 'T') + section('S3', 'missing')
+    const content = section('S4', 'D') + STYLES + section('S', 'D') + section('S2', 'T') + section('S3', 'missing')
         + '<number:date-style style:name="Y" number:truncate-on-overflow="false"><number:year/></number:date-style>'
         + '<number:time-style style:name="W" number:truncate-on-overflow="true"/>'
-        + ['S', 'S2', 'S3', 'Y', 'W'].map(name => cellStyle(name.toLowerCase(), name)).join('')
-    assert.deepEqual(await kinds(file(content, row(['s', 's2', 's3', 'y', 'w'].map(name => time(styled(name))).join('')))), [true, false, false, false, false])
+        + ['S', 'S2', 'S3', 'S4', 'Y', 'W'].map(name => cellStyle(name.toLowerCase(), name)).join('')
+    assert.deepEqual(await kinds(file(content, row(['s', 's2', 's3', 's4', 'y', 'w'].map(name => time(styled(name))).join('')))), [true, false, false, true, false, false])
 })
 
 test('dates false, other cell types and other values do not change', async () => {
@@ -118,20 +118,38 @@ test('a circle of parents and a long line of parents end', async () => {
 
 test('the number of styles and the characters of their names have a limit, in both parts', async () => {
     const limit = { name: 'XlsxReadError', code: 'LIMIT' }
-    const read = (content: string, common?: string): Promise<unknown> => rowsOf(file(content, row(time(styled('d'))), common))
+    const table = row(time(styled('d')))
+    const read = (content: string, common?: string): Promise<unknown> => rowsOf(file(content, table, common))
+    const refused = async (content: string, common?: string): Promise<void> => {
+        const workbook = await openWorkbook(file(content, table, common))
+        await assert.rejects(workbook.rows().toArray(), limit)
+        assert.deepEqual((await workbook.rows(0, { dates: false }).toArray())[0].values, [1.5])
+        await workbook.close()
+    }
     const many = (count: number): string => {
         let text = ''
         for (let index = 0; index < count; index++) text += cellStyle(`s${index}`)
         return text
     }
-    await read(many(MAX_ODS_STYLES - 4) + STYLES)
-    await assert.rejects(read(many(MAX_ODS_STYLES - 3) + STYLES), limit)
-    await assert.rejects(read('', stylesPart(many(MAX_ODS_STYLES + 1))), limit)
+    const manyFormats = (count: number): string => {
+        let text = ''
+        for (let index = 0; index < count; index++) text += `<number:number-style style:name="N${index}"/>`
+        return text
+    }
+    assert.deepEqual(await kinds(file(many(65490) + manyFormats(65490) + STYLES, table)), [true])
+    await read(many(MAX_ODS_CELL_STYLES - 2) + STYLES)
+    await refused(many(MAX_ODS_CELL_STYLES - 1) + STYLES)
+    await refused('', stylesPart(many(MAX_ODS_CELL_STYLES + 1)))
+    await read(manyFormats(MAX_ODS_FORMATS - 2) + STYLES)
+    await refused(manyFormats(MAX_ODS_FORMATS - 1) + STYLES)
+    await refused(`<number:time-style style:name="M">${'<style:map style:apply-style-name="D"/>'.repeat(MAX_ODS_FORMATS)}</number:time-style>`)
     const long = 'n'.repeat(MAX_ODS_STYLE_NAME_CHARS - 5)
     let names = ''
     for (let index = 0; index <= MAX_ODS_STYLE_CHARS / long.length; index++) names += cellStyle(long + String(10000 + index))
-    await assert.rejects(read(names), limit)
-    await read(cellStyle('n'.repeat(MAX_ODS_STYLE_NAME_CHARS + 1), 'D'))
+    await refused(names)
+    const nameOf = (length: number): string => 'n'.repeat(length)
+    const lengths = [MAX_ODS_STYLE_NAME_CHARS, MAX_ODS_STYLE_NAME_CHARS + 1]
+    assert.deepEqual(await kinds(file(DURATION + lengths.map(length => cellStyle(nameOf(length), 'D')).join(''), row(lengths.map(length => time(styled(nameOf(length)))).join('')))), [true, false])
 })
 
 test('a damaged styles.xml gives an error with its name, and only when the reader needs it', async () => {

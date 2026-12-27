@@ -46,6 +46,15 @@ const texts: [string, string, string][] = [
     ['div in div', '<div>a<div>b</div></div>', 'a\nb'],
     ['br and p', 'a<br><p>b</p>', 'a\nb'],
     ['text and p', 'a<p>b</p>', 'a\nb'],
+    ['text after p', '<p>a</p>b', 'a\nb'],
+    ['text after div', '<div>x</div><span>y</span>', 'x\ny'],
+    ['text after a list', '<ul><li>a</li></ul>b', 'a\nb'],
+    ['text and spaces after p', '<p>a</p>\n  b', 'a\nb'],
+    ['one p', '<p>a</p>', 'a'],
+    ['nested div', '<div><div>a</div></div>b', 'a\nb'],
+    ['br after p', '<p>a</p><br>b', 'a\n\nb'],
+    ['br at the end of p', '<p>a<br></p>b', 'a\nb'],
+    ['an empty div line', '<div>a</div><div><br></div><div>b</div>', 'a\n\nb'],
     ['a plain source line feed stays', 'one\n  two', 'one\n  two'],
     ['a line feed from data stays', 'one&#10;two', 'one\ntwo'],
     ['nbsp at a line break stays', 'one&nbsp;<br>&nbsp;two', 'one\u00a0\n\u00a0two'],
@@ -79,6 +88,8 @@ test('the formats of a rich text keep their places', () => {
     assert.deepEqual(runsOf('<b>one </b>two'), [['one ', true], ['two', false]])
     assert.deepEqual(runsOf('<b>one</b> <i> </i> <br> <b>two</b> three'), [['one\ntwo', true], [' three', false]])
     assert.deepEqual(runsOf('one<b> </b><br>two<b>three</b>'), [['one\ntwo', false], ['three', true]])
+    assert.deepEqual(runsOf('<p>one<b>two</b></p>three'), [['one', false], ['two\n', true], ['three', false]])
+    assert.deepEqual(runsOf('<p>one <b>two</b></p>'), [['one ', false], ['two', true]])
 })
 
 test('a full list of runs keeps the rest of the text plain after a line break', () => {

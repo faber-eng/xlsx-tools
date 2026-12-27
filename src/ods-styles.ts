@@ -3,7 +3,9 @@ import { NUMBER_SPACE, OFFICE_SPACE, STYLE_SPACE } from './ods-spaces'
 import { ownText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
 
-export const MAX_ODS_STYLES = 65536
+/** Excel has 65,490 cell styles at most. LibreOffice adds named styles to them. */
+export const MAX_ODS_CELL_STYLES = 131072
+export const MAX_ODS_FORMATS = 65536
 export const MAX_ODS_STYLE_CHARS = 4194304
 export const MAX_ODS_STYLE_NAME_CHARS = 1024
 export const MAX_ODS_STYLE_PARENTS = 16
@@ -18,11 +20,15 @@ export class OdsStyleTable {
     readonly cells = new Map<string, CellStyle>()
     /** The value is true for a time format that does not start again after 24 hours, such as `[h]:mm`. */
     readonly formats = new Map<string, boolean>()
+    /** A file past a limit fails when a read needs the styles, not when it opens. */
+    failure: XlsxReadError | undefined
+    private readonly sections: [format: string, section: string][] = []
     private chars = 0
-    private openFormat: string | undefined
+    private openFormat = ''
 
     /** Takes one element of a list of styles. It gives true when the caller must also give the children of the element to `openChild`. */
     open(space: number, name: string, attributes: NamespaceAttributes): boolean {
+        if (this.failure !== undefined) return false
         if (space === STYLE_SPACE && name === 'style') {
             if (attributes.getIn(STYLE_SPACE, 'family') === 'table-cell') this.addCell(attributes)
             return false
@@ -32,7 +38,7 @@ export class OdsStyleTable {
         if (format === undefined) return false
         const isTime = name === 'time-style'
         const isDuration = isTime && attributes.getIn(NUMBER_SPACE, 'truncate-on-overflow') === 'false'
-        this.count(format.length)
+        if (!this.hasRoom(this.formats.size + this.sections.length, MAX_ODS_FORMATS, 'number formats', format.length)) return false
         this.formats.set(format, isDuration)
         this.openFormat = format
         return isTime && !isDuration
@@ -41,8 +47,18 @@ export class OdsStyleTable {
     /** A format with sections names the format of each other section. One section with a duration is enough. */
     openChild(space: number, name: string, attributes: NamespaceAttributes): void {
         if (space !== STYLE_SPACE || name !== 'map') return
-        const section = attributes.getIn(STYLE_SPACE, 'apply-style-name')
-        if (section !== undefined && this.formats.get(section) === true) this.formats.set(this.openFormat as string, true)
+        const section = this.own(attributes.getIn(STYLE_SPACE, 'apply-style-name'))
+        if (section === undefined || this.failure !== undefined) return
+        if (this.hasRoom(this.formats.size + this.sections.length, MAX_ODS_FORMATS, 'number formats', section.length)) this.sections.push([this.openFormat, section])
+    }
+
+    /** A section can come after the format that names it, so this is the last step of a part. */
+    finish(): void {
+        if (this.failure !== undefined) throw this.failure
+        for (const [format, section] of this.sections) {
+            if (this.formats.get(section) === true) this.formats.set(format, true)
+        }
+        this.sections.length = 0
     }
 
     private addCell(attributes: NamespaceAttributes): void {
@@ -50,20 +66,22 @@ export class OdsStyleTable {
         if (name === undefined) return
         const parent = this.own(attributes.getIn(STYLE_SPACE, 'parent-style-name'))
         const format = this.own(attributes.getIn(STYLE_SPACE, 'data-style-name'))
-        this.count(name.length + (parent?.length ?? 0) + (format?.length ?? 0))
-        this.cells.set(name, { parent, format })
+        if (this.hasRoom(this.cells.size, MAX_ODS_CELL_STYLES, 'cell styles', name.length + (parent?.length ?? 0) + (format?.length ?? 0))) this.cells.set(name, { parent, format })
     }
 
     private own(name: string | undefined): string | undefined {
         return name === undefined || name === '' || name.length > MAX_ODS_STYLE_NAME_CHARS ? undefined : ownText(name)
     }
 
-    private count(chars: number): void {
-        if (this.cells.size + this.formats.size >= MAX_ODS_STYLES) throw new XlsxReadError('LIMIT', `The .ods file has more than ${MAX_ODS_STYLES} cell styles and number formats`)
+    private hasRoom(used: number, limit: number, kind: string, chars: number): boolean {
         this.chars += chars
-        if (this.chars > MAX_ODS_STYLE_CHARS) {
-            throw new XlsxReadError('LIMIT', `The .ods file has more than ${MAX_ODS_STYLE_CHARS} characters in the names of its cell styles and number formats`)
-        }
+        if (used < limit && this.chars <= MAX_ODS_STYLE_CHARS) return true
+        const reason = used >= limit ? `${limit} ${kind}` : `${MAX_ODS_STYLE_CHARS} characters in the names of its cell styles and number formats`
+        this.failure = new XlsxReadError('LIMIT', `The .ods file has more than ${reason}. With dates: false, the reader does not use them.`)
+        this.cells.clear()
+        this.formats.clear()
+        this.sections.length = 0
+        return false
     }
 }
 
@@ -80,6 +98,8 @@ function isDuration(style: CellStyle, own: OdsStyleTable, common: OdsStyleTable)
 
 /** The names of the cell styles that show a duration, or `undefined` when the file has none. A style of `content.xml` wins over a style of `styles.xml`. */
 export function durationStyles(content: OdsStyleTable, common: OdsStyleTable): ReadonlySet<string> | undefined {
+    content.finish()
+    common.finish()
     const names = new Set<string>()
     for (const [name, style] of common.cells) {
         if (!content.cells.has(name) && isDuration(style, common, common)) names.add(name)

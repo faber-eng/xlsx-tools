@@ -35,6 +35,8 @@ await xlsxToCsv('out.xlsx', 'copy.csv', { ...shared, bom: false })
 
 **Rows with line feeds are higher.** This includes a cell with a line feed in the HTML source. To keep one line in a cell, set `white-space: nowrap` on it. The option `maxRowHeight` limits the height of all rows, also of rows with long text. If a line feed in your HTML source is only for the layout of your code, remove it.
 
+**A date before 1904 in a SpreadsheetML file with the 1904 date system is now a `Date`.** Before, it was a negative number. If your code changes such a number into a date, remove that code. With `dates: false`, you still get the number.
+
 ## Upgrade from 0.28
 
 Three limits now have a default, so a very large file that worked before can stop with the code `LIMIT`:

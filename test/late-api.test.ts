@@ -28,6 +28,13 @@ test('a program that only writes files loads no reader, template or conversion c
     }
 })
 
+test('the call that the README gives to a server loads all code of the reader and the templates', () => {
+    const child = spawnSync(process.execPath, ['-r', 'ts-node/register/transpile-only', path.join(__dirname, 'support', 'late-api-child.ts'), 'warm-up'],
+        { encoding: 'utf8', cwd: path.join(__dirname, '..'), timeout: 120000 })
+    assert.equal(child.status, 0, child.stderr)
+    assert.deepEqual(JSON.parse(child.stdout.trim()), { loadsAtTheCall: true, loadsLater: 0, rows: 1 })
+})
+
 test('the package has the public names of 0.36.0', () => {
     assert.deepEqual(Object.keys(library).filter(name => name !== '__esModule').sort(), [
         'ChartError', 'ConvertError', 'EXCEL_MAX_ROWS', 'FormulaValue', 'HtmlFragment', 'ImageError', 'SheetRowLimitError', 'TableToXlsx', 'TemplateError',

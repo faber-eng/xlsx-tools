@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import { Writable } from 'stream'
 
 const LATE = ['xlsx-reader', 'zip-reader', 'template-writer', 'xlsx-to-text', 'csv-to-xlsx', 'json-to-xlsx', 'xls-to-xlsx', 'encrypted-sink']
 const loaded = (): string[] => LATE.filter(name => Object.keys(require.cache).some(file => path.basename(file).replace(/\.[jt]s$/, '') === name))
@@ -10,6 +11,24 @@ function breakLoad(name: string, exported: string): () => void {
     const failing = Object.defineProperty({}, exported, { get() { throw new Error('the load failed') } })
     require.cache[file] = { id: file, filename: file, loaded: true, exports: failing } as unknown as NodeModule
     return () => { delete require.cache[file] }
+}
+
+/** The README gives this call to a server, so that its first request loads nothing. */
+async function warmUp(): Promise<void> {
+    const library = require('../../index') as typeof import('../../index')
+    const files = (): number => Object.keys(require.cache).filter(file => /[\\/]src[\\/]/.test(file)).length
+    const start = files()
+    await library.openTemplate(Buffer.alloc(0)).catch(() => undefined)
+    const warm = files()
+    const chunks: Buffer[] = []
+    const writer = library.createXlsxWriter(new Writable({ write(chunk, _encoding, done) { chunks.push(chunk); done() } }))
+    await writer.writeRows([{ cells: [{ value: '{{sku}}' }] }])
+    await writer.end()
+    const file = Buffer.concat(chunks)
+    await (await library.openWorkbook(file)).close()
+    const rows = await library.readRows(file).toArray()
+    await (await library.openTemplate(file)).close()
+    console.log(JSON.stringify({ loadsAtTheCall: warm > start, loadsLater: files() - warm, rows: rows.length }))
 }
 
 async function main(): Promise<void> {
@@ -48,4 +67,4 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({ atStart, afterWrite, failures, kept, rows: rows.length, afterRead, isTemplate, afterTemplate: loaded() }))
 }
 
-void main()
+void (process.argv[2] === 'warm-up' ? warmUp() : main())

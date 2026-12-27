@@ -2329,9 +2329,18 @@ For 1,000,000 rows, this library and the `exceljs` streaming writer use about th
 
 `require` and `import` load only the code that writes files. The code that reads files, fills templates or converts files loads at the first call of its function, one time for each process. The code for encrypted output loads at the first export with a password.
 
-- **Servers:** the first call loads its code in one step, and the event loop waits for it. To load the code before the first request, make one call at the start, for example `openWorkbook` with a small file.
+- **Servers:** the first call loads its code in one step, and the event loop waits for it. With 1 CPU, we measured a wait of 47 ms for `readRows` and 65 ms for `openTemplate` (medians). Some waits were above 100 ms. The example below does this load before the first request.
 - **Access to the package:** these functions need the files of the package at their first call. If your program loses this access after its start, make the first call before that. Examples are `chroot`, the permission model of Node.js, and an update of the package while the program runs.
 - **Bundlers:** each load has a fixed path in the code, so a bundler puts all files into the bundle.
+
+```ts
+import { openTemplate } from '@faber-eng/xlsx-tools'
+
+// At the start of a server: load the code that reads files and fills templates.
+await openTemplate(Buffer.alloc(0)).catch(() => undefined)
+```
+
+The call fails, because the source is empty, and `catch` ignores this error. A program that only reads files can use `openWorkbook(Buffer.alloc(0))` in the same way. A conversion loads up to 3 more small files at its first call.
 
 ### Compression and the event loop
 

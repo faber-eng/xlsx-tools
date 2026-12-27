@@ -78,10 +78,14 @@ export class OdsStyleTable {
         if (used < limit && this.chars <= MAX_ODS_STYLE_CHARS) return true
         const reason = used >= limit ? `${limit} ${kind}` : `${MAX_ODS_STYLE_CHARS} characters in the names of its cell styles and number formats`
         this.failure = new XlsxReadError('LIMIT', `The .ods file has more than ${reason}. With dates: false, the reader does not use them.`)
+        this.clear()
+        return false
+    }
+
+    clear(): void {
         this.cells.clear()
         this.formats.clear()
         this.sections.length = 0
-        return false
     }
 }
 

@@ -2,7 +2,10 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import * as path from 'path'
 import { CellValue, ReadOptions, openWorkbook, readRows } from '../index'
-import { MAX_ODS_CELL_STYLES, MAX_ODS_FORMATS, MAX_ODS_STYLE_CHARS, MAX_ODS_STYLE_NAME_CHARS, MAX_ODS_STYLE_PARENTS } from '../src/ods-styles'
+import { OdsWorkbookReader } from '../src/ods-reader'
+import { findOdsContent } from '../src/ods-package'
+import { BufferByteSource, StreamRegistry, ZipArchive } from '../src/zip-reader'
+import { MAX_ODS_CELL_STYLES, MAX_ODS_FORMATS, MAX_ODS_STYLE_CHARS, MAX_ODS_STYLE_NAME_CHARS, MAX_ODS_STYLE_PARENTS, OdsStyleTable } from '../src/ods-styles'
 import { ODS_DECLARATIONS, buildOds } from './support/build-ods'
 
 const NUMBER = 'xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0"'
@@ -156,6 +159,28 @@ test('a damaged styles.xml gives an error with its name, and only when the reade
     const source = file(STYLES, row(time(styled('d'))), '<office:document-styles')
     await assert.rejects(rowsOf(source), { name: 'XlsxReadError', code: 'BAD_XML', message: /styles\.xml/ })
     assert.deepEqual(await rowsOf(source, { dates: false }), [[1.5]])
+})
+
+test('the names of the styles leave the memory after the first read with dates, also when styles.xml is damaged', async () => {
+    for (const common of [stylesPart(''), '<office:document-styles']) {
+        const registry: StreamRegistry = { streams: new Set(), closed: false }
+        const archive = await ZipArchive.open(new BufferByteSource(file(STYLES, row(time(styled('d'))), common)))
+        const entry = await findOdsContent(archive, registry)
+        assert.ok(entry !== undefined)
+        const workbook = await OdsWorkbookReader.open(archive, entry, registry, undefined, undefined)
+        const styles = (workbook as unknown as { content: { styles: OdsStyleTable } }).content.styles
+        const read = async (dates: boolean): Promise<unknown[]> => {
+            const values: unknown[] = []
+            for await (const item of workbook.rows(0, { dates })) values.push(...item.values)
+            return values
+        }
+        assert.deepEqual(await read(false), [1.5])
+        assert.deepEqual([styles.cells.size, styles.formats.size], [2, 2])
+        if (common.endsWith('>')) assert.deepEqual([await read(true), await read(true)], [[1.5], [1.5]])
+        else for (let turn = 0; turn < 2; turn++) await assert.rejects(read(true), { code: 'BAD_XML' })
+        assert.deepEqual([styles.cells.size, styles.formats.size], [0, 0])
+        await workbook.close()
+    }
 })
 
 test('two reads at the same time and a second read use the same styles', async () => {

@@ -179,10 +179,14 @@ export async function readOdsIndex(archive: ZipArchive, entry: ZipEntry, registr
     return { entry, sheets: handler.sheets, scope: handler.scope, styles: handler.styles }
 }
 
-/** The cell styles that show a duration. Most of the number formats of a file from LibreOffice are in `styles.xml`. */
+/** The cell styles that show a duration. It clears `content`, so call it one time for a workbook. Most of the number formats of a file from LibreOffice are in `styles.xml`. */
 export async function readOdsDurationStyles(archive: ZipArchive, registry: StreamRegistry, content: OdsStyleTable): Promise<ReadonlySet<string> | undefined> {
     const handler = new OdsCommonStylesHandler()
     const entry = archive.find(STYLES_PART)
-    if (entry !== undefined) await scanPart(archive, entry, registry, STYLES_PART, handler)
-    return durationStyles(content, handler.table)
+    try {
+        if (entry !== undefined) await scanPart(archive, entry, registry, STYLES_PART, handler)
+        return durationStyles(content, handler.table)
+    } finally {
+        content.clear()
+    }
 }

@@ -2661,7 +2661,7 @@ The reader never loads `content.xml`. It keeps these parts.
 |---|---|
 | Sheet names and byte ranges | 4,096 sheets, 1,024 characters for each name |
 | Names of hidden table styles, only during the open | 65,536 names, 4,194,304 characters |
-| Names of cell styles and number formats, until the first read of rows with dates | 131,072 styles, 65,536 formats, 4,194,304 characters, for each of 2 parts |
+| Names of cell styles and number formats, until the first read of rows with dates. Until the workbook closes, if all reads have `dates: false`. | 131,072 styles, 65,536 formats, 4,194,304 characters, for each of 2 parts |
 | One block of input and the token that is not complete at its end | 64 KiB, and a token of up to 1 MiB |
 | Row queue | one entry for each row element, and a pause when the entries hold 1,048,576 cell slots or 4,194,304 characters |
 | Temporary file for many sheets | on disk, 4 GiB at most |

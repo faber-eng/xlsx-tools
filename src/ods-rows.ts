@@ -1,7 +1,7 @@
 import type { CellValue } from './cell-values'
 import { Budget, spendSlots } from './limits'
 import { NamespaceAttributes, NamespaceHandler, NamespaceScanner } from './namespace-scanner'
-import { CALCEXT_SPACE, OFFICE_SPACE, TABLE_SPACE, TEXT_SPACE } from './ods-index'
+import { CALCEXT_SPACE, OFFICE_SPACE, TABLE_SPACE, TEXT_SPACE } from './ods-spaces'
 import { OdsCellText } from './ods-text'
 import { isOdsOldError, odsBoolean, odsDate, OdsDateOptions, odsDuration, odsNumber, odsRepeat, odsSpaceCount } from './ods-values'
 import { BlockTexts } from './own-text'
@@ -19,6 +19,8 @@ const IN_CELL = 3
 const IN_PARAGRAPH = 4
 
 export interface OdsConversion extends OdsDateOptions {
+    /** The cell styles that show a duration. `undefined` when the file has none, and then the reader does not look at the styles. */
+    durationStyles: ReadonlySet<string> | undefined
     blankRows: boolean
 }
 
@@ -66,6 +68,9 @@ export class OdsRowsHandler implements NamespaceHandler {
     private cellRepeat = 1
     private oldErrorValue: string | undefined
     private canBeOldError = false
+    private columns = 0
+    private durationColumns: Uint8Array | undefined
+    private rowShowsDuration: boolean | undefined
 
     constructor(private readonly conversion: OdsConversion) {}
 
@@ -90,7 +95,12 @@ export class OdsRowsHandler implements NamespaceHandler {
                 if (space !== TABLE_SPACE) this.skip()
                 else if (name === 'table-row') this.openRow(attributes)
                 else if (name === 'table-row-group' || name === 'table-header-rows' || name === 'table-rows') this.containers++
-                else this.skip()
+                else if (this.conversion.durationStyles === undefined) this.skip()
+                else if (name === 'table-column-group' || name === 'table-header-columns' || name === 'table-columns') this.containers++
+                else {
+                    if (name === 'table-column') this.addColumns(attributes)
+                    this.skip()
+                }
                 return
             case IN_ROW:
                 if (space === TABLE_SPACE && (name === 'table-cell' || name === 'covered-table-cell')) this.openCell(attributes)
@@ -144,6 +154,25 @@ export class OdsRowsHandler implements NamespaceHandler {
         this.column = 1
         this.rowChars = 0
         this.sharesDates = false
+        this.rowShowsDuration = this.showsDuration(attributes.getIn(TABLE_SPACE, 'default-cell-style-name'))
+    }
+
+    private showsDuration(style: string | undefined): boolean | undefined {
+        return style === undefined ? undefined : this.conversion.durationStyles?.has(style)
+    }
+
+    private addColumns(attributes: NamespaceAttributes): void {
+        const first = this.columns
+        this.columns = Math.min(first + odsRepeat(attributes.getIn(TABLE_SPACE, 'number-columns-repeated')), MAX_ROW_CELLS)
+        if (this.showsDuration(attributes.getIn(TABLE_SPACE, 'default-cell-style-name')) !== true) return
+        this.durationColumns ??= new Uint8Array(MAX_ROW_CELLS)
+        this.durationColumns.fill(1, first, this.columns)
+    }
+
+    /** The style of the cell wins, then the style of the row, then the style of the column. */
+    private cellShowsDuration(attributes: NamespaceAttributes): boolean {
+        if (this.conversion.durationStyles === undefined) return false
+        return this.showsDuration(attributes.getIn(TABLE_SPACE, 'style-name')) ?? this.rowShowsDuration ?? this.durationColumns?.[this.column - 1] === 1
     }
 
     private closeRow(): void {
@@ -198,7 +227,7 @@ export class OdsRowsHandler implements NamespaceHandler {
             }
             case 'time': {
                 const text = attributes.getIn(OFFICE_SPACE, 'time-value')
-                return text === undefined || text === '' ? undefined : odsDuration(text, this.conversion)
+                return text === undefined || text === '' ? undefined : odsDuration(text, this.conversion, this.cellShowsDuration(attributes))
             }
             case 'boolean': {
                 const text = attributes.getIn(OFFICE_SPACE, 'boolean-value')

@@ -35,9 +35,6 @@ export class XlsxTarget {
         private readonly options: XlsxWriterOptions,
         private readonly overflow: SheetOverflow
     ) {
-        if ((options as { sheetState?: unknown }).sheetState !== undefined) {
-            throw new ConvertError('BAD_OPTION', 'A conversion writes one visible sheet. Remove the sheetState option.')
-        }
         checkOutputPassword(options.password)
         protectionPlan(options.protection)
         const sheet = options.sheetName === undefined ? 'the first sheet' : `the sheet "${options.sheetName}"`

@@ -115,12 +115,12 @@ test('a file that LibreOffice wrote gives each type of value', async () => {
     const values = (await workbook.rows(0, { dateTimeZone: 'utc' }).toArray()).map(item => item.values)
     const dates = [
         '1900-03-01T00:00:00.000Z', '1999-12-31T00:00:00.000Z', '2026-12-25T10:30:00.000Z', '2026-12-25T23:59:59.500Z', '9999-12-31T00:00:00.000Z',
-        '1899-12-31T00:00:00.000Z', '1850-01-01T00:00:00.000Z', '1899-12-30T00:00:00.000Z', '1899-12-30T12:30:15.000Z', '1900-01-01T12:00:00.000Z'
+        '1899-12-31T00:00:00.000Z', '1850-01-01T00:00:00.000Z'
     ]
     assert.deepEqual(values, [
         [0, 0, 0], [1.5, 1.5, 1.5], [-0.002, -0.002, -0.002], [1234567890.12345, 1234567890.12345, 1234567890.12345], [1e300, 1e300, 1e300],
         ...dates.map(text => [new Date(text)]),
-        [-1 / 24], [new Date('1899-12-30T00:00:00.500Z')], [new Date('1900-01-01T01:00:00.000Z')],
+        [0], [45015 / 86400], [1.5], [-1 / 24], [0.5 / 86400], [25 / 24],
         [true, false], ['a   b\tc\nsecond'], [7, 7, 7], [7, 7, 7]
     ])
     assert.deepEqual((await workbook.rows('Hidden').toArray())[0].values, [42])

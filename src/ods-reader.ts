@@ -2,9 +2,10 @@ import { ReadCellValue } from './object-values'
 import { Budget } from './limits'
 import { NamespaceScanner } from './namespace-scanner'
 import { OdsRanges } from './ods-content'
-import { CONTENT_PART, ODS_NAMESPACES } from './ods-index'
-import { decodeOdsText, OdsContent, odsView, readOdsIndex } from './ods-package'
+import { CONTENT_PART } from './ods-index'
+import { decodeOdsText, OdsContent, odsView, readOdsDurationStyles, readOdsIndex } from './ods-package'
 import { OdsRowsHandler, yieldOdsRows } from './ods-rows'
+import { ODS_NAMESPACES } from './ods-spaces'
 import type { TextBudget } from './sheet-rows'
 import { removeTemporaryDirectory } from './workbook-source'
 import { XlsxReadError } from './xlsx-read-error'
@@ -18,6 +19,7 @@ export class OdsWorkbookReader implements RawWorkbook {
     readonly sheets: readonly SheetInfo[]
     private readonly ranges: OdsRanges
     private closing: Promise<void> | undefined
+    private durationStyles: Promise<ReadonlySet<string> | undefined> | undefined
 
     private constructor(
         private readonly archive: ZipArchive,
@@ -44,8 +46,11 @@ export class OdsWorkbookReader implements RawWorkbook {
         if (this.registry.closed) throw new XlsxReadError('CLOSED', 'The workbook is closed')
         validateReadOptions(options)
         const { start, end } = this.content.sheets[resolveSheetIndex(this.sheets, sheet)]
+        const dates = options.dates !== false
+        if (dates && this.durationStyles === undefined) this.durationStyles = readOdsDurationStyles(this.archive, this.registry, this.content.styles)
         const handler = new OdsRowsHandler({
-            dates: options.dates !== false,
+            dates,
+            durationStyles: dates ? await this.durationStyles : undefined,
             dateTimeZone: options.dateTimeZone ?? 'local',
             blankRows: options.blankRows === true
         })

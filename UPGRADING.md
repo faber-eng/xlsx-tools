@@ -4,6 +4,17 @@ This file tells you what to change when you upgrade. The newest version is first
 
 ## Upgrade from 0.37
 
+**A duration is now a number of days, not a `Date`.** This applies to a cell with a format such as `[h]:mm`, `[mm]:ss` or `[h]:mm:ss`. 36 hours was the date 1900-01-01 12:00, and now it is `1.5`.
+
+```js
+const hours = row.values[2] * 24
+```
+
+- If your code uses `getTime()` or `getHours()` on such a cell, use the number.
+- If you set `dates: false` only to read durations, you can remove it. Then the real dates of the sheet are `Date` values again.
+- A time of day, such as a cell with `h:mm`, is still a `Date`.
+- CSV and JSON files get the number also. A conversion to `.xlsx` writes the number without the time format.
+
 **An option with a wrong name is now a `TypeError`.** Before, the library ignored it. An option of a different function is also a wrong name.
 
 If you pass one options object to more than one function, give each function only its own options:

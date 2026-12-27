@@ -1,3 +1,4 @@
+import { WorkbookLimitError } from './workbook-limits'
 import { escapeExcelText, escapeXml } from './xml'
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'none'
@@ -177,7 +178,7 @@ export class StyleRegistry {
 
     private add(cellFormat: string): number {
         if (this.cellFormats.size >= EXCEL_MAX_CELL_STYLES && !this.cellFormats.has(cellFormat)) {
-            throw new Error(`The workbook has more than ${EXCEL_MAX_CELL_STYLES} different cell styles. Excel cannot open it. Use fewer different colors, fonts, borders, alignments or number formats.`)
+            throw new WorkbookLimitError(`The workbook has more than ${EXCEL_MAX_CELL_STYLES} different cell styles. Excel cannot open it. Use fewer different colors, fonts, borders, alignments or number formats.`)
         }
         return this.cellFormats.indexOf(cellFormat)
     }

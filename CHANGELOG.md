@@ -9,6 +9,14 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.38.0 (unreleased)
+
+### Changed
+
+- **A tag, a text or a comment with more than 1,048,576 characters in an XML part of a workbook always fails with the code `LIMIT`.** Before, it failed with `BAD_XML`, or the reader read it. This depended on where a block of the file ended. If your code looks for `BAD_XML` to find such a file, look for `LIMIT` also.
+- More than 65,490 different cell styles now cause a `WorkbookLimitError` with the code `LIMIT`. Before, this was a plain `Error`. The message is the same.
+- A value of a conditional format with the wrong type, for example a rich text, now gives an error that lists the allowed types.
+
 ## 0.37.0 (2026-12-27)
 
 ### Changed

@@ -5,7 +5,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { Writable } from 'stream'
 import { strFromU8, unzipSync } from 'fflate'
-import { createStreamProcessor, createXlsxWriter } from '../index'
+import { WorkbookLimitError, createStreamProcessor, createXlsxWriter } from '../index'
 import { RowInput } from '../src/table-layout'
 import { MAX_MERGES_PER_SHEET, MergeList } from '../src/merge-list'
 
@@ -63,7 +63,12 @@ test('more cell styles than Excel allows fail with a clear error', async () => {
     for (let index = 0; index < 65500; index++) {
         rows.push({ cells: [{ value: 'x', style: { color: `#${index.toString(16).padStart(6, '0')}` } }] })
     }
-    await assert.rejects(writer.writeRows(rows), /more than 65490 different cell styles/)
+    await assert.rejects(writer.writeRows(rows), error => {
+        assert.ok(error instanceof WorkbookLimitError)
+        assert.equal(error.code, 'LIMIT')
+        assert.match(error.message, /more than 65490 different cell styles/)
+        return true
+    })
 })
 
 test('a number format longer than 255 characters fails with a clear error', async () => {

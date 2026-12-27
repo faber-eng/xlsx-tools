@@ -208,7 +208,7 @@ function operandOf(value: unknown, context: Context, subject: string): string {
         context.addText(value.length)
         return ownText(`"${value.replace(/"/g, '""')}"`)
     }
-    if (isSettings(value)) {
+    if (isSettings(value) && 'formula' in value) {
         assertKeys(value, ['formula'], context, subject)
         return formulaOf(value.formula, context, subject)
     }
@@ -255,7 +255,7 @@ function pointOf(value: unknown, name: typeof POINT_NAMES[number], context: Cont
         return { type, value: undefined, color }
     }
     if (type === 'formula') {
-        if (!isSettings(given)) throw new Error(`${context.name}: ${subject} must be { formula }`)
+        if (!isSettings(given) || !('formula' in given)) throw new Error(`${context.name}: ${subject} must be { formula }`)
         assertKeys(given, ['formula'], context, subject)
         return { type, value: formulaOf(given.formula, context, subject), color }
     }

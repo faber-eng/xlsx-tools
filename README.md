@@ -2116,6 +2116,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | **Writer** | | | |
 | | `SheetRowLimitError` | More rows than the sheet holds. | Start a new sheet with `addSheet` before the limit. For the conversions, set `sheetOverflow: 'newSheet'`. |
 | | `WorkbookLimitError` | `addSheet` would make a file with more zip entries than the reader opens. | Use fewer sheets, pictures or charts. |
+| | `WorkbookLimitError` (code `LIMIT`) | More than 65,490 different cell styles in a file. | Use fewer different colors, fonts, borders, alignments or number formats. |
 | | `WorkbookLimitError` (code `LIMIT`) | More cells than `maxCells`, in `csvToXlsx` or `jsonToXlsx`, or more cells than `maxHtmlCells` from HTML input. | Set the limit higher, or reject the input. |
 | | `TypeError` | `maxTextChars`, `maxCells`, `maxHtmlCells` or `maxOutputBytes` is not a number of 0 or more. | Give a number, or `Infinity`. |
 | | `TypeError` | The option `password`, `sourcePassword` or `outputPassword` is not a string of 1 to 255 UTF-16 units. | Give a valid password. |
@@ -2152,7 +2153,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Name of a comment author | 255 characters | fixed | The writer keeps the first 255 characters. |
 | Different comment authors on a sheet | 1,024 | fixed | `WorkbookLimitError` `LIMIT` |
 | Width and height of a comment box | 20 to 1,000 pixels | `width`, `height` | `Error`. From HTML, the default size. |
-| Different cell styles in a file, with the unlocked styles of protected sheets | 65,490 | fixed | `Error` |
+| Different cell styles in a file, with the unlocked styles of protected sheets | 65,490 | fixed | `WorkbookLimitError` `LIMIT` |
 | Password of a sheet (`protection.password`) | 1 to 255 UTF-16 units | fixed | `TypeError` |
 | Conditional formats on a sheet | 1,000 | fixed | `Error` |
 | Conditional formats in a workbook. The sheets of `sheetOverflow` count one time. | 10,000 | fixed | `WorkbookLimitError` |

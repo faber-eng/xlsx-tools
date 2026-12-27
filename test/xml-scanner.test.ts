@@ -258,3 +258,19 @@ test('the token limit does not depend on the place where a block ends', () => {
     }
     assert.equal(resultOf(`<a>${'x'.repeat(2 * MAX_XML_TOKEN_CHARS)}</a>`, 100000, 'a'), 'read', 'a skipped text')
 })
+
+test('a token with no end fails soon after the limit', () => {
+    const block = 'x'.repeat(16384)
+    for (const start of ['<a>', '<a b="', '<a><!--', '<a><![CDATA[', '<a><?p ', '<a></a']) {
+        const recorder = new Recorder()
+        const scanner = new XmlScanner(recorder, 'part.xml')
+        recorder.scanner = scanner
+        let given = start.length
+        assert.throws(() => {
+            scanner.write(start)
+            for (; given < 8 * MAX_XML_TOKEN_CHARS; given += block.length) scanner.write(block)
+            scanner.end()
+        }, (error: unknown) => error instanceof XlsxReadError && error.code === 'LIMIT', start)
+        assert.ok(given <= MAX_XML_TOKEN_CHARS + block.length, `${start}: the scanner took ${given} characters`)
+    }
+})

@@ -120,7 +120,9 @@ export function parseIsoDate(text: string, timeZone: DateTimeZone): Date | undef
     const wallClock = new Date(0)
     wallClock.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
     if (wallClock.getUTCMonth() !== Number(month) - 1) return undefined
-    return fromUtcParts(new Date(wallClock.getTime() + clock - offsetMinutes * 60000), timeZone)
+    const time = wallClock.getTime() + clock - offsetMinutes * 60000
+    if (time >= FIRST_TIME_AFTER_EXCEL) return undefined
+    return fromUtcParts(new Date(time), timeZone)
 }
 
 const excelIsoPattern = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?$/

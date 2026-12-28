@@ -3,7 +3,7 @@ import * as assert from 'node:assert/strict'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { createXlsxWriter, readRows, RowInput } from '../index'
 import { isoSerialToDate, serialToDate } from '../src/read-values'
-import { collect } from './support/build-template'
+import { collect, MAIN_NS } from './support/build-template'
 import { buildOds, odsTable } from './support/build-ods'
 
 const DAY = 86400000
@@ -60,6 +60,19 @@ test('.xlsx: the last date comes back, and a 1904 workbook has no date after 999
     const parts = unzipSync(file)
     parts['xl/workbook.xml'] = strToU8(strFromU8(parts['xl/workbook.xml']).replace('<sheets>', '<workbookPr date1904="1"/><sheets>'))
     assert.deepEqual(await valuesOf(Buffer.from(zipSync(parts))), [new Date('9999-12-31T00:00:00Z'), 2957004, 2958465])
+})
+
+const afterLast = ['9999-12-31T24:00:00', '9999-12-31T23:30:00-05:00']
+
+test('a text of a date after 9999 stays text', async () => {
+    const lastText = '9999-12-31T23:59:59.999'
+    let cells = ''
+    for (const [index, text] of [lastText, `${lastText}Z`, ...afterLast].entries()) cells += `<row r="${index + 1}"><c r="A${index + 1}" t="d"><v>${text}</v></c></row>`
+    const parts = unzipSync(await written([{ cells: [{ value: 1 }] }]))
+    parts['xl/worksheets/sheet1.xml'] = strToU8(`<?xml version="1.0"?><worksheet xmlns="${MAIN_NS}"><sheetData>${cells}</sheetData></worksheet>`)
+    assert.deepEqual(await valuesOf(Buffer.from(zipSync(parts))), [last, last, ...afterLast])
+    const table = (texts: string[]): Buffer => Buffer.from(`<table>${texts.map(text => `<tr><td>${text}</td></tr>`).join('')}</table>`)
+    assert.deepEqual(await valuesOf(table([lastText, ...afterLast])), [last, ...afterLast])
 })
 
 test('SpreadsheetML and .ods: the last date comes back', async () => {

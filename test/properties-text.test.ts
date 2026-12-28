@@ -76,6 +76,26 @@ for (const [name, source] of [['HTML', htmlText], ['SpreadsheetML', spreadsheetT
     })
 }
 
+// The reader keeps a stream in a file and reads that file in blocks of this size. The filler moves the end of a block into the table.
+const READ_BLOCK_BYTES = 65536
+const fillers: [string, fc.Arbitrary<string>, string, (length: number) => string, number][] = [
+    ['HTML', htmlText, '<table>', length => `<!--${'x'.repeat(length)}-->`, 0],
+    ['SpreadsheetML', spreadsheetText, '<Table>', length => `<!--${'x'.repeat(length)}-->`, 0],
+    ['tab-separated', tabText, '', length => `a\t${'x'.repeat(length).replace(/x{30000}/g, '$&\t')}\r\n`, 1]
+]
+
+for (const [name, source, place, filler, fillerRows] of fillers) {
+    test(`property: the end of a read block in a ${name} table does not change the rows or the error`, async () => {
+        await fc.assert(fc.asyncProperty(maybeCut(source), fc.double({ min: 0, max: 1, noNaN: true }), async (bytes, share) => {
+            const at = bytes.indexOf(place) + place.length
+            const filled = (length: number): Buffer => Buffer.concat([bytes.subarray(0, at), Buffer.from(filler(length)), bytes.subarray(at)])
+            const inOneBlock = await readAll(filled(1))
+            const inTwoBlocks = await readAll(filled(READ_BLOCK_BYTES - Math.floor(share * bytes.length)))
+            assert.deepEqual({ ...inTwoBlocks, rows: inTwoBlocks.rows.slice(fillerRows) }, { ...inOneBlock, rows: inOneBlock.rows.slice(fillerRows) })
+        }), runs(200))
+    })
+}
+
 const spans = fc.array(fc.tuple(cellText, fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 2 })), { minLength: 1, maxLength: 4 })
 const htmlCells = spans.map(row => `<tr>${row.map(([cell, rowspan, colspan]) => `<td rowspan="${rowspan}" colspan="${colspan}">${cell}</td>`).join('')}</tr>`)
 

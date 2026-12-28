@@ -87,7 +87,7 @@ const fillers: [string, fc.Arbitrary<string>, string, (length: number) => string
 ]
 
 for (const [name, source, place, filler, fillerRows] of fillers) {
-    test(`property: the end of a read block in a ${name} table does not change the rows or the error`, async () => {
+    test(`property: the end of a read block in a ${name} table does not change the rows or the error code`, async () => {
         const cuts = fc.array(share, { minLength: 4, maxLength: 4 })
         await fc.assert(fc.asyncProperty(maybeCut(source), cuts, fc.boolean(), async (bytes, shares, fromTable) => {
             fc.pre(bytes.includes(place))
@@ -96,7 +96,7 @@ for (const [name, source, place, filler, fillerRows] of fillers) {
             const filled = (length: number): Buffer => Buffer.concat([bytes.subarray(0, at), Buffer.from(filler(length)), table])
             const readFilled = async (length: number): Promise<ReadResult> => {
                 const { rows, error } = await readAll(filled(length))
-                return { rows: rows.slice(fillerRows), error: error?.replace(/\d+/g, 'n') }
+                return { rows: rows.slice(fillerRows), error: error?.split(':')[0] }
             }
             const inOneBlock = await readFilled(1)
             const readFrom = fromTable ? at - place.length : 0

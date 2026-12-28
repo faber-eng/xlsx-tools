@@ -94,7 +94,7 @@ test('the old functions and a stream of HTML keep each text', async () => {
 test('the packed rows of a CSV conversion keep each text', async () => {
     const lines = FORMS.slice(0, 20).map(value => `${value},,,,${value}`).join('\n')
     const sink = collect()
-    await csvToXlsx(Buffer.from(lines), sink.stream, { delimiter: ',', header: false, typed: false } as never)
+    await csvToXlsx(Buffer.from(lines), sink.stream, { delimiter: ',', header: false, types: false })
     assert.deepEqual(await columnOf(sink.buffer(), 4), FORMS.slice(0, 20))
     assert.deepEqual(await columnOf(sink.buffer(), 0), FORMS.slice(0, 20))
 })

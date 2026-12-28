@@ -4,7 +4,7 @@ import {
 } from './biff-records'
 import { CompoundFile, ReadBudget } from './cfb-reader'
 import { DateStyleFlags, MAX_CUSTOM_NUMBER_FORMATS, MAX_STYLE_ENTRIES } from './read-styles'
-import { isBuiltinDateFormat, isDateFormatCode } from './read-values'
+import { readsAsDate, readsBuiltinAsDate } from './read-values'
 import { SharedStringTable } from './shared-strings'
 import { decryptedChunks } from './xls-decryptor'
 import { XlsKeys, parseFilePass, unlockXls } from './xls-encryption'
@@ -192,7 +192,7 @@ class DataHandler extends GlobalsHandlerBase {
         for (let index = 0; index < this.xfCount; index++) {
             const format = this.xfFormats[index]
             const custom = this.customFormats.get(format)
-            flags.add(custom === undefined ? isBuiltinDateFormat(format) : custom)
+            flags.add(custom === undefined ? readsBuiltinAsDate(format) : custom)
         }
         return flags
     }
@@ -203,7 +203,7 @@ class DataHandler extends GlobalsHandlerBase {
             throw new XlsxReadError('LIMIT', `The workbook has more than ${MAX_CUSTOM_NUMBER_FORMATS} number formats`)
         }
         const code = readUnicodeString(data, start + 2, start + length, REC_FORMAT, streamOffset)
-        this.customFormats.set(data.readUInt16LE(start), isDateFormatCode(code))
+        this.customFormats.set(data.readUInt16LE(start), readsAsDate(code))
     }
 
     private xf(data: Buffer, start: number, length: number, streamOffset: number): void {

@@ -106,3 +106,8 @@ export class HtmlTableTracker {
         this.depth--
     }
 }
+
+/** The start tag and the end tag of these elements end the line. */
+export function isLineBlock(name: string): boolean {
+    return name === 'p' || name === 'div' || name === 'li'
+}

@@ -97,7 +97,7 @@ test('a column with wrap false keeps long text on one line and does not make the
 
 test('the row height counts each line of the text and each wrap at the column width', async () => {
     const file = await writeSheet({ columnWidths: [20] }, '', `<tr><td style="white-space: pre-wrap">a\nb\n${'c'.repeat(41)}</td></tr>`)
-    assert.deepEqual(rowHeights(readPart(file, 'xl/worksheets/sheet1.xml')), [5 * (11 * 1.2)])
+    assert.deepEqual(rowHeights(readPart(file, 'xl/worksheets/sheet1.xml')), [5 * (11 * 1.375)])
 })
 
 test('maxRowHeight stops the row height', async () => {

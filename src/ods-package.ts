@@ -1,6 +1,8 @@
 import { preferDamage } from './entry-damage'
 import { NamespaceScanner, NamespaceScope } from './namespace-scanner'
-import { CONTENT_PART, ODS_NAMESPACES, OdsIndexHandler, OdsSheet } from './ods-index'
+import { CONTENT_PART, OdsIndexHandler, OdsSheet } from './ods-index'
+import { ODS_NAMESPACES } from './ods-spaces'
+import { OdsCommonStylesHandler, OdsStyleTable, durationStyles } from './ods-styles'
 import { decodeLatin1View } from './latin1-view'
 import { XlsxReadError } from './xlsx-read-error'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
@@ -8,6 +10,7 @@ import { StreamRegistry, ZipArchive, ZipEntry } from './zip-reader'
 
 const MAX_MEDIA_TYPE_BYTES = 1024
 const DECLARATION_BYTES = 1024
+const STYLES_PART = 'styles.xml'
 const SPREADSHEET_TYPES: ReadonlySet<string> = new Set([
     'application/vnd.oasis.opendocument.spreadsheet',
     'application/vnd.oasis.opendocument.spreadsheet-template',
@@ -22,15 +25,16 @@ export interface OdsContent {
     readonly entry: ZipEntry
     readonly sheets: readonly OdsSheet[]
     readonly scope: NamespaceScope | undefined
+    readonly styles: OdsStyleTable
 }
 
 export function decodeOdsText(view: string): string {
     return decodeLatin1View(view, 'utf8')
 }
 
-export function odsView(block: Buffer): string {
+export function odsView(block: Buffer, part: string = CONTENT_PART): string {
     const view = block.toString('latin1')
-    if (view.indexOf('\u0000') !== -1) throw new XlsxReadError('BAD_XML', `${CONTENT_PART} is not valid XML: it has a NUL character.`)
+    if (view.indexOf('\u0000') !== -1) throw new XlsxReadError('BAD_XML', `${part} is not valid XML: it has a NUL character.`)
     return view
 }
 
@@ -122,31 +126,30 @@ async function manifestSaysEncrypted(archive: ZipArchive, registry: StreamRegist
     return handler.isEncrypted
 }
 
-function refuseEncoding(label: string): never {
-    throw new XlsxReadError('UNSUPPORTED', `${CONTENT_PART} uses the encoding "${label}". The reader opens .ods files in UTF-8.`)
+function refuseEncoding(label: string, part: string): never {
+    throw new XlsxReadError('UNSUPPORTED', `${part} uses the encoding "${label}". The reader opens .ods files in UTF-8.`)
 }
 
 /** Gives the length of the UTF-8 byte order mark, 0 or 3. The scanner skips the XML declaration, so this function checks its encoding. */
-function checkEncoding(head: Buffer): number {
-    if (head.length >= 2 && ((head[0] === 0xff && head[1] === 0xfe) || (head[0] === 0xfe && head[1] === 0xff))) refuseEncoding('UTF-16')
+function checkEncoding(head: Buffer, part: string): number {
+    if (head.length >= 2 && ((head[0] === 0xff && head[1] === 0xfe) || (head[0] === 0xfe && head[1] === 0xff))) refuseEncoding('UTF-16', part)
     const markBytes = head.length >= 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0
     const match = DECLARED_ENCODING.exec(head.toString('latin1', markBytes, DECLARATION_BYTES))
     const label = match === null ? undefined : match[1] ?? match[2]
-    if (label !== undefined && !/^(?:utf-8|us-ascii)$/i.test(label)) refuseEncoding(label.substring(0, 100))
+    if (label !== undefined && !/^(?:utf-8|us-ascii)$/i.test(label)) refuseEncoding(label.substring(0, 100), part)
     return markBytes
 }
 
-/** Reads `content.xml` one time to its end. So the CRC-32 and the size are checked before the first row. */
-export async function readOdsIndex(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry): Promise<OdsContent> {
-    const handler = new OdsIndexHandler()
+/** Reads a part one time to its end. So the CRC-32 and the size are checked before the first row. */
+async function scanPart(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry, part: string, handler: OdsIndexHandler | OdsCommonStylesHandler): Promise<void> {
     const chunks = archive.chunks(entry, registry)
     let scanner: NamespaceScanner | undefined
     let head: Buffer = Buffer.alloc(0)
     const start = (): NamespaceScanner => {
-        const markBytes = checkEncoding(head)
-        const created = new NamespaceScanner(handler, CONTENT_PART, { namespaces: ODS_NAMESPACES, rawDecoder: decodeOdsText, baseOffset: markBytes })
+        const markBytes = checkEncoding(head, part)
+        const created = new NamespaceScanner(handler, part, { namespaces: ODS_NAMESPACES, rawDecoder: decodeOdsText, baseOffset: markBytes })
         handler.scanner = created
-        created.write(odsView(head.subarray(markBytes)))
+        created.write(odsView(head.subarray(markBytes), part))
         return created
     }
     try {
@@ -154,7 +157,7 @@ export async function readOdsIndex(archive: ZipArchive, entry: ZipEntry, registr
             const next = await chunks.next()
             if (next.done === true) break
             if (scanner !== undefined) {
-                scanner.write(odsView(next.value))
+                scanner.write(odsView(next.value, part))
                 continue
             }
             head = head.length === 0 ? next.value : Buffer.concat([head, next.value])
@@ -162,11 +165,28 @@ export async function readOdsIndex(archive: ZipArchive, entry: ZipEntry, registr
         }
         if (scanner === undefined) scanner = start()
         scanner.end()
-        handler.finish()
+        if (handler instanceof OdsIndexHandler) handler.finish()
     } catch (error) {
         await preferDamage(chunks, error)
     } finally {
         await chunks.return(undefined)
     }
-    return { entry, sheets: handler.sheets, scope: handler.scope }
+}
+
+export async function readOdsIndex(archive: ZipArchive, entry: ZipEntry, registry: StreamRegistry): Promise<OdsContent> {
+    const handler = new OdsIndexHandler()
+    await scanPart(archive, entry, registry, CONTENT_PART, handler)
+    return { entry, sheets: handler.sheets, scope: handler.scope, styles: handler.styles }
+}
+
+/** The cell styles that show a duration. It clears `content`, so call it one time for a workbook. Most of the number formats of a file from LibreOffice are in `styles.xml`. */
+export async function readOdsDurationStyles(archive: ZipArchive, registry: StreamRegistry, content: OdsStyleTable): Promise<ReadonlySet<string> | undefined> {
+    const handler = new OdsCommonStylesHandler()
+    const entry = archive.find(STYLES_PART)
+    try {
+        if (entry !== undefined) await scanPart(archive, entry, registry, STYLES_PART, handler)
+        return durationStyles(content, handler.table)
+    } finally {
+        content.clear()
+    }
 }

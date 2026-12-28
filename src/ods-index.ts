@@ -1,22 +1,11 @@
 import { NamespaceAttributes, NamespaceHandler, NamespaceScanner, NamespaceScope } from './namespace-scanner'
+import { OFFICE_SPACE, STYLE_SPACE, TABLE_SPACE } from './ods-spaces'
+import { OdsStyleTable } from './ods-styles'
 import { ownText } from './own-text'
 import { XlsxReadError } from './xlsx-read-error'
 import { MAX_SHEET_NAME_CHARS } from './xlsx-reader'
 import type { SheetState } from './xlsx-reader'
 
-export const OFFICE_SPACE = 1
-export const STYLE_SPACE = 2
-export const TABLE_SPACE = 3
-export const TEXT_SPACE = 4
-export const CALCEXT_SPACE = 5
-/** The order gives the numbers above. */
-export const ODS_NAMESPACES: readonly string[] = [
-    'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
-    'urn:oasis:names:tc:opendocument:xmlns:style:1.0',
-    'urn:oasis:names:tc:opendocument:xmlns:table:1.0',
-    'urn:oasis:names:tc:opendocument:xmlns:text:1.0',
-    'urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0'
-]
 export const CONTENT_PART = 'content.xml'
 
 const MAX_ODS_SHEETS = 4096
@@ -32,6 +21,7 @@ const IN_STYLES = 2
 const IN_STYLE = 3
 const IN_BODY = 4
 const IN_SPREADSHEET = 5
+const IN_FORMAT = 6
 
 export interface OdsSheet {
     readonly name: string
@@ -49,6 +39,7 @@ export class OdsIndexHandler implements NamespaceHandler {
     readonly sheets: OdsSheet[] = []
     /** The namespaces around the tables. All tables have the same parent. */
     scope: NamespaceScope | undefined
+    readonly styles = new OdsStyleTable()
 
     private place = BEFORE_ROOT
     private inSkipped = false
@@ -75,12 +66,18 @@ export class OdsIndexHandler implements NamespaceHandler {
                 if (space === STYLE_SPACE && name === 'style' && attributes.getIn(STYLE_SPACE, 'family') === 'table') {
                     this.styleName = attributes.getIn(STYLE_SPACE, 'name')
                     this.place = IN_STYLE
+                } else if (this.styles.open(space, name, attributes)) {
+                    this.place = IN_FORMAT
                 } else {
                     this.skip()
                 }
                 return
             case IN_STYLE:
                 if (space === STYLE_SPACE && name === 'table-properties' && attributes.getIn(TABLE_SPACE, 'display') === 'false') this.hideStyle()
+                this.skip()
+                return
+            case IN_FORMAT:
+                this.styles.openChild(space, name, attributes)
                 this.skip()
                 return
             case IN_BODY:
@@ -103,6 +100,7 @@ export class OdsIndexHandler implements NamespaceHandler {
         }
         switch (this.place) {
             case IN_SPREADSHEET: this.place = IN_BODY; break
+            case IN_FORMAT:
             case IN_STYLE: this.place = IN_STYLES; break
             case IN_STYLES:
             case IN_BODY: this.place = IN_DOCUMENT; break

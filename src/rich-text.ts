@@ -113,6 +113,16 @@ export class RunList {
         return false
     }
 
+    /** The text lost its characters from `length`. A full list keeps its last run, because it takes no new one. */
+    cut(length: number): void {
+        const fields = this.fields
+        if (this.full) {
+            for (let index = fields.length - RUN_FIELDS; index > 0 && fields[index] > length; index -= RUN_FIELDS) fields[index] = length
+            return
+        }
+        while (fields.length > RUN_FIELDS && fields[fields.length - RUN_FIELDS] >= length) fields.length -= RUN_FIELDS
+    }
+
     /** The runs for the final text, or `undefined` when no part of it has a format. A run border does not cut a surrogate pair. */
     finish(text: string): Uint32Array | undefined {
         const fields = this.fields

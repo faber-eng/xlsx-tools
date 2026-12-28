@@ -17,11 +17,12 @@ const TEXT = 'a'.repeat(1000)
 const ROWS = 100
 
 async function drain(source: Buffer, options: OpenWorkbookOptions & { formulas?: boolean, blankRows?: boolean } = {}): Promise<number> {
-    const workbook = await openWorkbook(source, options)
+    const { formulas = false, blankRows, ...limits } = options
+    const workbook = await openWorkbook(source, limits)
     try {
         let rows = 0
         for (let sheet = 0; sheet < workbook.sheets.length; sheet++) {
-            for await (const _row of workbook.rows(sheet, { formulas: options.formulas === true, blankRows: options.blankRows })) rows++
+            for await (const _row of workbook.rows(sheet, { formulas, blankRows })) rows++
         }
         return rows
     } finally {
@@ -236,15 +237,16 @@ test('a limit of 0 and bad values', async () => {
 test('an output of exactly maxOutputBytes passes and one byte less stops, counted in bytes', async () => {
     const source = table('<tr><td>k</td></tr>' + '<tr><td>héllo €</td></tr>'.repeat(5000))
     for (const convert of [xlsxToCsv, xlsxToJson]) {
+        const options = convert === xlsxToCsv ? { bom: true } : {}
         const full = new CollectingWritable()
-        await convert(source, full, { bom: true } as object)
+        await convert(source, full, options)
         const size = full.bytes.length
         assert.ok(size > full.text.length)
         const exact = new CollectingWritable()
-        await convert(source, exact, { bom: true, maxOutputBytes: size } as object)
+        await convert(source, exact, { ...options, maxOutputBytes: size })
         assert.deepEqual(exact.bytes, full.bytes)
         const short = new CollectingWritable()
-        await assert.rejects(convert(source, short, { bom: true, maxOutputBytes: size - 1 } as object), error => assertLimitError(error, 'maxOutputBytes', false))
+        await assert.rejects(convert(source, short, { ...options, maxOutputBytes: size - 1 }), error => assertLimitError(error, 'maxOutputBytes', false))
         assert.ok(short.bytes.length < size)
         assert.equal(short.destroyed, true)
         assert.equal(short.writableFinished, false)

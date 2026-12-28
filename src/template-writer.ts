@@ -25,6 +25,7 @@ import { absolutePath } from './absolute-path'
 import { isSameFile } from './same-file'
 import { OpenedSource, openSource } from './workbook-source'
 import { openOutput } from './open-output'
+import { TEMPLATE_WRITER_OPTIONS, assertOptions } from './option-names'
 import { checkOutputPassword, checkPassword } from './password-rules'
 import { XlsxSource } from './xlsx-reader'
 import { objectCell } from './xlsx-writer'
@@ -1026,6 +1027,7 @@ export class XlsxTemplate extends PublicTemplate {
 
     createWriter(output: string | Writable, options: TemplateWriterOptions = {}): TemplateWriter {
         if (this.closed) throw new XlsxReadError('CLOSED', 'The template is closed')
+        assertOptions(options, TEMPLATE_WRITER_OPTIONS, 'createWriter')
         const maxRows = options.maxRows
         if (maxRows !== undefined && (!Number.isInteger(maxRows) || maxRows < 1)) throw new TypeError('maxRows must be a whole number of 1 or more')
         const htmlBudget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')

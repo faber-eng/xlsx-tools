@@ -1,6 +1,7 @@
 import { absolutePath } from './src/absolute-path'
 import { BufferSink } from './src/byte-sink'
 import { openOutput } from './src/open-output'
+import { HTML_OPTIONS, HTML_STREAM_OPTIONS, assertOptions } from './src/option-names'
 import { checkOutputPassword } from './src/password-rules'
 import { mentionLeftover, openFileOutput } from './src/file-output'
 import { parseHtmlRows, parseHtmlTables } from './src/html-rows'
@@ -194,6 +195,7 @@ export default class XlsxTools {
      * Without `outputPath`, the function returns a buffer that contains the file.
      */
     static async convert(html: HtmlInput, outputPath?: string, options: HtmlConvertOptions = {}): Promise<string | Buffer> {
+        assertOptions(options, HTML_OPTIONS, 'convert')
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         checkOutputPassword(options.password)
         assertRichTextOption(options.richText)
@@ -208,6 +210,7 @@ export default class XlsxTools {
      * Converts the tables in an HTML string to an .xlsx file on disk.
      */
     static async convertToFile(html: HtmlInput, outputPath: string, options: HtmlConvertOptions = {}): Promise<string> {
+        assertOptions(options, HTML_OPTIONS, 'convertToFile')
         return this.convert(html, outputPath, options) as Promise<string>
     }
 
@@ -215,6 +218,7 @@ export default class XlsxTools {
      * Converts the tables in an HTML string to an .xlsx file in memory.
      */
     static async convertToBuffer(html: HtmlInput, options: HtmlConvertOptions = {}): Promise<Buffer> {
+        assertOptions(options, HTML_OPTIONS, 'convertToBuffer')
         return this.convert(html, undefined, options) as Promise<Buffer>
     }
 
@@ -223,6 +227,7 @@ export default class XlsxTools {
      * The full HTML string stays in memory. For large exports, use `createXlsxWriter`.
      */
     static async convertStream(html: HtmlInput, outputPath?: string, options: StreamOptions = {}): Promise<string | Buffer> {
+        assertOptions(options, HTML_STREAM_OPTIONS, 'convertStream')
         const chunkSize = chunkSizeOf(options)
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')
         checkOutputPassword(options.password)
@@ -249,6 +254,7 @@ export default class XlsxTools {
      * For an async API with backpressure, use `createXlsxWriter`.
      */
     static createStreamProcessor(outputPath?: string, options: StreamOptions = {}): TableStreamProcessor {
+        assertOptions(options, HTML_STREAM_OPTIONS, 'createStreamProcessor')
         const chunkSize = chunkSizeOf(options)
         const log = options.logger ?? (() => {})
         const budget = budgetOf(options.maxHtmlCells, 'maxHtmlCells')

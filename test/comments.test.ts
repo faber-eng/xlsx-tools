@@ -11,6 +11,7 @@ import {
     createStreamProcessor, createXlsxWriter, formula, image, link, openTemplate, readRows, richText
 } from '../index'
 import { MAX_ZIP_ENTRIES } from '../src/workbook-limits'
+import { openXlsxWriter } from '../src/xlsx-writer'
 import { collect } from './support/build-template'
 import { cpuTimed } from './support/cpu-time'
 import { decryptFile } from './support/decrypt-encrypted'
@@ -504,7 +505,7 @@ test('the comment parts count to the limits of the zip entries and of an entry',
     const free = MAX_ZIP_ENTRIES - (5 + 4096 + 3 * 4096 + 2) - 2
     assert.equal(await build(free), MAX_ZIP_ENTRIES - 2)
     await assert.rejects(build(free + 1), { code: 'LIMIT', message: /zip entries/ })
-    const writer = createXlsxWriter(collect().stream, { maxEntryBytes: 100000, autoWidth: false } as XlsxWriterOptions)
+    const writer = openXlsxWriter(collect().stream, { maxEntryBytes: 100000, autoWidth: false } as XlsxWriterOptions)
     for (let index = 0; index < 4; index++) await writer.writeRows([row(noted(1, 'x'.repeat(30000)))])
     await assert.rejects(writer.end())
 })
@@ -629,7 +630,7 @@ test('abort and a stream that fails leave no temporary file', async () => {
 test('a comment in a template fails with UNSUPPORTED_FEATURE', async () => {
     const source = await written({}, writer => writer.writeRows([row('head'), row('{{a}}'), row('{{total}}')]))
     const unsupported = (error: unknown) => error instanceof TemplateError && error.code === 'UNSUPPORTED_FEATURE' && /omment/.test(error.message)
-    const template = await openTemplate(source, { values: { total: 1 } } as never)
+    const template = await openTemplate(source)
     const writers = [
         (writer: { writeRows(rows: RowInput[]): Promise<void> }) => writer.writeRows([row(noted(1))]),
         (writer: { writeObjects(objects: Record<string, unknown>[]): Promise<void> }) => writer.writeObjects([{ a: comment(1, 'n') }]),

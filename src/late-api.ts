@@ -9,6 +9,10 @@ import type { FormulaReadOptions, OpenWorkbookOptions, ReadObject, ReadObjectsOp
 import type { XlsxTemplate } from './xlsx-template'
 import type { ConvertSummary, XlsxToCsvOptions, XlsxToJsonOptions } from './xlsx-to-text'
 import type { XlsxWriteResult } from './xlsx-writer'
+import {
+    CSV_TO_XLSX_OPTIONS, JSON_TO_XLSX_OPTIONS, OPEN_OPTIONS, TEMPLATE_AREA_OPTIONS, TEMPLATE_OPTIONS, XLSX_TO_CSV_OPTIONS, XLSX_TO_JSON_OPTIONS,
+    XLS_TO_XLSX_OPTIONS, assertLayoutOptions, assertObjectColumns, assertOptions
+} from './option-names'
 
 // Each function loads its code at the first call, because a program that only writes files does not need it.
 // Each path is a literal text, so that a bundler finds the file.
@@ -21,7 +25,8 @@ import type { XlsxWriteResult } from './xlsx-writer'
  */
 export async function openWorkbook(source: XlsxSource, options: OpenWorkbookOptions = {}): Promise<XlsxWorkbook> {
     const code = require('./xlsx-reader') as typeof import('./xlsx-reader')
-    return code.openWorkbook(source, options)
+    assertOptions(options, OPEN_OPTIONS, 'openWorkbook')
+    return code.openWorkbook(source, options, true)
 }
 
 /**
@@ -56,6 +61,8 @@ export function readObjects(source: XlsxSource, options: ReadObjectsOptions & Fo
  */
 export async function openTemplate(source: XlsxSource, options: OpenTemplateOptions = {}): Promise<XlsxTemplate> {
     const code = require('./template-writer') as typeof import('./template-writer')
+    assertOptions(options, TEMPLATE_OPTIONS, 'openTemplate')
+    assertOptions(options.area, TEMPLATE_AREA_OPTIONS, 'The option area of openTemplate')
     return code.openTemplate(source, options)
 }
 
@@ -72,6 +79,7 @@ export async function openTemplate(source: XlsxSource, options: OpenTemplateOpti
  */
 export async function xlsxToCsv(source: XlsxSource, destination: string | Writable, options: XlsxToCsvOptions = {}): Promise<ConvertSummary> {
     const code = require('./xlsx-to-text') as typeof import('./xlsx-to-text')
+    assertOptions(options, XLSX_TO_CSV_OPTIONS, 'xlsxToCsv')
     return code.xlsxToCsv(source, destination, options)
 }
 
@@ -85,6 +93,7 @@ export async function xlsxToCsv(source: XlsxSource, destination: string | Writab
  */
 export async function xlsxToJson(source: XlsxSource, destination: string | Writable, options: XlsxToJsonOptions = {}): Promise<ConvertSummary> {
     const code = require('./xlsx-to-text') as typeof import('./xlsx-to-text')
+    assertOptions(options, XLSX_TO_JSON_OPTIONS, 'xlsxToJson')
     return code.xlsxToJson(source, destination, options)
 }
 
@@ -100,6 +109,7 @@ export async function xlsxToJson(source: XlsxSource, destination: string | Writa
  */
 export async function csvToXlsx(source: XlsxSource, destination: string | Writable, options: CsvToXlsxOptions = {}): Promise<XlsxWriteResult> {
     const code = require('./csv-to-xlsx') as typeof import('./csv-to-xlsx')
+    assertLayoutOptions(options, CSV_TO_XLSX_OPTIONS, 'csvToXlsx')
     return code.csvToXlsx(source, destination, options)
 }
 
@@ -116,6 +126,8 @@ export async function csvToXlsx(source: XlsxSource, destination: string | Writab
  */
 export async function jsonToXlsx(source: XlsxSource, destination: string | Writable, options: JsonToXlsxOptions = {}): Promise<XlsxWriteResult> {
     const code = require('./json-to-xlsx') as typeof import('./json-to-xlsx')
+    assertLayoutOptions(options, JSON_TO_XLSX_OPTIONS, 'jsonToXlsx')
+    assertObjectColumns(options.objectColumns, 'objectColumns')
     return code.jsonToXlsx(source, destination, options)
 }
 
@@ -131,5 +143,9 @@ export async function jsonToXlsx(source: XlsxSource, destination: string | Writa
  */
 export async function xlsToXlsx(source: XlsxSource, destination: string | Writable, options: XlsToXlsxOptions = {}): Promise<XlsxWriteResult> {
     const code = require('./xls-to-xlsx') as typeof import('./xls-to-xlsx')
+    if ((options as { password?: unknown }).password !== undefined) {
+        throw new TypeError('xlsToXlsx has no option "password". Use "sourcePassword" for the password of the source, and "outputPassword" for the password of the new file.')
+    }
+    assertLayoutOptions(options, XLS_TO_XLSX_OPTIONS, 'xlsToXlsx')
     return code.xlsToXlsx(source, destination, options)
 }

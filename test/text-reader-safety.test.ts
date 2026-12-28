@@ -140,7 +140,7 @@ test('text readers import no file or network modules', () => {
     const parsers = [
         'xml-scanner', 'html-tokenizer', 'html-entities', 'html-number-formats', 'html-table-rows', 'html-reader', 'spreadsheetml-index',
         'spreadsheetml-rows', 'spreadsheetml-reader', 'tsv-reader', 'text-cell-typing', 'row-queue', 'text-range', 'read-values',
-        'namespace-scanner', 'ods-index', 'ods-package', 'ods-rows', 'ods-text', 'ods-values', 'ods-reader'
+        'namespace-scanner', 'ods-index', 'ods-package', 'ods-rows', 'ods-spaces', 'ods-styles', 'ods-text', 'ods-values', 'ods-reader'
     ]
     for (const name of parsers) {
         const source = fs.readFileSync(path.join(sourceDirectory, `${name}.ts`), 'utf8')

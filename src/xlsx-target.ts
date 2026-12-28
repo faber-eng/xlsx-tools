@@ -6,7 +6,7 @@ import { checkOutputPassword } from './password-rules'
 import { protectionPlan } from './sheet-protection'
 import { RowInput } from './table-layout'
 import type { SheetLayoutOptions } from './workbook-writer'
-import { XlsxWriteResult, XlsxWriter, XlsxWriterOptions, createXlsxWriter } from './xlsx-writer'
+import { XlsxWriteResult, XlsxWriter, XlsxWriterOptions, openXlsxWriter } from './xlsx-writer'
 
 export type SheetOverflow = 'error' | 'newSheet'
 
@@ -35,9 +35,6 @@ export class XlsxTarget {
         private readonly options: XlsxWriterOptions,
         private readonly overflow: SheetOverflow
     ) {
-        if ((options as { sheetState?: unknown }).sheetState !== undefined) {
-            throw new ConvertError('BAD_OPTION', 'A conversion writes one visible sheet. Remove the sheetState option.')
-        }
         checkOutputPassword(options.password)
         protectionPlan(options.protection)
         const sheet = options.sheetName === undefined ? 'the first sheet' : `the sheet "${options.sheetName}"`
@@ -51,7 +48,7 @@ export class XlsxTarget {
     }
 
     get current(): XlsxWriter {
-        if (this.writer === undefined) this.writer = createXlsxWriter(this.destination, this.options)
+        if (this.writer === undefined) this.writer = openXlsxWriter(this.destination, this.options)
         return this.writer
     }
 

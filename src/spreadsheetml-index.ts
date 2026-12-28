@@ -1,5 +1,5 @@
 import { ownText } from './own-text'
-import { isDateFormatCode } from './read-values'
+import { isDurationFormatCode, readsAsDate } from './read-values'
 import { XlsxReadError } from './xlsx-read-error'
 import { XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { MAX_SHEET_NAME_CHARS } from './xlsx-reader'
@@ -19,14 +19,20 @@ const PLAIN_FORMAT_NAMES: ReadonlySet<string> = new Set([
 
 interface StyleEntry {
     parent: string | undefined
-    isDate: boolean | undefined
+    kind: 'date' | 'duration' | 'plain' | undefined
+}
+
+/** The names of the styles that show dates, and of the styles that show an amount of time. */
+export interface TimeStyles {
+    dates: ReadonlySet<string>
+    durations: ReadonlySet<string>
 }
 
 /** True for a date format, false for another format. Named formats follow the SpreadsheetML names. */
 export function isDateFormatName(format: string): boolean {
     if (DATE_FORMAT_NAMES.has(format)) return true
     if (PLAIN_FORMAT_NAMES.has(format)) return false
-    return isDateFormatCode(format)
+    return readsAsDate(format)
 }
 
 /**
@@ -43,7 +49,7 @@ export class SpreadsheetMlIndexHandler implements XmlHandler {
     ends: Float64Array = new Float64Array(16)
 
     private readonly styles = new Map<string, StyleEntry>()
-    private dateStyleIds: Set<string> | undefined
+    private resolvedStyles: TimeStyles | undefined
     private sawRoot = false
     private inStyles = false
     private inExcelWorkbook = false
@@ -54,9 +60,9 @@ export class SpreadsheetMlIndexHandler implements XmlHandler {
     private inVisible = false
     private visibleText = ''
 
-    get dateStyles(): ReadonlySet<string> {
-        if (this.dateStyleIds === undefined) this.dateStyleIds = this.resolveStyles()
-        return this.dateStyleIds
+    get timeStyles(): TimeStyles {
+        if (this.resolvedStyles === undefined) this.resolvedStyles = this.resolveStyles()
+        return this.resolvedStyles
     }
 
     open(name: string, attributes: XmlAttributes): void {
@@ -164,30 +170,31 @@ export class SpreadsheetMlIndexHandler implements XmlHandler {
         if (this.styles.size >= MAX_SPREADSHEETML_STYLES && !this.styles.has(id)) {
             throw new XlsxReadError('LIMIT', `The SpreadsheetML file has more than ${MAX_SPREADSHEETML_STYLES} styles.`)
         }
-        this.styles.set(id, { parent: parent !== undefined && parent.length <= MAX_STYLE_ID_CHARS ? ownText(parent) : undefined, isDate: undefined })
+        this.styles.set(id, { parent: parent !== undefined && parent.length <= MAX_STYLE_ID_CHARS ? ownText(parent) : undefined, kind: undefined })
         this.styleId = id
     }
 
     private setFormat(format: string | undefined): void {
         if (format === undefined) return
         const entry = this.styles.get(this.styleId as string)
-        if (entry !== undefined) entry.isDate = isDateFormatName(format)
+        if (entry !== undefined) entry.kind = isDateFormatName(format) ? 'date' : isDurationFormatCode(format) ? 'duration' : 'plain'
     }
 
-    private resolveStyles(): Set<string> {
-        const dates = new Set<string>()
+    private resolveStyles(): TimeStyles {
+        const styles = { dates: new Set<string>(), durations: new Set<string>() }
         for (const [id, entry] of this.styles) {
             let current: StyleEntry | undefined = entry
             for (let step = 0; step <= MAX_STYLE_PARENT_DEPTH && current !== undefined; step++) {
-                if (current.isDate !== undefined) {
-                    if (current.isDate) dates.add(id)
+                if (current.kind !== undefined) {
+                    if (current.kind === 'date') styles.dates.add(id)
+                    else if (current.kind === 'duration') styles.durations.add(id)
                     break
                 }
                 current = current.parent === undefined ? undefined : this.styles.get(current.parent)
             }
         }
         this.styles.clear()
-        return dates
+        return styles
     }
 }
 

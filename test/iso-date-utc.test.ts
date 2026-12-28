@@ -89,7 +89,7 @@ test('a date past the last Excel date after the offset is not a date', () => {
 
 test('a conversion refuses the sheetState option', async () => {
     const output = new CollectingWritable()
-    await assert.rejects(csvToXlsx(Buffer.from('a\n1\n'), output, { sheetState: 'hidden' } as never), { code: 'BAD_OPTION' })
+    await assert.rejects(csvToXlsx(Buffer.from('a\n1\n'), output, { sheetState: 'hidden' } as never), { name: 'TypeError', message: /^csvToXlsx has no option "sheetState"/ })
 })
 
 test('the reader keeps ISO years 0 to 99 and dates before 1900, and the writer keeps them as text', () => {

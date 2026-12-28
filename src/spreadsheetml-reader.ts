@@ -82,7 +82,7 @@ export class SpreadsheetMlWorkbookReader implements RawWorkbook {
         const position = resolveSheetIndex(this.sheets, sheet)
         const conversion: SpreadsheetMlConversion = {
             text: this.text,
-            dateStyles: options.dates === false ? undefined : this.index.dateStyles,
+            styles: options.dates === false ? undefined : this.index.timeStyles,
             date1904: this.index.date1904,
             dates: options.dates !== false,
             dateTimeZone: options.dateTimeZone ?? 'local',

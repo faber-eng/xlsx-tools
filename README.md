@@ -344,7 +344,7 @@ Options: see [Sheet layout options](#sheet-layout-options).
 
 Row height:
 
-- Without `columns` and `columnWidths`, the row height does not depend on the column width. The writer counts 30 characters for each line.
+- Without `columns` and `columnWidths`, the row height does not depend on the column width. The writer counts 30 characters for each line. Each line break in the text starts a new line.
 - With `columns` or `columnWidths`, the writer uses the width of each column. A text of 100 characters in a column with a width of 20 gets 5 lines. Each line break in the text starts a new line. A column without a width uses the Excel default width of 8.43.
 - A cell with `wrap: false`, or with the CSS `white-space: nowrap`, has one line.
 - The CSS of a cell has priority over the settings of its column.
@@ -537,6 +537,12 @@ Know these points:
 - **Limits.** A workbook has 65,536 comments and 67,108,864 characters of comment text at most. A sheet has 1,024 different authors at most. The writer keeps the first 32,767 characters of a text. See [Limits](#limits).
 - **The last cell of a sheet.** Do not put a comment on `XFD1048576`. LibreOffice did not open such a file in 10 minutes. Excel opens it.
 - **Not supported:** threaded comments, a picture or a color of the box, comments on a chart, and comments in a template writer. The reader and the conversions do not read comments.
+
+### Line breaks in a cell
+
+- `<br>` starts a new line in the cell. The start tag and the end tag of `<p>`, `<div>` and `<li>` also end the line in a cell that has text. So `<p>a</p>b` gives two lines, and `<p>a</p><p>b</p>` gives two lines also. Two `<br>` give one empty line. The writer removes spaces, tabs and line feeds directly before and after such a line break. `&nbsp;` stays.
+- A line feed in the HTML source stays in the text. Excel shows it as a new line, and the row is higher.
+- A carriage return in a text: other programs read it as a line feed. Our readers keep it.
 
 ### Merged cells
 
@@ -1312,7 +1318,7 @@ These are the limits of the protection:
 An `.ods` file is an OpenDocument spreadsheet, for example from LibreOffice Calc. The same functions read it, with the same flat memory. `workbook.format` is `'ods'`. The reader also opens a template file (`.ots`).
 
 - **Values.** The type of each cell is in the file. Numbers, currencies and percentages are a `number` (50% is `0.5`). Dates are a `Date`, or the Excel serial number with `dates: false`. The reader gives the exact value, not the text that the program shows. An error cell gives its text, for example `#DIV/0!`.
-- **Durations.** A duration such as 36 hours gives the same `Date` as a time cell of an `.xlsx` file. Use `dates: false` for durations. Then 36 hours is `1.5` (days). Do not subtract two such `Date` values: 23 hours is on 1899-12-30, and 24 hours is on 1900-01-01.
+- **Durations.** The reader uses the style of the cell, as for an `.xlsx` file. A time cell with a format such as `[HH]:MM:SS` gives the number of days, so 36 hours is `1.5`. A time cell with another format, or with no style, gives a `Date`.
 - **Text.** Paragraphs in a cell have a line feed between them. The reader keeps spaces as they are in the file. White space with a line break or a tab in the XML text becomes one space. Notes, shapes and pictures are not read.
 - **Repeated cells and rows.** The format stores equal cells and equal rows one time, with a number. The reader gives each row. Repeated empty cells and rows cost nothing. A small file can hold millions of filled rows, so `maxCells` applies to each row that you get.
 - **Formulas.** The reader gives the saved results, also with `formulas: true`. The formulas of `.ods` have another syntax than Excel.
@@ -1341,11 +1347,11 @@ Many bank and ERP programs, and SAP, save a report with the name `.xls`. The fil
 - Text in `<script>`, `<style>`, `<textarea>`, `<title>` and in comments never makes a table or a cell. If the file ends inside a comment, a declaration, a `<script>` or `<style>` element, a `<plaintext>` element or a quoted attribute value, the reader fails with `BAD_XML`. It does not drop the rest of the file in silence. An unclosed `<td>`, `<tr>` or `<table>` at the end of the file is not an error.
 - Excel adds a hidden last row to a "Web Page" save, under `<![if supportMisalignedColumns]>`. It is a `<tr>` with `height=0` and `style='display:none'`, and all its cells are empty. The reader does not give this row out. Other hidden rows stay.
 - A cell with `colspan` has its value in the first column. The other columns are `null`. A cell with `rowspan` covers the same column in the next rows. `colspan` stops at 1,000 and `rowspan` stops at 65,534. A span past column 16,384 stops at the last column.
-- White space and `&nbsp;` in a cell become one space, and the reader removes spaces at the start and the end. `<br>` is a line feed in the same cell. A `<p>`, `<div>` or `<li>` start tag in a cell also starts a new line. A cell with no text is `null`.
+- White space and `&nbsp;` in a cell become one space, and the reader removes spaces at the start and the end. `<br>` is a line feed in the same cell. The start tag and the end tag of `<p>`, `<div>` and `<li>` also end the line. A cell with no text is `null`.
 - References: the 2,231 names of the WHATWG HTML standard (`&nbsp;`, `&eacute;`, `&euro;`, `&le;`, `&hearts;`, `&alpha;`), `&#65;` and `&#x41;`. Names are case sensitive. As in HTML 5, the 106 legacy names (`&amp`, `&copy`, `&AMP`) and the numeric references also work without a semicolon. An unknown name, such as `&lol9;`, stays as text. The reader expands each reference one time. There are no user entities.
 - The reader never loads a file. A link, an image, a style sheet, a script and a frame stay unused. The reader uses a `<style>` element for `mso-number-format`. It does not use an external style sheet. The page of an Excel "Web Page" save has frames, and the data is in a file in the folder next to it. The reader fails with `UNSUPPORTED` and names `sheet001.htm`. Open that file. Its cells hold the text that Excel shows, for example `15/03/2021`.
 
-**SpreadsheetML rules.** The reader gives the same rows as the same workbook saved as `.xlsx`. The types come from the file: `Number`, `String`, `Boolean`, `DateTime` and `Error`. A `DateTime` is a `Date`, or the serial number with `dates: false`. A `Number` with a date format in its style is a `Date`. A `DateTime` before 1900 stays text, but 1899-12-30 and 1899-12-31 hold a time only. The reader follows `ss:Parent` for 16 steps at most. `ss:Index` and `ss:Span` make gaps (`blankRows: true` shows them). `ss:MergeAcross` moves the next cell. A `Cell` with a formula gives its saved value. `Comment` and `PhoneticText` are not read. A DOCTYPE or an entity declaration causes `BAD_XML`.
+**SpreadsheetML rules.** The reader gives the same rows as the same workbook saved as `.xlsx`. The types come from the file: `Number`, `String`, `Boolean`, `DateTime` and `Error`. A `DateTime` is a `Date`, or the serial number with `dates: false`. A `Number` with a date format in its style is a `Date`. With a duration format such as `[h]:mm` in the style, both give the number of days. A `DateTime` before 1900 stays text, but 1899-12-30 and 1899-12-31 hold a time only. The reader follows `ss:Parent` for 16 steps at most. `ss:Index` and `ss:Span` make gaps (`blankRows: true` shows them). `ss:MergeAcross` moves the next cell. A `Cell` with a formula gives its saved value. `Comment` and `PhoneticText` are not read. A DOCTYPE or an entity declaration causes `BAD_XML`.
 
 **Tab-separated text.** The reader uses the rules of CSV with the tab as delimiter and no empty-line skip. A line feed in a quoted field stays in the field. Each line is a row, also an empty one.
 
@@ -1965,12 +1971,13 @@ If a call fails, the writer aborts, and an existing output file does not change.
 | Text (shared, inline or formula text) | `string` |
 | Number | `number` |
 | Number with a date or time format | `Date` (or the number, with `dates: false`) |
+| Number with a duration format such as `[h]:mm` | `number`: the number of days. 36 hours is `1.5`, so hours are the value times 24. |
 | `TRUE` or `FALSE` | `boolean` |
 | Error such as `#DIV/0!` | the error text as a `string` |
 | Formula | the result that the file saved. With `formulas: true`, a [`FormulaValue`](#read-formulas) with the formula text and the result. |
 | Empty cell | `null` |
 
-An `.xls` file gives the same values as the same workbook saved as `.xlsx`. A row has no empty cells at its end. A time without a date gives a `Date` on 1899-12-30. The 1904 date system works. The reader decodes `_x000D_` escapes and the 5 XML names and numeric references. It does not accept a DTD or custom entities.
+An `.xls` file gives the same values as the same workbook saved as `.xlsx`. A row has no empty cells at its end. A duration format has `[h]`, `[m]` or `[s]`, and no year or day. A time of day, such as `h:mm`, gives a `Date` on 1899-12-30. The 1904 date system works. The reader decodes `_x000D_` escapes and the 5 XML names and numeric references. It does not accept a DTD or custom entities.
 
 ### Conversion options
 
@@ -2130,6 +2137,7 @@ Every error has a `code`. Match on `error.code`, not on the message. The command
 | | `WorkbookLimitError` (code `LIMIT`) | An export with a password is larger than 2,097,152,000 bytes. | Write more than one file. |
 | | `WorkbookLimitError` (code `LIMIT`) | More than 65,536 comments or 67,108,864 characters of comment text in a workbook, or more than 1,024 different comment authors on a sheet. | Use fewer or shorter comments, or fewer authors. |
 | | `Error` | A bad value of `comment()`: an image or a comment, an unknown setting, or a bad type or size. | Change the value or the note. |
+| | `TypeError` | An option has a name that the function does not have. The message lists the right names. In `addChart`, it is a `ChartError` with the code `BAD_OPTION`. | Fix the name. Give each function only its own options. |
 | | `TypeError` | `xlsToXlsx` got the option `password`. | Use `sourcePassword` or `outputPassword`. |
 | | `Error` | A value past an Excel limit, or a bad `autoWidth`, `maxColumnWidth`, sheet `state` or `verticalAlign`. A workbook with no visible sheet. Examples: a style, a number format, a column, a merged cell, a formula, a link, a list, a sheet name and an array range. | See [Limits](#limits). |
 
@@ -2205,7 +2213,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Key rounds of an encrypted `.xlsx` file | 1,000,000 | fixed | `LIMIT` |
 | `EncryptionInfo` stream of an encrypted `.xlsx` file | 65,536 bytes | fixed | `LIMIT` |
 | Key encryptors of an encrypted `.xlsx` file | 16 | fixed | `LIMIT` |
-| Cell styles, number formats | 1,000,000, 65,536 | fixed | `LIMIT` |
+| Cell styles, number formats (`.xlsx`) | 1,000,000, 65,536 | fixed | `LIMIT` |
 | Sheets, relationships | 4,096, 8,192 | fixed | `LIMIT` |
 | Sheet name, relationship attribute | 1,024 characters, 4,096 characters | fixed | `LIMIT` |
 | Zip entries | 20,000 | fixed | `LIMIT` |
@@ -2227,6 +2235,8 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Sheets, sheet name | 4,096, 1,024 characters | fixed | `LIMIT` |
 | Text of one cell, one tag | 1,048,576 characters | fixed | `LIMIT` |
 | Hidden table styles | 65,536 names, 4,194,304 characters together | fixed | `LIMIT` |
+| Cell styles, number formats, for each of `content.xml` and `styles.xml` | 131,072, 65,536 | fixed | `LIMIT`, at the first read of rows. No limit with `dates: false`. |
+| Names of cell styles and number formats | 1,024 characters for one name, 4,194,304 characters together | fixed | The reader ignores a longer name. Past the total, `LIMIT` as above. |
 | Temporary file for many sheets | 4 GiB | fixed | `LIMIT` |
 | **Reader, HTML, SpreadsheetML, tab text** | | | |
 | Format detection, UTF-8 detection | 4,096 bytes, 65,536 bytes | fixed | |
@@ -2651,6 +2661,7 @@ The reader never loads `content.xml`. It keeps these parts.
 |---|---|
 | Sheet names and byte ranges | 4,096 sheets, 1,024 characters for each name |
 | Names of hidden table styles, only during the open | 65,536 names, 4,194,304 characters |
+| Names of cell styles and number formats, until the first read of rows with dates. Until the workbook closes, if all reads have `dates: false`. | 131,072 styles, 65,536 formats, 4,194,304 characters, for each of 2 parts |
 | One block of input and the token that is not complete at its end | 64 KiB, and a token of up to 1 MiB |
 | Row queue | one entry for each row element, and a pause when the entries hold 1,048,576 cell slots or 4,194,304 characters |
 | Temporary file for many sheets | on disk, 4 GiB at most |
@@ -2786,7 +2797,7 @@ Other agents can read the same file. It is a Markdown file.
 - [x] Step 9, fourth part: conditional formats
 - [x] Step 9, fifth part: rich text in a cell
 - [x] Step 9, sixth part: comments on cells
-- [ ] Speed pass and API review
+- [x] Speed pass and API review
 - [ ] 1.0.0
 
 Each step keeps the same flat memory.
@@ -2804,14 +2815,14 @@ flowchart TB
     subgraph p3["Phase 3: sheet processing and generation"]
         direction LR
         s4["4. Done: .xls reader"] --> s4b["4b. Done: HTML and XML<br/>files named .xls"] --> s5["5. Done: images"] --> s6["6. Done: charts"] --> s6b["6b. Done: read formulas"] --> s6c["6c. Done: column width,<br/>input encodings"] --> s7["7. Done: fill templates"]
-        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9d["9. Done: rich text"] --> s9["9. Done: comments"] --> sp["Speed pass,<br/>API review"] --> s10["1.0.0"]
+        s7 --> s8["8. Done: read .ods"] --> s9a["9. Done: read and write<br/>files with a password"] --> s9b["9. Done: sheet protection"] --> s9c["9. Done: conditional formats"] --> s9d["9. Done: rich text"] --> s9["9. Done: comments"] --> sp["Done: speed pass,<br/>API review"] --> s10["1.0.0"]
     end
     p1 --> p2 --> p3
 
     classDef finished fill:#257de0,stroke:#257de0,color:#ffffff
     classDef planned fill:#ffffff,stroke:#a8a8a8,color:#191919
-    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c,s9d,s9 finished
-    class sp,s10 planned
+    class done,s1,s2,s3,s4,s4b,s5,s6,s6b,s6c,s7,s8,s9a,s9b,s9c,s9d,s9,sp finished
+    class s10 planned
     style p1 fill:#f6f6f6,stroke:#c2c2c2
     style p2 fill:#f6f6f6,stroke:#c2c2c2
     style p3 fill:#f6f6f6,stroke:#c2c2c2

@@ -99,6 +99,18 @@ test('style Parent chain', async () => {
     assert.deepEqual(await valuesOf(file, undefined, { dateTimeZone: 'utc' }), [[new Date(Date.UTC(2021, 2, 15)), 44270]])
 })
 
+test('Date1904 gives a date before 1904 as a date', async () => {
+    const head = '<ExcelWorkbook xmlns="urn:schemas-microsoft-com:office:excel"><Date1904/></ExcelWorkbook>' + dateStyles
+    const texts = ['1900-01-01', '1900-02-28', '1900-03-01T06:00:00', '1902-05-05', '1903-12-31T12:30:15.250', '1904-01-01']
+    const file = spreadsheetMl(worksheet(`<Row>${texts.map(text => cellData('DateTime', text)).join('')}<Cell ss:StyleID="d"><Data ss:Type="Number">-606</Data></Cell></Row>`), head)
+    assert.deepEqual(await valuesOf(file, undefined, { dateTimeZone: 'utc' }), [[
+        new Date('1900-01-01T00:00:00Z'), new Date('1900-02-28T00:00:00Z'), new Date('1900-03-01T06:00:00Z'), new Date('1902-05-05T00:00:00Z'),
+        new Date('1903-12-31T12:30:15.250Z'), new Date('1904-01-01T00:00:00Z'), -606
+    ]])
+    const serials = (await valuesOf(file, undefined, { dates: false }))[0] as number[]
+    assert.deepEqual(serials.slice(0, 4), [-1460, -1402, -1400.75, -606])
+})
+
 test('Date1904', async () => {
     const head = '<ExcelWorkbook xmlns="urn:schemas-microsoft-com:office:excel"><Date1904/></ExcelWorkbook>' + dateStyles
     const file = spreadsheetMl(worksheet(`<Row><Cell ss:StyleID="d"><Data ss:Type="Number">1000</Data></Cell>${cellData('DateTime', '1904-01-02T00:00:00.000')}</Row>`), head)

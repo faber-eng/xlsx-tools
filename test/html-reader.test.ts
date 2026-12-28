@@ -84,6 +84,8 @@ test('rowspan 1000000000 clamps and costs no memory per row', async () => {
 test('br is a line break', async () => {
     assert.deepEqual(await valuesOf(table('<tr><td>a<br>b<br/>c<br />\n d <br> <p>e</p><div>f</div><li>g</td></tr>')), [['a\nb\nc\nd\ne\nf\ng']])
     assert.deepEqual(await valuesOf(table('<tr><td><br>a<br></td></tr>')), [['a']])
+    assert.deepEqual(await valuesOf(table('<tr><td><p>a</p>b</td><td><div>x</div><span>y</span></td><td><ul><li>a</li></ul>b</td><td><p>a</p></td></tr>')), [['a\nb', 'x\ny', 'a\nb', 'a']])
+    assert.deepEqual(await valuesOf(table('<tr><td><p>a</p><br>b</td><td><p>a<br></p> b</td><td>a<table><tr><td><p>in</p></td></tr></table>b</td></tr>')), [['a\n\nb', 'a\nb', 'ab']])
 })
 
 test('whitespace and nbsp collapse', async () => {

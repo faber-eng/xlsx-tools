@@ -7,7 +7,9 @@ import { randomBytes } from 'crypto'
 import { budgetOf } from '../src/limits'
 import { ODS_SPOOL } from '../src/ods-content'
 import { NamespaceScanner } from '../src/namespace-scanner'
-import { CONTENT_PART, ODS_NAMESPACES } from '../src/ods-index'
+import { CONTENT_PART } from '../src/ods-index'
+import { ODS_NAMESPACES } from '../src/ods-spaces'
+import { OdsStyleTable, durationStyles } from '../src/ods-styles'
 import { decodeOdsText, findOdsContent, odsView, readOdsIndex } from '../src/ods-package'
 import { OdsWorkbookReader } from '../src/ods-reader'
 import { OdsRowsHandler, yieldOdsRows } from '../src/ods-rows'
@@ -366,7 +368,7 @@ async function readInBlocks(content: string, size: number): Promise<{ code: stri
         assert.ok(entry !== undefined)
         const index = await readOdsIndex(archive, entry, registry)
         const { start, end } = index.sheets[0]
-        const handler = new OdsRowsHandler({ dates: true, dateTimeZone: 'utc', blankRows: true })
+        const handler = new OdsRowsHandler({ dates: true, dateTimeZone: 'utc', blankRows: true, durationStyles: durationStyles(index.styles, new OdsStyleTable()) })
         const scanner = new NamespaceScanner(handler, CONTENT_PART, { namespaces: ODS_NAMESPACES, rawDecoder: decodeOdsText, baseOffset: start, scope: index.scope })
         handler.scanner = scanner
         const bytes = Buffer.from(content).subarray(start, end)

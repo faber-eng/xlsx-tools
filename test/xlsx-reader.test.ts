@@ -139,7 +139,7 @@ test('the 1904 date system and styles decide dates', async () => {
         + '<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>'
     const sheet = sheetXml('<row r="1"><c r="A1" s="0"><v>1</v></c><c r="B1" s="1"><v>0</v></c><c r="C1" s="2"><v>1</v></c><c r="D1" s="3"><v>1.5</v></c></row>')
     const rows = await collect(buildXlsx(sheet, { styles, date1904: true }), { dateTimeZone: 'utc' })
-    assert.deepEqual(rows[0].values, [1, new Date(Date.UTC(1904, 0, 1)), 1, new Date(Date.UTC(1904, 0, 2, 12))])
+    assert.deepEqual(rows[0].values, [1, new Date(Date.UTC(1904, 0, 1)), 1, 1.5])
 })
 
 test('a workbookPr element in the extension list does not reset the 1904 date system', async () => {
@@ -271,7 +271,7 @@ for (const name of fixtureCases) {
         assert.deepEqual(rows[0].values, ['plain', 'rich text', 'line\rbreak & <tag> AB', '_x0041_ and \u{1F600}'])
         assert.deepEqual(rows[1].values, [
             null, 'inline', true, '#DIV/0!', 'from formula', new Date(Date.UTC(2024, 2, 5, 10)),
-            new Date(Date.UTC(1904, 0, 1)), new Date(Date.UTC(1904, 0, 2, 12))
+            new Date(Date.UTC(1904, 0, 1)), 1.5
         ])
         assert.deepEqual(rows[2], { number: 4, values: [2] })
         const second = []

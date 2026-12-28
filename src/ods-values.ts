@@ -135,13 +135,13 @@ export function odsDurationMilliseconds(text: string): number | undefined {
 }
 
 /**
- * The value of `office:time-value`: a `Date`, or a serial with `dates: false` and for a duration outside the Excel range.
+ * The value of `office:time-value`: a `Date`, or the number of days with `dates: false`, for a cell that shows a duration and outside the Excel range.
  * A text that gives no value comes back as it is.
  */
-export function odsDuration(text: string, options: OdsDateOptions): Date | number | string {
+export function odsDuration(text: string, options: OdsDateOptions, showsDuration = false): Date | number | string {
     const milliseconds = odsDurationMilliseconds(text)
     if (milliseconds === undefined) return text
     const serial = milliseconds / MILLISECONDS_PER_DAY
-    if (!options.dates) return serial
+    if (!options.dates || showsDuration) return serial
     return serialToDate(serial, false, options.dateTimeZone) ?? serial
 }

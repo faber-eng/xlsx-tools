@@ -7,6 +7,7 @@ import { spawn } from 'child_process'
 import { Writable } from 'stream'
 import { strFromU8, unzipSync } from 'fflate'
 import { ImageError, ImageSource, WorkbookLimitError, createXlsxWriter } from '../index'
+import { openXlsxWriter } from '../src/xlsx-writer'
 import { capAltText } from '../src/image-types'
 import { buildPng } from './support/build-image'
 import { CollectingWritable } from './support/convert-helpers'
@@ -174,20 +175,20 @@ test('the output never passes the zip limit: the writer fails with a LIMIT error
     Date.now = () => 1700000000000
     try {
         await writeTextRows(createXlsxWriter(fullSink), 4000)
-        await writeTextRows(createXlsxWriter(sameSink, limitedOptions(fullSink.bytes.length)), 4000)
+        await writeTextRows(openXlsxWriter(sameSink, limitedOptions(fullSink.bytes.length)), 4000)
     } finally {
         Date.now = realNow
     }
     const full = fullSink.bytes
     assert.deepEqual(sameSink.bytes, full)
     const smaller = new CollectingWritable()
-    const writer = createXlsxWriter(smaller, limitedOptions(full.length - 1))
+    const writer = openXlsxWriter(smaller, limitedOptions(full.length - 1))
     await assert.rejects(writeTextRows(writer, 4000), (error: unknown) => error instanceof WorkbookLimitError && error.code === 'LIMIT' && /Zip64/.test(error.message))
     assert.ok(smaller.bytes.length < full.length)
 })
 
 test('one zip entry is not bigger than the zip limit', async () => {
-    const writer = createXlsxWriter(discard(), limitedOptions(1000000, 2000))
+    const writer = openXlsxWriter(discard(), limitedOptions(1000000, 2000))
     await assert.rejects(async () => {
         await writer.writeRows([{ cells: [{ value: 'x'.repeat(30000) }] }])
         await writer.end()

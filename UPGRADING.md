@@ -2,6 +2,41 @@
 
 This file tells you what to change when you upgrade. The newest version is first. The full list of changes is in [CHANGELOG.md](https://github.com/faber-eng/xlsx-tools/blob/main/CHANGELOG.md).
 
+## Upgrade from 0.37
+
+**A duration is now a number of days, not a `Date`.** This applies to a cell with a format such as `[h]:mm`, `[mm]:ss` or `[h]:mm:ss`. 36 hours was the date 1900-01-01 12:00, and now it is `1.5`.
+
+```js
+const hours = row.values[2] * 24
+```
+
+- If your code uses `getTime()` or `getHours()` on such a cell, use the number.
+- If you set `dates: false` only to read durations, you can remove it. Then the real dates of the sheet are `Date` values again.
+- A time of day, such as a cell with `h:mm`, is still a `Date`.
+- CSV and JSON files get the number also. A conversion to `.xlsx` writes the number without the time format.
+
+**An option with a wrong name is now a `TypeError`.** Before, the library ignored it. An option of a different function is also a wrong name.
+
+If you pass one options object to more than one function, give each function only its own options:
+
+```js
+const shared = { dateTimeZone: 'utc' }
+await csvToXlsx('in.csv', 'out.xlsx', { ...shared, delimiter: ';' })
+await xlsxToCsv('out.xlsx', 'copy.csv', { ...shared, bom: false })
+```
+
+- `openWorkbook` and `workbook.rows()` have different options. The limits, `password` and `encoding` belong to `openWorkbook`. `dates`, `types`, `blankRows` and `formulas` belong to `rows()`.
+- An option with the value `undefined` is never an error.
+- In a chart, the error is a `ChartError` with the code `BAD_OPTION`.
+- `readRows`, `readObjects`, `workbook.rows()` and `workbook.objects()` give the error at the first read, as for the other bad options.
+- TypeScript finds most of these names when you compile. It does not find them in an object that you make first and pass later.
+
+**`<br>`, `<p>`, `<div>` and `<li>` in a cell of HTML input now start a new line.** The end tags `</p>`, `</div>` and `</li>` also end the line, when more text comes. The HTML reader does the same. A line feed next to a `<br>` in your HTML does not add a second line. To keep the text on one line, use a space in place of the tag.
+
+**Rows with line feeds are higher.** This includes a cell with a line feed in the HTML source. To keep one line in a cell, set `white-space: nowrap` on it. The option `maxRowHeight` limits the height of all rows, also of rows with long text. If a line feed in your HTML source is only for the layout of your code, remove it.
+
+**A date before 1904 in a SpreadsheetML file with the 1904 date system is now a `Date`.** Before, it was a negative number. If your code changes such a number into a date, remove that code. With `dates: false`, you still get the number.
+
 ## Upgrade from 0.28
 
 Three limits now have a default, so a very large file that worked before can stop with the code `LIMIT`:

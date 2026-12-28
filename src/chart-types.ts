@@ -1,3 +1,5 @@
+import { CHART_OPTIONS, OptionNames, SERIES_OPTIONS, unknownOption } from './option-names'
+
 export type ChartErrorCode = 'BAD_RANGE' | 'BAD_SHEET' | 'BAD_OPTION' | 'TOO_MANY_SERIES' | 'TOO_MANY_CHARTS'
 
 /** The error for a chart. `code` tells the cause. Any `ChartError` stops the export. */
@@ -137,6 +139,11 @@ function badOption(message: string): ChartError {
     return new ChartError('BAD_OPTION', message)
 }
 
+function assertChartNames(options: object, names: OptionNames, owner: string): void {
+    const problem = unknownOption(options, names, owner)
+    if (problem !== undefined) throw badOption(problem)
+}
+
 function parseReference(text: string, where: string): DataReference {
     if (text.length > MAX_REFERENCE_LENGTH) throw new ChartError('BAD_RANGE', `${where}: the range is too long`)
     const columnMatch = COLUMN_ONLY.exec(text)
@@ -240,6 +247,7 @@ export function parseChartCell(reference: unknown): { column: number, row: numbe
 /** Checks every option and turns the references into numbers. Nothing from the caller goes into the XML as it is. */
 export function resolveChart(options: AddChartOptions, keyColumn: (key: string) => number | undefined): ResolvedChart {
     if (typeof options !== 'object' || options === null) throw badOption('addChart needs an options object')
+    assertChartNames(options, CHART_OPTIONS, 'addChart')
     const type = choice(options.type, 'type', TYPES, 'column') as ChartType
     if (options.type === undefined) throw badOption(`type must be one of: ${TYPES.join(', ')}`)
     const grouping = choice(options.grouping, 'grouping', GROUPINGS, 'clustered') as ChartGrouping
@@ -253,6 +261,7 @@ export function resolveChart(options: AddChartOptions, keyColumn: (key: string) 
     for (let index = 0; index < series.length; index++) {
         const item = series[index]
         if (typeof item !== 'object' || item === null) throw badOption(`series ${index + 1} must be an object`)
+        assertChartNames(item, SERIES_OPTIONS, `series ${index + 1}`)
         resolved[index] = {
             values: resolveData(item.values, keyColumn, `series ${index + 1}`),
             name: text(item.name, `series ${index + 1} name`),

@@ -9,10 +9,17 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
-## 0.38.0 (unreleased)
+## 0.38.0 (2026-12-28)
 
 ### Changed
 
+- **A cell that shows an amount of time, such as 36 hours with the format `[h]:mm`, now gives the number of days.** Before, it gave a date in 1900. 36 hours is `1.5`, and hours are the value times 24. This is the value that Excel keeps. It applies to a number format with `[h]`, `[m]` or `[s]` and no year or day, in each file format. In an `.ods` file, the reader now reads the style of the cell to find this. See [UPGRADING.md](https://github.com/faber-eng/xlsx-tools/blob/main/UPGRADING.md).
+- **An option with a wrong name is now an error.** Before, the library ignored it. For example, `jsonToXlsx` with `outputPassword` wrote a file without a password. Now it throws a `TypeError` that names the option and lists the right ones. An old output file does not change. The check also covers the entries of `columns` and `objectColumns`, and the options of `addSheet`, `addImage`, `addChart`, `toArray` and the template functions. See [UPGRADING.md](https://github.com/faber-eng/xlsx-tools/blob/main/UPGRADING.md).
+- **`<br>`, `<p>`, `<div>` and `<li>` in a cell now start a new line, in each function that writes a table from HTML.** Before, `one<br>two` gave `onetwo`. See [UPGRADING.md](https://github.com/faber-eng/xlsx-tools/blob/main/UPGRADING.md).
+- **A read of an `.ods` file with too many styles now fails with the code `LIMIT`.** The limits are 131,072 cell styles and 65,536 number formats for each part of the file. The names of the styles also have a limit of 4,194,304 characters together. The reader needs the styles to find a duration. With `dates: false`, such a file opens as before.
+- **The HTML reader now ends a line at `</p>`, `</div>` and `</li>`.** Before, `<p>a</p>b` in a cell gave `ab`. Now it gives two lines, as in a browser.
+- **The row height now counts the lines of a text with line feeds.** Before, a row without fixed column widths had the height of one line, so Excel hid the other lines. This also changes rows that do not come from HTML. A line in such a text now has 1.375 times the font size, so Excel shows the last line completely.
+- **A date before 1904 in a SpreadsheetML file with the 1904 date system is now a date.** Before, 1902-05-05 gave the number -606. With `dates: false`, it still gives -606, the serial number of that system.
 - **A tag, a text or a comment with more than 1,048,576 characters in an XML part of a workbook always fails with the code `LIMIT`.** Before, it failed with `BAD_XML`, or the reader read it. This depended on where a block of the file ended. If your code looks for `BAD_XML` to find such a file, look for `LIMIT` also.
 - More than 65,490 different cell styles now cause a `WorkbookLimitError` with the code `LIMIT`. Before, this was a plain `Error`. The message is the same.
 - A value of a conditional format with the wrong type, for example a rich text, now gives an error that lists the allowed types.

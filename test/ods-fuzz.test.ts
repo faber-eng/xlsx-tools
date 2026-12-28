@@ -6,14 +6,15 @@ import { isDeepStrictEqual } from 'util'
 import { budgetOf } from '../src/limits'
 import { NamespaceScanner } from '../src/namespace-scanner'
 import { ODS_SPOOL } from '../src/ods-content'
-import { CONTENT_PART, ODS_NAMESPACES } from '../src/ods-index'
-import { decodeOdsText, findOdsContent, OdsContent, odsView, readOdsIndex } from '../src/ods-package'
+import { CONTENT_PART } from '../src/ods-index'
+import { ODS_NAMESPACES } from '../src/ods-spaces'
+import { decodeOdsText, findOdsContent, OdsContent, odsView, readOdsDurationStyles, readOdsIndex } from '../src/ods-package'
 import { OdsWorkbookReader } from '../src/ods-reader'
 import { OdsRowsHandler, yieldOdsRows } from '../src/ods-rows'
 import { ReadRow } from '../src/xlsx-reader'
 import { XlsxReadError } from '../src/xlsx-read-error'
 import { BufferByteSource, StreamRegistry, ZipArchive } from '../src/zip-reader'
-import { buildOds, odsContent, odsTable } from './support/build-ods'
+import { ODS_DECLARATIONS, buildOds, odsContent, odsTable } from './support/build-ods'
 
 const ITERATIONS = Number(process.env.ODS_FUZZ_ITERATIONS ?? 1200)
 const SEED = Number(process.env.ODS_FUZZ_SEED ?? 0x0d5f022)
@@ -51,7 +52,32 @@ const row = (cells: string, attributes = ''): string => `<table:table-row${attri
 const cell = (content: string, attributes = ''): string => `<table:table-cell${attributes}>${content}</table:table-cell>`
 const typed = (type: string, name: string, value: string, more = ''): string => cell('<text:p>shown</text:p>', ` office:value-type="${type}" office:${name}="${value}"${more}`)
 
-function seeds(): string[] {
+const NUMBER = `xmlns:number="${ODF}:datastyle:1.0"`
+const FORMATS = '<number:time-style style:name="D" number:truncate-on-overflow="false"><number:hours/></number:time-style><number:time-style style:name="T"><number:hours/>' +
+    '<style:map style:condition="value()&lt;1" style:apply-style-name="D"/></number:time-style><number:time-style style:name="H"><number:hours/></number:time-style>' +
+    '<number:date-style style:name="Y"><number:year/></number:date-style>'
+const cellStyle = (name: string, more: string): string => `<style:style style:name="${name}" style:family="table-cell" ${more}/>`
+const CELL_STYLES = cellStyle('d', 'style:data-style-name="D"') + cellStyle('t', 'style:data-style-name="T"') + cellStyle('n', 'style:data-style-name="H"') + cellStyle('p', 'style:parent-style-name="d"') +
+    cellStyle('c', 'style:parent-style-name="q"') + cellStyle('q', 'style:parent-style-name="c"')
+
+interface Seed {
+    content: string
+    styles?: string
+}
+
+function durationSeeds(): Seed[] {
+    const time = (attributes = ''): string => typed('time', 'time-value', 'PT36H', attributes)
+    const named = ['d', 't', 'n', 'p', 'c', 'x'].map(name => time(` table:style-name="${name}"`)).join('')
+    const columns = '<table:table-column table:default-cell-style-name="d" table:number-columns-repeated="2"/><table:table-column-group><table:table-column/><table:table-header-columns>' +
+        '<table:table-column table:default-cell-style-name="p" table:number-columns-repeated="16380"/></table:table-header-columns></table:table-column-group>'
+    const table = columns + row(time() + time() + time() + time(' table:number-columns-repeated="3"')) + row(time() + named, ' table:default-cell-style-name="n" table:number-rows-repeated="2"')
+    const inContent = odsContent(odsTable('A', table), FORMATS + CELL_STYLES).replace('<office:document-content ', `<office:document-content ${NUMBER} `)
+    const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${ODS_DECLARATIONS} ${NUMBER}><office:font-face-decls/><office:styles>${FORMATS}${CELL_STYLES}</office:styles>` +
+        '<office:automatic-styles/><office:master-styles/></office:document-styles>'
+    return [{ content: inContent }, { content: odsContent(odsTable('A', table)), styles }]
+}
+
+function seeds(): Seed[] {
     const values = row(typed('float', 'value', '1.5') + typed('date', 'date-value', '2026-12-25T10:30:00.5+01:00') + typed('time', 'time-value', 'PT36H15M1.25S') +
         typed('boolean', 'boolean-value', 'true') + typed('string', 'string-value', 'a &amp; &#x41; value') + typed('percentage', 'value', '0.5') +
         typed('float', 'value', '0', ' table:formula="of:=1/0"') + typed('string', 'string-value', '', ' calcext:value-type="error"'))
@@ -67,7 +93,7 @@ function seeds(): string[] {
         odsContent(odsTable('A', values + text) + odsTable('B', repeats, ' table:style-name="h"') + odsTable('é', ''), STYLES),
         odsContent(odsTable('G', groups) + other + '<table:table table:name="S"/>' + odsTable(`'file:///C:/x.ods'#S`, values) + odsTable('R', repeats)),
         odsContent(odsTable('A', values) + odsTable('B', text) + odsTable('C', repeats))
-    ]
+    ].map((content): Seed => ({ content })).concat(durationSeeds())
 }
 
 const INSERTIONS = [
@@ -77,10 +103,11 @@ const INSERTIONS = [
     '<!--', '-->', '<![CDATA[', ']]>', '<?x ', '?>', '<!DOCTYPE x [<!ENTITY a "b">]>', '&a;', '&#0;', '&#xD800;', '&#xD83D;&#xDE00;', '&amp', '&', '<', '>', '"', "'", '=', '/', ':', ' ', '\r\n', '\t', '\u0000', 'é',
     `<a xmlns:table="urn:x">`, ' xmlns:table="urn:x"', ` xmlns="${ODF}:table:1.0"`, ' xmlns=""', ' xmlns:text=""', '<a=">">', '</>', '<>', '<q:a/>', '<table:table-row-group>', '</table:table-row-group>'
 ]
+const STYLE_NAMES = ['d', 't', 'n', 'p', 'c', 'q', 'D', 'T', 'H', 'Y', 'x', '', 'Default']
 const REPEATS = ['0', '-1', '1', '2', '16384', '16385', '1048576', '1048577', '2147483647', '99999999999999999999', '1e9', ' 3 ', '+4', 'x', '']
 const TYPES = ['float', 'currency', 'percentage', 'date', 'time', 'boolean', 'string', 'error', 'void', '']
 const VALUES = ['', '0', '-0', '1e999', '1.', '.5', 'abc', '2026-02-30', '1899-12-30T08:00:00', '1899-01-01', '9999-12-31T24:00:00', '0000-01-01', '24:00:00', 'P1D', '-PT0S', 'PT999999999H', 'P9999999D', 'true', 'Err:502', '#REF!']
-const PREFIXES = ['table', 'text', 'office', 'style', 'calcext', 'draw', 'xml', 'q', '']
+const PREFIXES = ['table', 'text', 'office', 'style', 'calcext', 'draw', 'number', 'xml', 'q', '']
 const ENTITIES = ['&amp;', '&lt;', '&quot;', '&apos;', '&#65;', '&#x10FFFF;', '&#x110000;', '&#xFFFF;', '&nbsp;', '&#;', '&#x;', '&;']
 
 function replaceOne(text: string, pattern: RegExp, rng: Prng, make: (match: RegExpExecArray) => string): string {
@@ -107,11 +134,11 @@ function mutateTokens(text: string, rng: Prng): string {
 }
 
 function mutateText(text: string, rng: Prng): string {
-    switch (rng.below(11)) {
+    switch (rng.below(13)) {
         case 0: return replaceOne(text, /(repeated|text:c)="[^"]*"/g, rng, match => `${match[1]}="${rng.pick(REPEATS)}"`)
         case 1: return replaceOne(text, /<table:table-(row|cell)\b/g, rng, match => `${match[0]} table:number-${match[1] === 'row' ? 'rows' : 'columns'}-repeated="${rng.pick(REPEATS)}"`)
         case 2: return replaceOne(text, /xmlns:(\w+)="[^"]*"/g, rng, match => rng.below(2) === 0 ? '' : `xmlns:${match[1]}="urn:other"`)
-        case 3: return replaceOne(text, /(<\/?|\s)(table|text|office|style|calcext|t):/g, rng, match => {
+        case 3: return replaceOne(text, /(<\/?|\s)(table|text|office|style|calcext|number|t):/g, rng, match => {
             const prefix = rng.pick(PREFIXES)
             return prefix === '' ? match[1] : `${match[1]}${prefix}:`
         })
@@ -121,6 +148,8 @@ function mutateText(text: string, rng: Prng): string {
         case 7: return replaceOne(text, /["']/g, rng, () => rng.pick(['', '"', "'", '""', '>"']))
         case 8: return replaceOne(text, />/g, rng, () => rng.pick(['><!--', '>-->', '><!---->', '><!-- </table:table> -->', '/>']))
         case 9: return replaceOne(text, />/g, rng, () => rng.pick(['><![CDATA[', '>]]>', '><![CDATA[</table:table>]]>', '><![CDATA[x]]>']))
+        case 10: return replaceOne(text, /(style-name|style:name)="[^"]*"/g, rng, match => `${match[1]}="${rng.pick(STYLE_NAMES)}"`)
+        case 11: return replaceOne(text, /number:truncate-on-overflow="[^"]*"/g, rng, () => rng.pick(['', 'number:truncate-on-overflow="true"', 'number:truncate-on-overflow=""', 'truncate-on-overflow="false"']))
         default: return mutateTokens(text, rng)
     }
 }
@@ -136,12 +165,18 @@ function mutateZip(file: Buffer, rng: Prng): Buffer {
     return copy
 }
 
-function mutate(contents: readonly string[], rng: Prng): Buffer {
-    let text = rng.pick(contents)
-    if (rng.below(8) === 0) return mutateZip(buildOds('', { content: text, stored: rng.below(2) === 0 }), rng)
+function build(seed: Seed, stored = false): Buffer {
+    return buildOds('', { content: seed.content, stored, extraParts: seed.styles === undefined ? {} : { 'styles.xml': seed.styles } })
+}
+
+function mutate(contents: readonly Seed[], rng: Prng): Buffer {
+    const seed = rng.pick(contents)
+    if (rng.below(8) === 0) return mutateZip(build(seed, rng.below(2) === 0), rng)
+    const inStyles = seed.styles !== undefined && rng.below(2) === 0
+    let text = inStyles ? seed.styles as string : seed.content
     const count = 1 + rng.below(rng.below(4) === 0 ? 6 : 2)
     for (let index = 0; index < count; index++) text = mutateText(text, rng)
-    return buildOds('', { content: text })
+    return build(inStyles ? { content: seed.content, styles: text } : { content: text, styles: seed.styles })
 }
 
 interface SheetResult {
@@ -222,9 +257,9 @@ async function readWorkbook(file: Buffer, options: Options, useSpool: boolean): 
     return result
 }
 
-async function readSheetInBlocks(content: Buffer, index: OdsContent, sheet: number, options: Options, size: number): Promise<SheetResult> {
+async function readSheetInBlocks(content: Buffer, index: OdsContent, sheet: number, options: Options, size: number, durationStyles: ReadonlySet<string> | undefined): Promise<SheetResult> {
     const { start, end } = index.sheets[sheet]
-    const handler = new OdsRowsHandler(options)
+    const handler = new OdsRowsHandler({ ...options, durationStyles })
     const scanner = new NamespaceScanner(handler, CONTENT_PART, { namespaces: ODS_NAMESPACES, rawDecoder: decodeOdsText, baseOffset: start, scope: index.scope })
     handler.scanner = scanner
     const cells = budgetOf(MAX_CELLS, 'maxCells')
@@ -254,9 +289,12 @@ async function compareBlocks(file: Buffer, expected: Result, options: Options, s
     for await (const block of archive.chunks(entry, registry)) blocks.push(block)
     const content = Buffer.concat(blocks)
     const index = await readOdsIndex(archive, entry, registry)
+    if (options.dates && expected.sheets.some(sheet => sheet.message.includes('styles.xml'))) return
+    const durationStyles = options.dates ? await readOdsDurationStyles(archive, registry, index.styles).catch(() => null) : undefined
+    if (durationStyles === null) return
     for (let sheet = 0; sheet < expected.sheets.length; sheet++) {
         const whole = expected.sheets[sheet]
-        const split = await readSheetInBlocks(content, index, sheet, options, size)
+        const split = await readSheetInBlocks(content, index, sheet, options, size, durationStyles)
         const label = `sheet ${sheet} in blocks of ${size}: ${split.code} ${split.message}, rows(): ${whole.code} ${whole.message}`
         // A block gives its rows after its parse, so the block size decides if the cell budget or a later error comes first.
         if (whole.code !== split.code && (whole.message.includes('cell slots') || split.message.includes('cell slots'))) continue
@@ -302,7 +340,7 @@ function dump(iteration: number, file: Buffer): void {
 test(`mutated .ods files end in XlsxReadError or a clean read (${ITERATIONS} mutants, seed ${SEED})`, { timeout: 7200000 }, async () => {
     const contents = seeds()
     for (const content of contents) {
-        const clean = await readWorkbook(buildOds('', { content }), { dates: true, blankRows: false, dateTimeZone: 'utc' }, false)
+        const clean = await readWorkbook(build(content), { dates: true, blankRows: false, dateTimeZone: 'utc' }, false)
         assert.equal(clean.code, 'OK')
         for (const sheet of clean.sheets) assert.equal(sheet.code, 'OK', sheet.message)
     }

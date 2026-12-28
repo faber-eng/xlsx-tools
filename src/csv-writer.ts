@@ -102,7 +102,6 @@ class StreamingCsvWriter implements CsvWriter {
 
     end(): Promise<CsvWriteResult> {
         return this.guard(async () => {
-            this.assertOpen()
             this.closed = true
             this.send()
             await this.sink.flushed()
@@ -156,6 +155,7 @@ class StreamingCsvWriter implements CsvWriter {
     }
 
     private async runGuarded<T>(operation: () => Promise<T>): Promise<T> {
+        this.assertOpen()
         try {
             return await operation()
         } catch (error) {

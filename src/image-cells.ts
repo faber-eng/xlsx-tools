@@ -23,8 +23,9 @@ async function resolverSource(src: string, store: ImageStore, where: string): Pr
     }
     let source: ImageSource | null | undefined
     try {
-        source = await resolver(src)
+        source = await store.whileActive(resolver(src))
     } catch (error) {
+        store.assertActive()
         throw new ImageError('IMAGE_SOURCE', `${where}: resolveImage failed: ${(error as Error).message}`, error)
     }
     if (source === null || source === undefined) throw new ImageError('IMAGE_SOURCE', `${where}: resolveImage gave no image for the src`)

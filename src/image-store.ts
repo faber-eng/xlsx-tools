@@ -2,7 +2,9 @@ import { Cipher, createHash, Hash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { Readable } from 'stream'
 import { promisify } from 'util'
+import { removeFolder } from './file-output'
 import { ImageHeaderError, ImageHeaderParser, ImageInfo, ImageType } from './image-header'
 import { ImageError, ImageSource, ResolvedImageOptions } from './image-types'
 import { SpoolCipher } from './spool-cipher'
@@ -26,6 +28,13 @@ function decodeDataUri(uri: string, maxImageBytes: number, where: string): Uint8
         throw new ImageError('IMAGE_TOO_LARGE', `${where}: the data URI is longer than the limit of ${maxImageBytes} bytes (maxImageBytes)`)
     }
     return Buffer.from(uri.slice(head[0].length), 'base64')
+}
+
+async function stopSource(source: AsyncIterable<Uint8Array>, chunks: AsyncIterator<Uint8Array>): Promise<void> {
+    try {
+        if (source instanceof Readable) source.destroy()
+        await chunks.return?.()
+    } catch {}
 }
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<Uint8Array> {
@@ -57,6 +66,7 @@ export class ImageStore {
     private readonly htmlSources = new Map<string, number>()
     private htmlSourcesLength = 0
     private stopped = false
+    private endWait: (() => void) | undefined
 
     /** With `cipher`, the temporary file holds encrypted bytes. */
     constructor(readonly options: ResolvedImageOptions, private readonly checkEntries: (mediaCount: number) => void, readonly cipher?: SpoolCipher) {}
@@ -84,6 +94,16 @@ export class ImageStore {
     /** Stops all reads. A write that is waiting for a source fails at the next chunk, and nothing opens a file again. */
     cancel(): void {
         this.stopped = true
+        this.endWait?.()
+    }
+
+    /** Waits for code of the user. The wait also ends when the writer stops, because that code can wait for ever. */
+    whileActive<T>(wait: T | PromiseLike<T>): Promise<T> {
+        this.assertActive()
+        return new Promise<T>((resolve, reject) => {
+            this.endWait = () => reject(new Error('The writer is closed'))
+            Promise.resolve(wait).then(resolve, reject)
+        }).finally(() => { this.endWait = undefined })
     }
 
     assertActive(): void {
@@ -203,7 +223,7 @@ export class ImageStore {
             this.descriptor = undefined
         }
         if (this.directory !== undefined) {
-            fs.rmSync(this.directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
+            removeFolder(this.directory)
             this.directory = undefined
         }
     }
@@ -216,15 +236,25 @@ export class ImageStore {
             if (DATA_URI.test(source)) ingest.push(decodeDataUri(source, this.options.maxImageBytes, where))
             else await this.readFile(source, ingest, where)
         } else if (isAsyncIterable(source)) {
+            const chunks = source[Symbol.asyncIterator]()
+            let complete = false
             try {
-                for await (const chunk of source) {
-                    if (!(chunk instanceof Uint8Array)) throw new ImageError('IMAGE_SOURCE', `${where}: the image stream gave a value that is not bytes`)
-                    ingest.push(chunk)
+                for (;;) {
+                    const { done, value } = await this.whileActive(chunks.next())
+                    if (done) break
+                    if (!(value instanceof Uint8Array)) throw new ImageError('IMAGE_SOURCE', `${where}: the image stream gave a value that is not bytes`)
+                    ingest.push(value)
                 }
+                complete = true
             } catch (error) {
                 this.assertActive()
                 if (error instanceof ImageError) throw error
                 throw new ImageError('IMAGE_SOURCE', `${where}: the image stream failed: ${(error as Error).message}`, error)
+            } finally {
+                if (!complete) {
+                    const end = stopSource(source, chunks)
+                    if (!this.stopped) await end
+                }
             }
         } else {
             throw new ImageError('IMAGE_SOURCE', `${where}: the image source must be bytes, a file path, a data URI or a stream`)

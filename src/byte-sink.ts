@@ -16,6 +16,7 @@ export class WritableSink implements ByteSink {
     private needsDrain = false
     private failure: Error | undefined
     private closed = false
+    private endWait: ((reason: Error) => void) | undefined
 
     private readonly onError = (error: Error) => { this.failure = error }
     private readonly onClose = () => { this.closed = true }
@@ -57,6 +58,7 @@ export class WritableSink implements ByteSink {
         if (!this.waitsForDrain) return Promise.resolve()
         return new Promise((resolve, reject) => {
             const cleanUp = () => {
+                this.endWait = undefined
                 this.writable.off('drain', onDrain)
                 this.writable.off('error', onError)
                 this.writable.off('close', onClose)
@@ -64,6 +66,7 @@ export class WritableSink implements ByteSink {
             const onDrain = () => { cleanUp(); this.needsDrain = false; resolve() }
             const onError = (error: Error) => { cleanUp(); reject(error) }
             const onClose = () => { cleanUp(); reject(this.failure ?? new Error('The output closed before the export was complete')) }
+            this.endWait = reason => { cleanUp(); reject(reason) }
             this.writable.on('drain', onDrain)
             this.writable.on('error', onError)
             this.writable.on('close', onClose)
@@ -75,17 +78,25 @@ export class WritableSink implements ByteSink {
         return new Promise((resolve, reject) => {
             const stopWatching = finished(this.writable, error => {
                 stopWatching()
+                this.endWait = undefined
                 this.release()
                 if (error) reject(error)
                 else resolve()
             })
+            this.endWait = reason => { stopWatching(); this.endWait = undefined; reject(reason) }
             this.writable.end()
         })
     }
 
     abort(error?: Error): Promise<void> {
         if (this.closed || this.writable.destroyed) {
-            this.release()
+            if (this.closed) {
+                this.release()
+            } else {
+                // The stream can still send its error. An error event without a listener stops the process.
+                this.writable.once('close', () => this.release())
+            }
+            this.endWait?.(error ?? this.unusableReason ?? new Error('The export stopped before it was complete'))
             return Promise.resolve()
         }
         return new Promise(resolve => {

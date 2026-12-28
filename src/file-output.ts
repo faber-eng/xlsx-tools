@@ -36,11 +36,19 @@ function outputError(code: string | undefined, file: string, message: string, ca
     return error
 }
 
-/** The temporary file stays on the disk, because its removal failed. */
+/** The temporary file or folder stays on the disk, because its removal failed. */
 export class LeftoverFileError extends Error {
-    constructor(readonly file: string, cause: unknown) {
-        super(`The library could not remove the temporary file ${file}: ${(cause as Error).message}`, { cause })
+    constructor(readonly file: string, cause: unknown, kind: 'file' | 'folder' = 'file') {
+        super(`The library could not remove the temporary ${kind} ${file}: ${(cause as Error).message}`, { cause })
         this.name = 'LeftoverFileError'
+    }
+}
+
+export function removeFolder(folder: string): void {
+    try {
+        fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
+    } catch (error) {
+        throw new LeftoverFileError(folder, error, 'folder')
     }
 }
 

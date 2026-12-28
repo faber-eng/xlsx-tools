@@ -688,6 +688,7 @@ Options of `addImage` and `image`: see [addImage](#addimagesource-options-and-im
 - The writer never opens a file and never uses the network for an HTML `src`. Your `resolveImage` function can do it.
 - The writer ignores the MIME type of a `data:` URI. The bytes decide the type.
 - The writer calls `resolveImage` one time for each different `src` and remembers the result, also a skip. It remembers `maxImageFiles` values of `src` at most.
+- Do not await a method of the same writer in `resolveImage` or in a stream that you give as a picture. That call waits for the call that runs now, so both wait for ever. `abort()` ends the two calls.
 - Without `resolveImage`, the writer skips each `<img>` that is not a `data:` URI. The cell text stays. If the cell has no text, the `alt` text becomes the cell text.
 
 ```ts
@@ -1672,6 +1673,7 @@ The library makes a temporary file in the folder of the output. At the end it re
 - **Mode and owner (Linux and macOS).** The new file gets the mode, the group and the owner of the old file. Only root can keep the owner of a different user. When the group or the owner cannot stay, the writer makes the mode smaller, so nobody gets more access from the mode.
 - **Windows.** When another program has the old file open, the library tries for 2 seconds. Then `end()` fails, and the old file stays.
 - **Links.** A symbolic link stays, and the file behind it is new. The other name of a hard link keeps the old bytes.
+- **A stream that closes without an event.** The writer waits for `drain`, `error` or `close` of a slow output stream. A stream with `emitClose: false` that other code destroys without an error sends none of them. Call `abort()` to end the wait.
 - **Files that stay.** When somebody stops the process (`process.exit()`, Ctrl+C, a kill), a temporary file stays in the folder. Its name is `.xlsx-tools-<16 hex characters>.tmp`. The library does not remove old ones, because another process can own them. Call `abort()` in your handler for Ctrl+C. An export with a password can also leave a folder `xlsx-tools-encrypt-*` in `tempDir`. It holds encrypted bytes only, and its key is gone with the process.
 - **Programs that watch the folder.** They see the temporary file and then a rename. They do not see a file that grows.
 - **Power failure.** After a power failure, the old file can still be at the path, also when `end()` reported success. When there was no old file, the new file can be empty or incomplete.

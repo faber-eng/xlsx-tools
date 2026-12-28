@@ -307,6 +307,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private objectColumns: readonly ObjectColumn[] | undefined
     private dataWritten = false
     private closed = false
+    private ended = false
     private expectedRows: number | undefined
     private nextProgressRow = 100000
     private openKeys: SheetKeys = newSheetKeys()
@@ -498,16 +499,24 @@ class StreamingXlsxWriter implements XlsxWriter {
             this.layout.finish()
             this.closed = true
             const result = await this.writer.finish()
+            this.ended = true
             const sheetWord = result.sheets.length === 1 ? 'sheet' : 'sheets'
-            this.log(`Export complete: ${result.rows} rows in ${result.sheets.length} ${sheetWord}`)
+            this.logAfterResult(`Export complete: ${result.rows} rows in ${result.sheets.length} ${sheetWord}`)
             return result
         })
     }
 
     async abort(error?: Error): Promise<void> {
         this.closed = true
-        if (error) this.log(`Export stopped: ${error.message}`)
+        if (error && !this.ended) this.logAfterResult(`Export stopped: ${error.message}`)
         await this.writer.abort(error)
+    }
+
+    /** The result is already certain here, so an error of the logger changes nothing. */
+    private logAfterResult(message: string): void {
+        try {
+            this.log(message)
+        } catch {}
     }
 
     private async addRows(rows: RowInput[], budget = this.rowBudget): Promise<void> {
@@ -547,6 +556,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     }
 
     private async runGuarded<T>(operation: () => Promise<T>): Promise<T> {
+        if (this.closed) throw new Error('The writer is closed')
         try {
             return await operation()
         } catch (error) {

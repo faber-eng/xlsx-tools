@@ -101,8 +101,17 @@ test('24:00:00 is the start of the next day', () => {
     assert.equal(iso('2024-02-28T24:00:00'), '2024-02-29T00:00:00.000Z')
     assert.equal(iso('2024-02-28T24:00'), '2024-02-29T00:00:00.000Z')
     assert.equal(iso('2024-02-28T24:00:00.000'), '2024-02-29T00:00:00.000Z')
-    assert.equal(iso('9999-12-31T24:00:00'), '+010000-01-01T00:00:00.000Z')
     assert.equal(odsDate('9999-12-31T24:00:00', SERIALS), 2958466)
+})
+
+test('a date after 9999 stays text, and is a number with serial numbers', () => {
+    for (const text of ['9999-12-31T24:00:00', '9999-12-31T23:30:00-05:00', '9999-12-31T23:59:59.9996']) {
+        assert.equal(odsDate(text, DATES), text)
+        assert.equal(odsDate(text, { dates: true, dateTimeZone: 'local' }), text)
+        assert.equal(typeof odsDate(text, SERIALS), 'number')
+    }
+    assert.equal(iso('9999-12-31T23:59:59.999'), '9999-12-31T23:59:59.999Z')
+    assert.equal(iso('9999-12-31T23:59:59.9994'), '9999-12-31T23:59:59.999Z')
 })
 
 test('a date that does not exist stays text', () => {

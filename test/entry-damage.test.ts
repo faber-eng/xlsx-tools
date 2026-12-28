@@ -2,10 +2,10 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { openTemplate, readRows, XlsxReadError } from '../index'
 import { buildPackage, inline, MAIN_NS, rels, REL_NS } from './support/build-template'
+import { damage } from './support/damage-entry'
 
 const SHEET = 'xl/worksheets/sheet1.xml'
 const WORKSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'
-const CENTRAL_SIGNATURE = 0x02014b50
 
 function sheetXml(badRow: boolean, fillerRows: number): string {
     let rows = `<row r="1">${inline('A1', '{{m}}')}</row>`
@@ -23,28 +23,6 @@ function workbookPackage(sheet: string): Buffer {
             [SHEET]: sheet
         }
     })
-}
-
-/** Changes the CRC-32, or the declared size, of one entry in the central directory and in its local header. */
-function damage(zip: Buffer, name: string, change: { crc?: boolean, size?: number }): Buffer {
-    const result = Buffer.from(zip)
-    for (let offset = 0; offset + 46 <= result.length; offset++) {
-        if (result.readUInt32LE(offset) !== CENTRAL_SIGNATURE) continue
-        const nameLength = result.readUInt16LE(offset + 28)
-        if (result.toString('utf8', offset + 46, offset + 46 + nameLength) !== name) continue
-        const local = result.readUInt32LE(offset + 42)
-        if (change.crc === true) {
-            const crc = (result.readUInt32LE(offset + 16) ^ 0x5a5a5a5a) >>> 0
-            result.writeUInt32LE(crc, offset + 16)
-            result.writeUInt32LE(crc, local + 14)
-        }
-        if (change.size !== undefined) {
-            result.writeUInt32LE(change.size, offset + 24)
-            result.writeUInt32LE(change.size, local + 22)
-        }
-        return result
-    }
-    throw new Error(`no entry ${name}`)
 }
 
 async function readCode(source: Buffer, stopAfter?: number): Promise<string> {

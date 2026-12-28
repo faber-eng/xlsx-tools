@@ -1,5 +1,5 @@
 import { DateTimeZone, isoOffsetMinutes } from './cell-values'
-import { fromUtcParts, serialToDate } from './read-values'
+import { FIRST_TIME_AFTER_EXCEL, fromUtcParts, serialToDate } from './read-values'
 import { XlsxReadError } from './xlsx-read-error'
 import { columnName } from './xml'
 
@@ -112,6 +112,7 @@ function dateMilliseconds(text: string): number | undefined {
 export function odsDate(text: string, options: OdsDateOptions): Date | number | string {
     const time = dateMilliseconds(text)
     if (time === undefined) return text
+    if (options.dates && time >= FIRST_TIME_AFTER_EXCEL) return text
     if (options.dates) return fromUtcParts(new Date(time), options.dateTimeZone)
     const epochDay = Math.floor(time / MILLISECONDS_PER_DAY)
     const partOfDay = (time - epochDay * MILLISECONDS_PER_DAY) / MILLISECONDS_PER_DAY

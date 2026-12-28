@@ -3,7 +3,7 @@ import { DateTimeZone, isoOffsetMinutes } from './cell-values'
 const MILLISECONDS_PER_DAY = 86400000
 const SERIAL_OF_EPOCH_1900 = 25569
 const SERIAL_OF_EPOCH_1904 = 24107
-const MAX_SERIAL = 2958465.9999999
+export const FIRST_TIME_AFTER_EXCEL = Date.UTC(10000, 0, 1)
 const escapePattern = /_x([0-9A-Fa-f]{4})_/g
 const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
 const elapsedTimePattern = /^(h+|m+|s+)$/
@@ -102,10 +102,11 @@ export function serialToDate(serial: number, date1904: boolean, timeZone: DateTi
 
 /** As `serialToDate`, for a serial number from the text of a date. In the 1904 system, a date before 1904 has a negative serial number. */
 export function isoSerialToDate(serial: number, date1904: boolean, timeZone: DateTimeZone): Date | undefined {
-    if (serial > MAX_SERIAL) return undefined
     let days = serial - (date1904 ? SERIAL_OF_EPOCH_1904 : SERIAL_OF_EPOCH_1900)
     if (!date1904 && serial >= 1 && serial < 61) days += 1
-    return fromUtcParts(new Date(Math.round(days * MILLISECONDS_PER_DAY)), timeZone)
+    const time = Math.round(days * MILLISECONDS_PER_DAY)
+    if (time >= FIRST_TIME_AFTER_EXCEL) return undefined
+    return fromUtcParts(new Date(time), timeZone)
 }
 
 export function parseIsoDate(text: string, timeZone: DateTimeZone): Date | undefined {
@@ -119,7 +120,9 @@ export function parseIsoDate(text: string, timeZone: DateTimeZone): Date | undef
     const wallClock = new Date(0)
     wallClock.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
     if (wallClock.getUTCMonth() !== Number(month) - 1) return undefined
-    return fromUtcParts(new Date(wallClock.getTime() + clock - offsetMinutes * 60000), timeZone)
+    const time = wallClock.getTime() + clock - offsetMinutes * 60000
+    if (time >= FIRST_TIME_AFTER_EXCEL) return undefined
+    return fromUtcParts(new Date(time), timeZone)
 }
 
 const excelIsoPattern = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?$/

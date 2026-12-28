@@ -306,7 +306,6 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         const serial = excelSerialFromIsoText(text, conversion.date1904)
         if (serial === undefined) return text
         if (!conversion.dates || conversion.styles?.durations.has(this.cellStyle)) return serial
-        const date = isoSerialToDate(serial, conversion.date1904, conversion.dateTimeZone)
-        return date === undefined ? serial : date
+        return isoSerialToDate(serial, conversion.date1904, conversion.dateTimeZone) ?? text
     }
 }

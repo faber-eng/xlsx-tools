@@ -22,7 +22,8 @@ export function createRandom(seed: number): () => number {
 
 const formulaFixtures = path.join(__dirname, '..', 'fixtures', 'read', 'formulas')
 const READER_TIME_LIMIT_MS = 2000
-const READER_HEAP_GROWTH_LIMIT = 64 * 1024 * 1024
+const READER_HEAP_GROWTH_LIMIT = 64 * 1024 * 1024 / partCount
+const COLLECT_AT_HEAP_GROWTH = 16 * 1024 * 1024
 
 const typeValues = ['shared', 'array', 'dataTable', 'normal', '', 'x', 'SHARED', 'shared ']
 const indexValues = ['0', '1', '2', '3', '65535', '65536', '2147483647', '2147483648', '4294967296', '-1', '1e3', '', ' 1', '0x1', '99999999999999999999', '007']
@@ -228,6 +229,7 @@ export function formulaFuzzPart(part: number): void {
         const baseline = process.memoryUsage().heapUsed
         const random = createRandom(Number(process.env.FORMULA_FUZZ_SEED ?? 0xf0e4a1a5))
         let peak = 0
+        let kept = 0
         let slowest = 0
         let reads = 0
         for (let iteration = 0; iteration < iterations; iteration++) {
@@ -258,15 +260,18 @@ export function formulaFuzzPart(part: number): void {
                 fs.writeFileSync(path.join(process.env.FORMULA_FUZZ_DUMP, `mutant-${iteration}.bin`), bytes)
             }
             assert.ok(elapsed < READER_TIME_LIMIT_MS, `${label}: the read took ${elapsed} ms`)
-            if (reads % 200 === 0) collectGarbage()
+            let collected = reads % 200 === 0
+            if (collected) collectGarbage()
             let growth = process.memoryUsage().heapUsed - baseline
-            if (growth >= READER_HEAP_GROWTH_LIMIT / 4) {
+            if (growth >= COLLECT_AT_HEAP_GROWTH) {
                 collectGarbage()
+                collected = true
                 growth = process.memoryUsage().heapUsed - baseline
             }
             peak = Math.max(peak, growth)
+            if (collected) kept = Math.max(kept, growth)
             assert.ok(growth < READER_HEAP_GROWTH_LIMIT, `${label}: heap grew by ${Math.round(growth / 1048576)} MB`)
         }
-        if (process.env.FORMULA_FUZZ_REPORT) console.log(`formula fuzz part ${part}: ${reads} of ${iterations} mutants, slowest ${slowest} ms, peak heap growth ${(peak / 1048576).toFixed(1)} MB; outcomes ${JSON.stringify(Object.fromEntries(outcomes))}`)
+        if (process.env.FORMULA_FUZZ_REPORT) console.log(`formula fuzz part ${part}: ${reads} of ${iterations} mutants, slowest ${slowest} ms, peak heap growth ${(peak / 1048576).toFixed(1)} MB, after a collection ${(kept / 1048576).toFixed(1)} MB; outcomes ${JSON.stringify(Object.fromEntries(outcomes))}`)
     })
 }

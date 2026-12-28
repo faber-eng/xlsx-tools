@@ -488,10 +488,13 @@ class FillWriter implements TemplateWriter {
     private current = -1
     private readonly maxRows: number
     private readonly log: (message: string) => void
+    /** It listens from the start, because the stream can fail before the first write. */
+    private readonly streamSink: WritableSink | undefined
     private readonly values: Record<string, unknown>
     private queue: Promise<unknown> = Promise.resolve()
     private state: State = 'open'
     private started = false
+    private stopping: Promise<void> | undefined
     private run: SheetRun | undefined
     private openSheet = -1
     private sheetOut: EntryOutput | undefined
@@ -507,6 +510,7 @@ class FillWriter implements TemplateWriter {
         this.typing = { detectNumbers: options.detectNumbers, dateTimeZone: options.dateTimeZone }
         this.maxRows = Math.min(options.maxRows ?? EXCEL_MAX_ROWS, EXCEL_MAX_ROWS)
         this.log = options.logger ?? (() => {})
+        this.streamSink = typeof target === 'string' ? undefined : new WritableSink(target)
         this.htmlRichText = htmlRichText(options.richText, this.log)
         this.values = options.values ?? {}
         this.planPromise.then(plan => { this.knownPlan = plan }, () => {})
@@ -663,7 +667,7 @@ class FillWriter implements TemplateWriter {
             this.state = 'ended'
             this.template.release(this)
             const result = this.result()
-            this.log(`Template filled: ${result.rows} rows`)
+            this.logAfterResult(`Template filled: ${result.rows} rows`)
             return result
         })
     }
@@ -693,17 +697,31 @@ class FillWriter implements TemplateWriter {
         return { rows: first.rows, sheet: first.sheet, firstRow: first.firstRow, lastRow: first.lastRow, movedRows, areas }
     }
 
-    async abort(error?: Error): Promise<void> {
+    abort(error?: Error): Promise<void> {
+        if (this.stopping !== undefined) return this.stopping
+        const stopped = this.stop(error)
+        if (typeof this.target === 'string') this.stopping = stopped.catch(() => {})
+        return stopped
+    }
+
+    private async stop(error?: Error): Promise<void> {
         if (this.state !== 'open') return
         this.state = 'aborted'
         this.closeReason = error
-        if (error) this.log(`Fill stopped: ${error.message}`)
+        if (error) this.logAfterResult(`Fill stopped: ${error.message}`)
         this.registry.closed = true
         for (const stream of Array.from(this.registry.streams)) stream.destroy()
         this.template.release(this)
         if (this.startedOutput !== undefined) await this.startedOutput.abort(error)
-        else if (typeof this.target !== 'string') await new WritableSink(this.target).abort(error)
+        else await this.streamSink?.abort(error)
         if (this.run !== undefined) await this.run.close().catch(() => {})
+    }
+
+    /** The result is already certain here, so an error of the logger changes nothing. */
+    private logAfterResult(message: string): void {
+        try {
+            this.log(message)
+        } catch {}
     }
 
     private closedError(): Error {
@@ -754,7 +772,7 @@ class FillWriter implements TemplateWriter {
         this.plan = plan
         this.template.assertNotTemplateFile(this.target)
         const target = this.target
-        const sink = this.openSink(() => typeof target === 'string' ? openFileOutput(target) : new WritableSink(target))
+        const sink = this.openSink(() => typeof target === 'string' ? openFileOutput(target) : this.streamSink as WritableSink)
         this.startedOutput = new TemplateOutput(sink, this.options.backgroundCompression === true)
         this.styles = new StyleDeriver(plan)
         this.archive = plan.archive.withInflateBudget(plan.maxUncompressedBytes)

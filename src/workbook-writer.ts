@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { mentionLeftover } from './file-output'
+import { mentionLeftover, removeFolder } from './file-output'
 import { utf8Bytes, ZipWriter } from './zip-writer'
 import { ByteSink } from './byte-sink'
 import type { SpoolCipher } from './spool-cipher'
@@ -944,8 +944,13 @@ export class WorkbookStreamWriter {
     async finish(): Promise<WorkbookResult> {
         try {
             return await this.finishWorkbook()
-        } finally {
-            this.disposeImages()
+        } catch (error) {
+            try {
+                this.disposeImages()
+            } catch (cleanUpError) {
+                mentionLeftover(error, cleanUpError)
+            }
+            throw error
         }
     }
 
@@ -959,6 +964,7 @@ export class WorkbookStreamWriter {
         this.ending = true
         this.zip.end()
         this.throwZipFailure()
+        this.disposeImages()
 
         this.state = 'finished'
         this.closingOutput = true
@@ -1036,11 +1042,22 @@ export class WorkbookStreamWriter {
         if (this.state !== 'open') return
         this.state = 'aborted'
         this.images?.cancel()
-        this.disposeImages()
+        let leftover: unknown
+        try {
+            this.disposeImages()
+        } catch (cleanUpError) {
+            leftover = cleanUpError
+        }
         this.sheet = undefined
         this.zipFailure ??= error ?? new Error('The export was aborted')
         this.zip.terminate()
-        await this.sink.abort(error)
+        try {
+            await this.sink.abort(error)
+        } catch (outputError) {
+            mentionLeftover(outputError, leftover)
+            throw outputError
+        }
+        if (leftover !== undefined) throw leftover
     }
 
     private openSheet(): OpenSheet {
@@ -1089,12 +1106,19 @@ export class WorkbookStreamWriter {
 
     private disposeImages(): void {
         this.drawingsDisposed = true
-        this.sheet?.drawing?.close()
-        this.sheet?.comments?.close()
-        this.images?.dispose()
-        if (this.drawingFolder !== undefined) {
-            fs.rmSync(this.drawingFolder, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
-            this.drawingFolder = undefined
+        try {
+            this.sheet?.drawing?.close()
+            this.sheet?.comments?.close()
+        } catch {
+            // The folder of these files goes next, and an error there names it.
+        }
+        try {
+            this.images?.dispose()
+        } finally {
+            if (this.drawingFolder !== undefined) {
+                removeFolder(this.drawingFolder)
+                this.drawingFolder = undefined
+            }
         }
     }
 

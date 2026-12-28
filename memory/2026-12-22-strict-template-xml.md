@@ -18,7 +18,7 @@ Date: 2026-12-21. Version 0.28.7. The Go port v0.18.2 has the same rules.
 
 ## Damaged entries
 
-- A damaged zip entry gives `BAD_ZIP`, whatever else is wrong in its data. After a content error, the consumer reads the rest of the entry (`preferDamage` in `entry-damage.ts`). A `BAD_ZIP` from the rest replaces the content error.
+- A damaged zip entry gives `BAD_ZIP`, whatever else is wrong in its data. After a content error, the consumer reads the rest of the entry (`preferDamage` in `entry-damage.ts`). A `BAD_ZIP` from the rest replaces the content error. Since 2026-12-28, a `LIMIT` error does not read the rest: a limit is there to stop the work. A damaged file that goes past a limit then gives `LIMIT` or `BAD_ZIP`, and the block size can decide which one.
 - Any other end of the rest keeps the content error, also `LIMIT` from the declared size or the inflate budget.
 - A damaged entry that no consumer read gives no error.
 - When the caller stops (a break, `return()`, close), the rest is not read. The rest is also not read after errors that do not come from the content: `CLOSED`, `IO`, `BAD_ZIP`, `NOT_ZIP`, `ENCRYPTED`, and the template codes `MISSING_VALUE`, `AREA_ORDER` and `UNKNOWN_KEYS`.

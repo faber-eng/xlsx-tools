@@ -3,7 +3,7 @@ import { DateTimeZone, isoOffsetMinutes } from './cell-values'
 const MILLISECONDS_PER_DAY = 86400000
 const SERIAL_OF_EPOCH_1900 = 25569
 const SERIAL_OF_EPOCH_1904 = 24107
-const FIRST_TIME_AFTER_EXCEL = Date.UTC(10000, 0, 1)
+export const FIRST_TIME_AFTER_EXCEL = Date.UTC(10000, 0, 1)
 const escapePattern = /_x([0-9A-Fa-f]{4})_/g
 const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
 const elapsedTimePattern = /^(h+|m+|s+)$/

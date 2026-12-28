@@ -75,9 +75,11 @@ test('a text of a date after 9999 stays text', async () => {
     assert.deepEqual(await valuesOf(table([lastText, ...afterLast])), [last, ...afterLast])
 })
 
-test('SpreadsheetML and .ods: the last date comes back', async () => {
-    const xml = '<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="S"><Table><Row><Cell><Data ss:Type="DateTime">9999-12-31T23:59:59.999</Data></Cell></Row></Table></Worksheet></Workbook>'
-    assert.deepEqual(await valuesOf(Buffer.from(xml)), [last])
-    const row = '<table:table-row><table:table-cell office:value-type="date" office:date-value="9999-12-31T23:59:59.999"/></table:table-row>'
-    assert.deepEqual(await valuesOf(buildOds(odsTable('Data', row))), [last])
+test('SpreadsheetML and .ods: the last date comes back, and a later one stays text', async () => {
+    const texts = ['9999-12-31T23:59:59.999', ...afterLast]
+    const xmlRows = texts.map(text => `<Row><Cell><Data ss:Type="DateTime">${text}</Data></Cell></Row>`).join('')
+    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="S"><Table>${xmlRows}</Table></Worksheet></Workbook>`
+    assert.deepEqual(await valuesOf(Buffer.from(xml)), [last, ...afterLast])
+    const odsRows = texts.map(text => `<table:table-row><table:table-cell office:value-type="date" office:date-value="${text}"/></table:table-row>`).join('')
+    assert.deepEqual(await valuesOf(buildOds(odsTable('Data', odsRows))), [last, ...afterLast])
 })

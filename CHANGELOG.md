@@ -9,6 +9,21 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## Unreleased
+
+### Fixed
+
+- `abort()` on an output stream that was already destroyed could stop the process. The stream sent its error later, and nothing listened. The same could happen with a template writer when the stream failed before the first write.
+- `abort()` now ends a call that waits for `resolveImage`, for a picture stream, or for an output stream that closed without an event. Before, the call could wait for ever.
+- An error of the `logger` at the end of an export or during the cleanup changes nothing now. Before, `end()` could reject although the new file was in place, or a temporary file could stay.
+- When the writer cannot remove its temporary pictures, `end()` rejects before it replaces the old file. The output still gets the error, and the error names the folder.
+- `abort(error)` after a good `end()` no longer writes "Export stopped" to the `logger`.
+- When `abort()` runs already, a second `abort()` on an output path waits until the temporary file is gone. Before, it returned at once.
+
+### Changed
+
+- **`addRows([])` and `writeObjects([])` after `end()` now give an error.** Before, they did nothing. A write with rows always gave this error.
+
 ## 0.38.1 (2026-12-28)
 
 ### Fixed

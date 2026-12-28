@@ -61,9 +61,11 @@ const table = fc.array(cells, { minLength: 1, maxLength: 5 })
 const htmlText = table.map(rows => `<table>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('\r\n')}</table>`)
 const spreadsheetText = table.map(rows => `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="S"><Table>${rows.map(row => `<Row>${row.map(cell => `<Cell><Data ss:Type="String">${cell}</Data></Cell>`).join('')}</Row>`).join('')}</Table></Worksheet></Workbook>`)
 const tabText = table.map(rows => rows.map(row => ['a', ...row].join('\t')).join('\r\n'))
-const maybeCut = (source: fc.Arbitrary<string>): fc.Arbitrary<Buffer> => fc.tuple(source, fc.boolean(), fc.double({ min: 0, max: 1, noNaN: true })).map(([text, cut, share]) => {
+// fc.double gives mostly numbers near 0, so a share of it is almost always the start.
+const share = fc.integer({ min: 0, max: 1000 }).map(value => value / 1000)
+const maybeCut = (source: fc.Arbitrary<string>): fc.Arbitrary<Buffer> => fc.tuple(source, fc.boolean(), share).map(([text, cut, part]) => {
     const bytes = Buffer.from(text, 'utf8')
-    return cut ? bytes.subarray(0, Math.ceil(bytes.length * share)) : bytes
+    return cut ? bytes.subarray(0, Math.ceil(bytes.length * part)) : bytes
 })
 const blockSizes = fc.oneof(fc.constant([1]), fc.array(fc.integer({ min: 1, max: 40 }), { minLength: 1, maxLength: 5 }))
 
@@ -86,7 +88,7 @@ const fillers: [string, fc.Arbitrary<string>, string, (length: number) => string
 
 for (const [name, source, place, filler, fillerRows] of fillers) {
     test(`property: the end of a read block in a ${name} table does not change the rows or the error`, async () => {
-        const cuts = fc.array(fc.double({ min: 0, max: 1, noNaN: true }), { minLength: 4, maxLength: 4 })
+        const cuts = fc.array(share, { minLength: 4, maxLength: 4 })
         await fc.assert(fc.asyncProperty(maybeCut(source), cuts, fc.boolean(), async (bytes, shares, fromTable) => {
             fc.pre(bytes.includes(place))
             const at = bytes.indexOf(place) + place.length
@@ -100,8 +102,8 @@ for (const [name, source, place, filler, fillerRows] of fillers) {
             const readFrom = fromTable ? at - place.length : 0
             const before = readFrom + READ_BLOCK_BYTES - at
             const overhead = filler(before).length - before
-            for (const share of shares) {
-                const inTwoBlocks = await readFilled(before - overhead - Math.floor(share * (table.length + 1)))
+            for (const part of shares) {
+                const inTwoBlocks = await readFilled(before - overhead - Math.floor(part * (table.length + 1)))
                 assert.equal(inTwoBlocks.error, inOneBlock.error)
                 // The rows of a block come out together, so a block with an error gives none of its rows.
                 const count = inOneBlock.error === undefined ? Infinity : Math.min(inOneBlock.rows.length, inTwoBlocks.rows.length)

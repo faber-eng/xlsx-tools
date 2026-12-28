@@ -3,7 +3,7 @@ import * as assert from 'node:assert/strict'
 import * as fc from 'fast-check'
 import { PassThrough, Readable } from 'stream'
 import { createCsvWriter } from '../index'
-import { inBlocks, readAll, runs, written, xmlText } from './support/properties'
+import { inBlocks, readAll, ReadResult, runs, written, xmlText } from './support/properties'
 
 /** RFC 4180, written here so that the test does not use a parser of the library. */
 function parseCsv(text: string, delimiter: string, lineEnding: string): string[][] {
@@ -81,17 +81,32 @@ const READ_BLOCK_BYTES = 65536
 const fillers: [string, fc.Arbitrary<string>, string, (length: number) => string, number][] = [
     ['HTML', htmlText, '<table>', length => `<!--${'x'.repeat(length)}-->`, 0],
     ['SpreadsheetML', spreadsheetText, '<Table>', length => `<!--${'x'.repeat(length)}-->`, 0],
-    ['tab-separated', tabText, '', length => `a\t${'x'.repeat(length).replace(/x{30000}/g, '$&\t')}\r\n`, 1]
+    ['tab-separated', tabText, '', length => `a\t${`${'x'.repeat(30000)}\t`.repeat(Math.floor(length / 30000))}${'x'.repeat(length % 30000)}\r\n`, 1]
 ]
 
 for (const [name, source, place, filler, fillerRows] of fillers) {
     test(`property: the end of a read block in a ${name} table does not change the rows or the error`, async () => {
-        await fc.assert(fc.asyncProperty(maybeCut(source), fc.double({ min: 0, max: 1, noNaN: true }), async (bytes, share) => {
+        const cuts = fc.array(fc.double({ min: 0, max: 1, noNaN: true }), { minLength: 4, maxLength: 4 })
+        await fc.assert(fc.asyncProperty(maybeCut(source), cuts, fc.boolean(), async (bytes, shares, fromTable) => {
+            fc.pre(bytes.includes(place))
             const at = bytes.indexOf(place) + place.length
-            const filled = (length: number): Buffer => Buffer.concat([bytes.subarray(0, at), Buffer.from(filler(length)), bytes.subarray(at)])
-            const inOneBlock = await readAll(filled(1))
-            const inTwoBlocks = await readAll(filled(READ_BLOCK_BYTES - Math.floor(share * bytes.length)))
-            assert.deepEqual({ ...inTwoBlocks, rows: inTwoBlocks.rows.slice(fillerRows) }, { ...inOneBlock, rows: inOneBlock.rows.slice(fillerRows) })
+            const table = bytes.subarray(at)
+            const filled = (length: number): Buffer => Buffer.concat([bytes.subarray(0, at), Buffer.from(filler(length)), table])
+            const readFilled = async (length: number): Promise<ReadResult> => {
+                const { rows, error } = await readAll(filled(length))
+                return { rows: rows.slice(fillerRows), error: error?.replace(/\d+/g, 'n') }
+            }
+            const inOneBlock = await readFilled(1)
+            const readFrom = fromTable ? at - place.length : 0
+            const before = readFrom + READ_BLOCK_BYTES - at
+            const overhead = filler(before).length - before
+            for (const share of shares) {
+                const inTwoBlocks = await readFilled(before - overhead - Math.floor(share * (table.length + 1)))
+                assert.equal(inTwoBlocks.error, inOneBlock.error)
+                // The rows of a block come out together, so a block with an error gives none of its rows.
+                const count = inOneBlock.error === undefined ? Infinity : Math.min(inOneBlock.rows.length, inTwoBlocks.rows.length)
+                assert.deepEqual(inTwoBlocks.rows.slice(0, count), inOneBlock.rows.slice(0, count))
+            }
         }), runs(200))
     })
 }

@@ -99,10 +99,11 @@ export class ImageStore {
 
     /** Waits for code of the user. The wait also ends when the writer stops, because that code can wait for ever. */
     whileActive<T>(wait: T | PromiseLike<T>): Promise<T> {
-        this.assertActive()
         return new Promise<T>((resolve, reject) => {
             this.endWait = () => reject(new Error('The writer is closed'))
+            // The handlers come first. The code of the user can stop the writer and then fail, and that error must not stop the process.
             Promise.resolve(wait).then(resolve, reject)
+            if (this.stopped) this.endWait()
         }).finally(() => { this.endWait = undefined })
     }
 

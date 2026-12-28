@@ -22,7 +22,7 @@ Each version has these sections when they apply:
 
 ### Changed
 
-- **`addRows([])` and `writeObjects([])` after `end()` now give an error.** Before, they did nothing. A write with rows always gave this error.
+- **An empty write after `end()` or `abort()` now always gives an error.** Before, two calls did nothing: `writeObjects([])` of `createXlsxWriter` and `addRows([])` of `createCsvWriter`. The other empty writes and each write with rows gave this error before.
 
 ## 0.38.1 (2026-12-28)
 

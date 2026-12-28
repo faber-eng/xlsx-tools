@@ -700,7 +700,7 @@ class FillWriter implements TemplateWriter {
     abort(error?: Error): Promise<void> {
         if (this.stopping !== undefined) return this.stopping
         const stopped = this.stop(error)
-        if (typeof this.target === 'string') this.stopping = stopped
+        if (typeof this.target === 'string') this.stopping = stopped.catch(() => {})
         return stopped
     }
 

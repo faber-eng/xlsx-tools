@@ -9,12 +9,14 @@ import { createCsvWriter, createXlsxWriter, openTemplate, XlsxTemplate } from '.
 import { simpleTemplate } from './support/build-template'
 import { runs } from './support/properties'
 
-type Action = 'write' | 'empty' | 'end' | 'abort' | 'abort with an error' | 'pause' | 'destroy' | 'destroy with an error'
+type Action = 'write' | 'empty' | 'picture' | 'picture that stops' | 'picture that stops and waits' | 'end' | 'abort' | 'abort with an error' | 'pause' | 'destroy' | 'destroy with an error'
 type Kind = 'xlsx' | 'csv' | 'template'
 
 interface AnyWriter {
     write(): Promise<unknown>
     empty(): Promise<unknown>
+    /** Writes a picture. The callback for it can stop the writer first, and it always fails. */
+    picture(action: Action): Promise<unknown>
     end(): Promise<unknown>
     abort(error?: Error): Promise<void>
 }
@@ -31,19 +33,25 @@ const text = 'x'.repeat(2000)
 function openWriter(kind: Kind, output: string | Writable, template: XlsxTemplate): AnyWriter {
     if (kind === 'csv') {
         const writer = createCsvWriter(output)
-        return { write: () => writer.addRows(Array.from({ length: 60 }, () => [text])), empty: () => writer.addRows([]), end: () => writer.end(), abort: error => writer.abort(error) }
+        return { picture: () => writer.addRow([text]), write: () => writer.addRows(Array.from({ length: 60 }, () => [text])), empty: () => writer.addRows([]), end: () => writer.end(), abort: error => writer.abort(error) }
     }
     if (kind === 'template') {
         const writer = template.createWriter(output)
-        return { write: () => writer.writeObjects([{ item: 'a', qty: 1 }]), empty: () => writer.writeObjects([]), end: () => writer.end(), abort: error => writer.abort(error) }
+        return { picture: () => writer.writeObjects([{ item: 'a', qty: 1 }]), write: () => writer.writeObjects([{ item: 'a', qty: 1 }]), empty: () => writer.writeObjects([]), end: () => writer.end(), abort: error => writer.abort(error) }
     }
-    const writer = createXlsxWriter(output)
-    return { write: () => writer.writeObjects([{ item: text }]), empty: () => writer.writeObjects([]), end: () => writer.end(), abort: error => writer.abort(error) }
+    const writer = createXlsxWriter(output, {
+        resolveImage: async action => {
+            const stopped = action === 'picture' ? undefined : writer.abort(new Error('stop'))
+            if (action === 'picture that stops and waits') await stopped
+            throw new Error('from the callback')
+        }
+    })
+    return { picture: action => writer.writeChunk(`<table><tr><td><img src="${action}"></td></tr></table>`), write: () => writer.writeObjects([{ item: text }]), empty: () => writer.writeObjects([]), end: () => writer.end(), abort: error => writer.abort(error) }
 }
 
 const pause = (milliseconds: number): Promise<void> => new Promise(resolve => setTimeout(resolve, milliseconds))
-const actions = fc.array(fc.constantFrom<Action>('write', 'write', 'empty', 'end', 'abort', 'abort with an error', 'pause'), { minLength: 1, maxLength: 7 })
-const streamActions = fc.array(fc.constantFrom<Action>('write', 'write', 'empty', 'end', 'abort', 'abort with an error', 'pause', 'destroy', 'destroy with an error'), { minLength: 1, maxLength: 7 })
+const actions = fc.array(fc.constantFrom<Action>('write', 'write', 'empty', 'picture', 'picture that stops', 'picture that stops and waits', 'end', 'abort', 'abort with an error', 'pause'), { minLength: 1, maxLength: 7 })
+const streamActions = fc.array(fc.constantFrom<Action>('write', 'write', 'empty', 'picture', 'picture that stops', 'picture that stops and waits', 'end', 'abort', 'abort with an error', 'pause', 'destroy', 'destroy with an error'), { minLength: 1, maxLength: 7 })
 const kinds = fc.constantFrom<Kind>('xlsx', 'csv', 'template')
 
 /** Runs the actions, waits for each call or for none, and always stops the writer at the end. */
@@ -63,10 +71,10 @@ async function perform(writer: AnyWriter, list: readonly Action[], waits: boolea
         }
         const outcome: Outcome = { action, late: closed, result: 'waits' }
         outcomes.push(outcome)
-        const call = action === 'write' ? writer.write() : action === 'empty' ? writer.empty() : action === 'end' ? writer.end() : writer.abort(action === 'abort' ? undefined : new Error('stop'))
+        const call = action.startsWith('picture') ? writer.picture(action) : action === 'write' ? writer.write() : action === 'empty' ? writer.empty() : action === 'end' ? writer.end() : writer.abort(action === 'abort' ? undefined : new Error('stop'))
         const settled = call.then(() => {
             outcome.result = 'ok'
-            if (action !== 'write' && action !== 'empty') closed = true
+            if (action === 'end' || action.startsWith('abort')) closed = true
         }, () => {
             outcome.result = 'error'
             closed = true

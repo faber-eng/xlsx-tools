@@ -4,7 +4,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { PassThrough, Writable } from 'stream'
-import { createCsvWriter, createXlsxWriter, openTemplate, RowInput } from '../index'
+import { createCsvWriter, createXlsxWriter, openTemplate, RowInput, XlsxWriter } from '../index'
 import { LeftoverFileError } from '../src/file-output'
 import { ImageStore } from '../src/image-store'
 import { simpleTemplate } from './support/build-template'
@@ -171,6 +171,73 @@ test('abort ends a write that waits for a picture', async () => {
         assert.equal((await next).message, 'The writer is closed')
     }
     assert.equal(stream.destroyed, true)
+})
+
+test('a callback that stops the writer and then fails does not stop the process', async () => {
+    const image = '<table><tr><td><img src="a.png"></td></tr></table>'
+    const place = folder()
+    const unhandled: unknown[] = []
+    const listener = (error: unknown): void => { unhandled.push(error) }
+    process.on('unhandledRejection', listener)
+    try {
+        for (const waits of [false, true]) {
+            const stopThenFail = async (writer: XlsxWriter): Promise<never> => {
+                const stopped = writer.abort(new Error('stop'))
+                if (waits) await stopped
+                throw new Error('from the callback')
+            }
+            const resolver = createXlsxWriter(path.join(place, 'a.xlsx'), { resolveImage: () => stopThenFail(resolver) })
+            assert.equal((await errorOf(resolver.writeChunk(image))).message, 'The writer is closed')
+
+            const iterator = createXlsxWriter(path.join(place, 'b.xlsx'))
+            const source = { [Symbol.asyncIterator]: () => ({ next: () => stopThenFail(iterator) }) }
+            assert.equal((await errorOf(iterator.addImage(source, { cell: 'A1' }))).message, 'The writer is closed')
+
+            const generated = createXlsxWriter(path.join(place, 'c.xlsx'))
+            async function* bytes(): AsyncGenerator<Uint8Array> {
+                yield png.subarray(0, 20)
+                await stopThenFail(generated)
+            }
+            assert.equal((await errorOf(generated.addImage(bytes(), { cell: 'A1' }))).message, 'The writer is closed')
+        }
+        await pause(20)
+    } finally {
+        process.off('unhandledRejection', listener)
+    }
+    assert.deepEqual(unhandled, [])
+    assert.deepEqual(fs.readdirSync(place), [])
+})
+
+test('an abort after a failed call does not hide the error of the call', async () => {
+    const place = folder()
+    const dispose = ImageStore.prototype.dispose
+    ImageStore.prototype.dispose = function (this: ImageStore): void {
+        dispose.call(this)
+        throw new LeftoverFileError('pictures', new Error('busy'))
+    }
+    try {
+        const writer = createXlsxWriter(path.join(place, 'a.xlsx'), { onImageError: 'error' })
+        await writer.addImage(png, { cell: 'A1' })
+        const failed = await errorOf((async () => {
+            try {
+                await writer.addImage(Buffer.from('not a picture'), { cell: 'B2' })
+            } catch (error) {
+                await writer.abort(error as Error)
+                throw error
+            }
+        })())
+        assert.notEqual(failed.name, 'LeftoverFileError')
+        assert.match(failed.message, /could not remove the temporary file pictures: busy/)
+
+        const first = createXlsxWriter(path.join(place, 'b.xlsx'))
+        await first.addImage(png, { cell: 'A1' })
+        const stopped = errorOf(first.abort())
+        await first.abort()
+        assert.equal((await stopped).name, 'LeftoverFileError')
+    } finally {
+        ImageStore.prototype.dispose = dispose
+    }
+    assert.deepEqual(fs.readdirSync(place), [])
 })
 
 test('an error of the logger does not stop the cleanup and does not change the result', async () => {

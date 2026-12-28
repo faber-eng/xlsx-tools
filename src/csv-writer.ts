@@ -115,7 +115,7 @@ class StreamingCsvWriter implements CsvWriter {
     abort(error?: Error): Promise<void> {
         if (this.stopping !== undefined) return this.stopping
         const stopped = this.stop(error)
-        if (this.sink.isPath) this.stopping = stopped
+        if (this.sink.isPath) this.stopping = stopped.catch(() => {})
         return stopped
     }
 

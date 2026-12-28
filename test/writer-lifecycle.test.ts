@@ -99,6 +99,43 @@ test('abort ends a write that waits on a stream that closed without an event', a
     assert.equal((await next).message, 'The writer is closed')
 })
 
+test('a second abort waits until the temporary file is gone', async () => {
+    const template = await openTemplate(await simpleTemplate())
+    const place = folder()
+    const xlsx = createXlsxWriter(path.join(place, 'a'))
+    const csv = createCsvWriter(path.join(place, 'b'))
+    const fill = template.createWriter(path.join(place, 'c'))
+    await xlsx.writeRows([row])
+    await csv.addRow(['a'])
+    await fill.writeObjects([{ item: 'a', qty: 1 }])
+    assert.equal(fs.readdirSync(place).length, 3)
+    for (const writer of [xlsx, csv, fill]) {
+        const before = fs.readdirSync(place).length
+        const first = writer.abort(new Error('stop'))
+        await writer.abort()
+        assert.equal(fs.readdirSync(place).length, before - 1)
+        await first
+    }
+    await template.close()
+})
+
+test('a stream that waits for abort in its own destroy does not wait for ever', async () => {
+    const template = await openTemplate(await simpleTemplate())
+    for (const make of [createXlsxWriter, createCsvWriter, (output: Writable) => template.createWriter(output)]) {
+        let destroyed = false
+        const output: Writable = new Writable({
+            write(_chunk, _encoding, done) { done() },
+            destroy(error, done) { void writer.abort().then(() => { destroyed = true; done(error) }) }
+        })
+        const writer = make(output)
+        let timer: NodeJS.Timeout | undefined
+        await Promise.race([writer.abort(new Error('stop')), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('abort waits for ever')), 3000) })])
+        clearTimeout(timer)
+        assert.equal(destroyed, true)
+    }
+    await template.close()
+})
+
 test('abort ends a write that waits for a picture', async () => {
     const image = '<table><tr><td><img src="a.png"></td></tr></table>'
     const never = new Promise<never>(() => {})

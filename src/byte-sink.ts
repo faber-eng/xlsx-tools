@@ -10,6 +10,11 @@ export interface ByteSink {
     settled?(): Promise<void>
     /** Only on a sink that encrypts. The other temporary files of the same export use it. */
     readonly spoolCipher?: SpoolCipher
+    /**
+     * Only on a sink for a file path. A second `abort` of the writer then waits for the first one, so the temporary file is gone after each of them.
+     * For a stream it must not wait: the stream of the user can wait for `abort` in its own `_destroy`, and the first one waits for the stream.
+     */
+    readonly isPath?: boolean
 }
 
 export class WritableSink implements ByteSink {

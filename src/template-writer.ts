@@ -494,6 +494,7 @@ class FillWriter implements TemplateWriter {
     private queue: Promise<unknown> = Promise.resolve()
     private state: State = 'open'
     private started = false
+    private stopping: Promise<void> | undefined
     private run: SheetRun | undefined
     private openSheet = -1
     private sheetOut: EntryOutput | undefined
@@ -696,7 +697,14 @@ class FillWriter implements TemplateWriter {
         return { rows: first.rows, sheet: first.sheet, firstRow: first.firstRow, lastRow: first.lastRow, movedRows, areas }
     }
 
-    async abort(error?: Error): Promise<void> {
+    abort(error?: Error): Promise<void> {
+        if (this.stopping !== undefined) return this.stopping
+        const stopped = this.stop(error)
+        if (typeof this.target === 'string') this.stopping = stopped
+        return stopped
+    }
+
+    private async stop(error?: Error): Promise<void> {
         if (this.state !== 'open') return
         this.state = 'aborted'
         this.closeReason = error

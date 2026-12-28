@@ -8,3 +8,4 @@ A model of the writers (TLA+) showed these faults before it ran. `test/writer-li
 - **An error of the logger after the result is certain changes nothing.** This is the end of a good export and the cleanup. An error of the logger during a write still stops the export.
 - **The writer removes the pictures before it replaces the old file.** So an error of `end()` always means that the old file is there.
 - **A failed removal does not stop the cleanup.** The output still gets its error, and the error names the folder.
+- **A second `abort()` waits for the first one only when the output is a path.** Then the temporary file is gone after each `await abort()`. For a stream it returns at once, because the stream can wait for `abort()` in its own `_destroy`.

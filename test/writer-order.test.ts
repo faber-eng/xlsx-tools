@@ -89,23 +89,24 @@ function checkCalls(outcomes: readonly Outcome[]): void {
 }
 
 test('property: calls in any order end, keep the old file after a stop, and leave no temporary file', async () => {
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-order-'))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-order-'))
     const template = await openTemplate(await simpleTemplate())
     let number = 0
     try {
         await fc.assert(fc.asyncProperty(kinds, actions, fc.boolean(), async (kind, list, waits) => {
-            const name = `${++number}.out`
-            const file = path.join(folder, name)
+            const folder = path.join(root, `${++number}`)
+            fs.mkdirSync(folder)
+            const file = path.join(folder, 'a.out')
             fs.writeFileSync(file, 'old')
             const outcomes = await perform(openWriter(kind, file, template), list, waits)
             checkCalls(outcomes)
             const complete = outcomes.some(({ action, result }) => action === 'end' && result === 'ok')
             assert.equal(fs.readFileSync(file, 'utf8') !== 'old', complete, complete ? 'the end was good and the old file stays' : 'the file changed without a good end')
-            assert.deepEqual(fs.readdirSync(folder), [name])
-            fs.unlinkSync(file)
+            assert.deepEqual(fs.readdirSync(folder), ['a.out'])
         }), runs(120))
     } finally {
         await template.close()
+        fs.rmSync(root, { recursive: true, force: true })
     }
 })
 

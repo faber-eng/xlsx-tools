@@ -252,6 +252,7 @@ export interface FileOutputOptions {
  * The state changes to `committed` directly before the rename. An abort before that wins. An abort after that waits for the result and does not change it.
  */
 class ReplacingFileSink implements ByteSink {
+    readonly isPath = true
     private state: 'open' | 'committed' | 'aborted' = 'open'
     private failure: Error | undefined
     private queue: Uint8Array[] = []

@@ -77,6 +77,7 @@ class StreamingCsvWriter implements CsvWriter {
     private bytes = 0
     private closed = false
     private finished = false
+    private stopping: Promise<void> | undefined
 
     constructor(
         private readonly sink: ByteSink,
@@ -111,7 +112,14 @@ class StreamingCsvWriter implements CsvWriter {
         })
     }
 
-    async abort(error?: Error): Promise<void> {
+    abort(error?: Error): Promise<void> {
+        if (this.stopping !== undefined) return this.stopping
+        const stopped = this.stop(error)
+        if (this.sink.isPath) this.stopping = stopped
+        return stopped
+    }
+
+    private async stop(error?: Error): Promise<void> {
         if (this.finished) return
         this.closed = true
         this.finished = true

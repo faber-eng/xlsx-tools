@@ -308,6 +308,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private dataWritten = false
     private closed = false
     private ended = false
+    private stopping: Promise<void> | undefined
     private expectedRows: number | undefined
     private nextProgressRow = 100000
     private openKeys: SheetKeys = newSheetKeys()
@@ -319,7 +320,7 @@ class StreamingXlsxWriter implements XlsxWriter {
     private readonly htmlRichText: HtmlRichText | undefined
     private badCommentSizeReported = false
 
-    constructor(sink: ByteSink, private readonly options: KeptOptions, private readonly maxRows: number, budget: Budget | undefined) {
+    constructor(private readonly sink: ByteSink, private readonly options: KeptOptions, private readonly maxRows: number, budget: Budget | undefined) {
         this.htmlBudget = budget
         if (budget?.name === 'maxCells') this.rowBudget = budget
         this.writer = new WorkbookStreamWriter(sink, { ...options, maxRows, backgroundDeflate: options.backgroundCompression === true })
@@ -506,7 +507,14 @@ class StreamingXlsxWriter implements XlsxWriter {
         })
     }
 
-    async abort(error?: Error): Promise<void> {
+    abort(error?: Error): Promise<void> {
+        if (this.stopping !== undefined) return this.stopping
+        const stopped = this.stop(error)
+        if (this.sink.isPath) this.stopping = stopped
+        return stopped
+    }
+
+    private async stop(error?: Error): Promise<void> {
         this.closed = true
         if (error && !this.ended) this.logAfterResult(`Export stopped: ${error.message}`)
         await this.writer.abort(error)

@@ -62,6 +62,10 @@ export class EncryptingSink implements ByteSink {
         this.derivation = this.derive(password)
     }
 
+    get isPath(): boolean | undefined {
+        return this.output.isPath
+    }
+
     write(chunk: Uint8Array): void {
         this.throwFailure()
         if (this.closing !== undefined) throw new Error('The output file is closed')

@@ -6,12 +6,17 @@ const path = require('path')
 const directory = path.join(__dirname, 'text')
 fs.mkdirSync(directory, { recursive: true })
 
+// A template literal always has LF, also when this script has CRLF. Excel on Windows writes CRLF.
+function windowsLines(text) {
+    return text.replace(/\n/g, '\r\n')
+}
+
 function write(name, content) {
-    fs.writeFileSync(path.join(directory, name), content)
+    fs.writeFileSync(path.join(directory, name), typeof content === 'string' ? windowsLines(content) : content)
 }
 
 function latin1(text) {
-    return Buffer.from(text, 'latin1')
+    return Buffer.from(windowsLines(text), 'latin1')
 }
 
 write('bank-statement-1252.xls', Buffer.concat([

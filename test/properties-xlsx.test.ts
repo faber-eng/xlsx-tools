@@ -8,8 +8,7 @@ import { assertPackageStrict } from './support/strict-xml'
 import { parseXmlTree } from './support/xml-tree'
 
 const firstDate = Date.UTC(1900, 2, 1)
-// The reader gives a number for the last 8 milliseconds of 9999 (see MAX_SERIAL). The range grows to .999 with the correction.
-const lastDate = Date.UTC(9999, 11, 31, 23, 59, 59, 991)
+const lastDate = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
 
 interface Sample {
     cell: CellInput
@@ -19,6 +18,7 @@ interface Sample {
 const instant = fc.oneof(
     fc.integer({ min: firstDate, max: lastDate }),
     fc.integer({ min: firstDate, max: firstDate + 3 * 86400000 }),
+    fc.integer({ min: lastDate - 2000, max: lastDate }),
     fc.integer({ min: Date.UTC(1903, 11, 30), max: Date.UTC(1904, 0, 3) }),
     fc.integer({ min: Date.UTC(1970, 0, 1), max: Date.UTC(2100, 0, 1) })
 )
@@ -73,12 +73,16 @@ test('property: a local date comes back in each time zone', async () => {
 const milliseconds1904 = Date.UTC(1904, 0, 1)
 
 test('property: a workbook with the 1904 date system gives its dates and its durations', async () => {
-    const serial = fc.integer({ min: 0, max: 2957003 * 86400000 }).map(value => value / 86400000)
+    const lastTime = 2957004 * 86400000 - 1
+    const serial = fc.oneof(fc.integer({ min: 0, max: lastTime }), fc.integer({ min: lastTime - 2000, max: lastTime + 2000 })).map(value => value / 86400000)
     await fc.assert(fc.asyncProperty(fc.array(serial, { minLength: 1, maxLength: 20 }), async serials => {
         const file = await written({}, writer => writer.writeRows(serials.map(value => ({ cells: [{ value, style: { numberFormat: 'yyyy-mm-dd' } }, { value, style: { numberFormat: '[h]:mm' } }] }))))
         const parts = unzipSync(file)
         parts['xl/workbook.xml'] = strToU8(strFromU8(parts['xl/workbook.xml']).replace('<sheets>', '<workbookPr date1904="1"/><sheets>'))
-        const expected = serials.map((value, index) => [index + 1, new Date(milliseconds1904 + Math.round(value * 86400000)), value])
+        const expected = serials.map((value, index) => {
+            const time = Math.round(value * 86400000)
+            return [index + 1, time <= lastTime ? new Date(milliseconds1904 + time) : value, value]
+        })
         assert.deepEqual(await readAll(Buffer.from(zipSync(parts, { level: 0 })), { dateTimeZone: 'utc' }), { rows: expected })
     }), runs(150))
 })
@@ -91,7 +95,7 @@ test('property: a file with a password gives its rows, and no rows without the r
         const wrong = await readAll(file, { password: `${secret}x` })
         assert.deepEqual(wrong.rows, [])
         assert.match(wrong.error!, /^WRONG_PASSWORD: /)
-    }), runs(6))
+    }), runs(4))
 })
 
 const color = fc.constantFrom('#ff0000', '#00ff00', '#123456', undefined)

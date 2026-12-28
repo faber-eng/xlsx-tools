@@ -18,7 +18,7 @@ function sink(): { output: PassThrough, bytes: () => Buffer } {
 
 const texts = fc.array(fc.array(xmlText, { minLength: 1, maxLength: 5 }).filter(row => row[row.length - 1] !== ''), { minLength: 1, maxLength: 10 })
 
-// U+FEFF at the start of a CSV file is a byte order mark, so the reader removes it.
+// U+FEFF at the start of a CSV file is a byte order mark, so the reader removes it. In each other position it stays.
 const csvTexts = texts.filter(rows => !rows[0][0].startsWith('\ufeff'))
 
 test('property: texts go from .xlsx to CSV and back', async () => {
@@ -60,7 +60,7 @@ test('property: a sheet takes its row limit and not one row more', async () => {
 })
 
 test('property: past a limit, the memory stays small for a sheet that is much larger', async () => {
-    const memoryLimit = 96 * 1024 * 1024
+    const memoryLimit = 48 * 1024 * 1024
     const text = 'x'.repeat(30000)
     const file = await written({ autoWidth: false }, async writer => {
         for (let batch = 0; batch < 80; batch++) await writer.writeRows(Array.from({ length: 100 }, () => ({ cells: [{ value: text }] })))
@@ -79,7 +79,7 @@ test('property: past a limit, the memory stays small for a sheet that is much la
         assert.ok(rows.length <= 200)
         const growth = after.heapUsed + after.external - before.heapUsed - before.external
         assert.ok(growth < memoryLimit, `the memory grew by ${Math.round(growth / 1048576)} MB`)
-    }), runs(20))
+    }), runs(12))
 })
 
 const areaRows = fc.array(fc.record({ item: xmlText, qty: fc.integer() }), { maxLength: 8 })

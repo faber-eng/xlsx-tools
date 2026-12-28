@@ -76,7 +76,8 @@ for (const [name, source] of [['HTML', htmlText], ['SpreadsheetML', spreadsheetT
     })
 }
 
-const htmlCells = cells.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`)
+const spans = fc.array(fc.tuple(cellText, fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 2 })), { minLength: 1, maxLength: 4 })
+const htmlCells = spans.map(row => `<tr>${row.map(([cell, rowspan, colspan]) => `<td rowspan="${rowspan}" colspan="${colspan}">${cell}</td>`).join('')}</tr>`)
 
 test('property: the HTML rows for the writer can be split at any row', async () => {
     await fc.assert(fc.asyncProperty(fc.array(htmlCells, { minLength: 1, maxLength: 8 }), fc.array(fc.integer({ min: 1, max: 4 }), { minLength: 1, maxLength: 4 }), async (rows, sizes) => {

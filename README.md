@@ -2069,11 +2069,13 @@ Exit codes: 0 done, 1 conversion error, 2 usage error. The command prints the me
 
 Every error has a `code`. Match on `error.code`, not on the message. The command line prints the code in brackets. See [Command line options](#command-line-options).
 
+A read can give some rows before an error. The number of these rows can be different for each file, and it can change in a later version. After an error, do not use the rows that you already have.
+
 | Class | Code | Cause | What to do |
 |---|---|---|---|
 | **Read** (`XlsxReadError`) | | | |
 | | `NOT_ZIP` | The file is not a workbook. The message names the formats that the reader opens. | Check the file. |
-| | `BAD_ZIP` | The CRC-32 of a part that the reader reads to the end does not match. If your loop stops early, the reader does not check the rest of the part. | Get the file again. |
+| | `BAD_ZIP` | The CRC-32 of a part that the reader reads to the end does not match. If your loop stops early, or if the read stops with `LIMIT`, the reader does not check the rest of the part. | Get the file again. |
 | | `BAD_ZIP` | An encrypted `.xlsx` file is damaged, or a program changed it after the encryption. | Get the file again. |
 | | `BAD_ZIP` | `openTemplate` finds a zip entry name that is not valid UTF-8. The normal reader does not refuse it. | Save the file again in Excel. |
 | | `BAD_XLS` | A damaged compound file or a damaged BIFF record. A chain loop, a sector outside the file, and a size that the file cannot hold cause `BAD_XLS` or `LIMIT`. A record that is too long or cut short causes `BAD_XLS`. A damaged `.xls` file never causes a hang or a crash. | Get the file again. |

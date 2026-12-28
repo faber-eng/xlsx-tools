@@ -46,3 +46,4 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [One inflate limit and dropdown lists from a formula](memory/2026-12-14-inflate-budget-list-formula.md) — `maxUncompressedBytes` counts real bytes for all entries, default no limit. `listFormula` keeps the formula as it is.
 - [Sheet type and real-file tests](memory/2026-12-17-sheet-type-and-real-file-tests.md) — `sheets` items have a `type`. The reader reads the first worksheet by default. Results of the test with 850 real files.
 - [Sheet protection](memory/2026-12-25-sheet-protection.md) — `protection` stops an accident and is not security. The writer keeps the last password hash. No new check for each cell of a plain sheet.
+- [Property tests](memory/2026-12-28-property-tests.md) — Random inputs with a fixed seed. Put a fault in the code to prove that a property can fail. The end of a read block must be inside the table.

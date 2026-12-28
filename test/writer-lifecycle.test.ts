@@ -99,6 +99,25 @@ test('abort ends a write that waits on a stream that closed without an event', a
     assert.equal((await next).message, 'The writer is closed')
 })
 
+test('abort ends an end call that waits on a stream that closed without an event', async () => {
+    const template = await openTemplate(await simpleTemplate())
+    for (const make of [createXlsxWriter, createCsvWriter, (output: Writable) => template.createWriter(output)]) {
+        for (const highWaterMark of [1, 1 << 20]) {
+            const output = new Writable({ emitClose: false, highWaterMark, write() {} })
+            const writer = make(output)
+            let settled = false
+            const waiting = errorOf(writer.end().finally(() => { settled = true }))
+            await pause(50)
+            output.destroy()
+            await pause(20)
+            assert.equal(settled, false)
+            await writer.abort(new Error('stop'))
+            assert.equal((await waiting).message, 'stop')
+        }
+    }
+    await template.close()
+})
+
 test('a second abort waits until the temporary file is gone', async () => {
     const template = await openTemplate(await simpleTemplate())
     const place = folder()

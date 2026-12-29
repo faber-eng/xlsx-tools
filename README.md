@@ -1791,7 +1791,9 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 
 - A cell with `value: undefined` or without `value` is empty, as with `null`.
 - A plain object, an array, a `bigint` and an object of a class become text, as in [`writeObjects`](#write-objects).
-- These are a `TypeError`: a cell that is not an object, such as `'Name'` in place of `{ value: 'Name' }`, a cell without `value` that has a field with a wrong name, and a row without `cells`. Also a function, a symbol, `link()` or `image()` as the value. For a link or a picture, use the fields `link` and `image`.
+- A cell that is not an object is a `TypeError`. Write `{ value: 'Name' }` and not `'Name'`.
+- A row without `cells` is a `TypeError`. A cell without `value` that has a field with a wrong name is also a `TypeError`.
+- A function, a symbol, `link()` or `image()` as the value is a `TypeError`. For a link or a picture, use the fields `link` and `image`.
 
 #### `html` and `escapeHtml(value)`
 

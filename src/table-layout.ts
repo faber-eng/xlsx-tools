@@ -264,7 +264,7 @@ export class TableLayout {
         }
         let left = count
         while (left > 0 && this.hasOpenRowspans) {
-            this.addRow({ cells: [] }, budget)
+            this.addSkippedRow(budget)
             left--
             const wait = pace()
             if (wait !== undefined) await wait
@@ -272,10 +272,17 @@ export class TableLayout {
         this.addRow({ ...row, skipRows: left }, budget)
     }
 
+    /** A skipped row is no body row, so a header row after it keeps the column formats. */
+    private addSkippedRow(budget: Budget | undefined): void {
+        const bodyRowWritten = this.bodyRowWritten
+        this.addRow({ cells: [] }, budget)
+        this.bodyRowWritten = bodyRowWritten
+    }
+
     private skipRows(count: number, budget: Budget | undefined): void {
         let left = count
         while (left > 0 && this.hasOpenRowspans) {
-            this.addRow({ cells: [] }, budget)
+            this.addSkippedRow(budget)
             left--
         }
         if (left === 0) return

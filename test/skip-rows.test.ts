@@ -67,3 +67,33 @@ test('the skipped rows after a rowspan count toward the row limit', async () => 
     assert.deepEqual(await rowNumbers(rows(98), 100), [[1, ['a']], [100, ['b']]])
     await assert.rejects(rowNumbers(rows(99), 100), SheetRowLimitError)
 })
+
+test('a header row after skipRows keeps the types and formats of the columns', async () => {
+    for (const rowspan of [1, 3]) {
+        for (const skipRows of [0, 1, 2, 5]) {
+            const header: CellInput = { value: 'Day', type: 'date', rowspan, style: { numberFormat: 'yyyy/mm/dd' } }
+            const data = '2026-01-02'
+            const rows: RowInput[] = [
+                { header: true, cells: [header, { value: 'Group' }] },
+                { header: true, skipRows, cells: rowspan > skipRows + 1 ? [{ value: 'Name' }] : [{ value: '' }, { value: 'Name' }] },
+                { cells: rowspan > skipRows + 2 ? [{ value: 'x' }] : [{ value: data }, { value: 'x' }] },
+                { cells: [{ value: data }, { value: 'y' }] }
+            ]
+            const file = await written({}, writer => writer.writeRows(rows))
+            const found = await readRows(file).toArray()
+            const last = found[found.length - 1]
+            assert.ok(last.values[0] instanceof Date, `rowspan ${rowspan}, skipRows ${skipRows}: ${String(last.values[0])}`)
+        }
+    }
+})
+
+test('a header row after an empty row of the user starts new column formats', async () => {
+    const file = await written({}, writer => writer.writeRows([
+        { header: true, cells: [{ value: 'Day', type: 'date', rowspan: 3 }, { value: 'Group' }] },
+        { cells: [] },
+        { header: true, cells: [{ value: 'Name' }] },
+        { cells: [{ value: '2026-01-02' }, { value: 'x' }] }
+    ]))
+    const found = await readRows(file).toArray()
+    assert.equal(found[found.length - 1].values[0], '2026-01-02')
+})

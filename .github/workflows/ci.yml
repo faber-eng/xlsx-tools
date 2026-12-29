@@ -32,7 +32,13 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Test suite
+        if: matrix.os != 'windows-latest' || matrix.node != '22'
         run: npm test
+        timeout-minutes: 30
+      - name: Test suite without the parts of the job formula-fuzz
+        if: matrix.os == 'windows-latest' && matrix.node == '22'
+        shell: bash
+        run: node -r ts-node/register --test $(find test -name '*.test.ts' ! -name 'formula-fuzz-[1-4].test.ts')
         timeout-minutes: 30
       - run: npm run examples:check
       - name: Run each example and read its file back
@@ -44,6 +50,23 @@ jobs:
       - name: CLI smoke test
         run: node scripts/ci/cli-smoke.js
         timeout-minutes: 5
+
+  formula-fuzz:
+    name: Formula fuzz, Node 22 on windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: The four parts of the formula fuzz test
+        shell: bash
+        run: node -r ts-node/register --test test/formula-fuzz-[1-4].test.ts
+        timeout-minutes: 30
 
   bun:
     name: Bun on ${{ matrix.os }}

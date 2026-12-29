@@ -12,6 +12,7 @@ import { columnName } from './xml'
 export const XLS_MAX_COLUMNS = 256
 export const XLS_MAX_ROWS = 65536
 export const XLS_MAX_PENDING_ROWS = 1024
+const FLUSHED: CellValue[] = []
 
 const BOF_WORKSHEET = 0x0010
 const NO_PENDING = -1
@@ -34,6 +35,7 @@ export class XlsSheetRows implements BiffRecordHandler {
     private readonly windowRows: number[] = []
     private readonly windowValues: CellValue[][] = []
     private readonly windowChars: number[] = []
+    private windowStart = 0
     private windowTotalChars = 0
     private lastEmitted = -1
     private lastQueued = 0
@@ -271,9 +273,9 @@ export class XlsSheetRows implements BiffRecordHandler {
 
     private locate(row: number): number {
         const rows = this.windowRows
-        let low = 0
+        let low = this.windowStart
         let high = rows.length - 1
-        if (high >= 0 && rows[high] === row) return high
+        if (high >= low && rows[high] === row) return high
         while (low <= high) {
             const middle = (low + high) >> 1
             const candidate = rows[middle]
@@ -296,7 +298,7 @@ export class XlsSheetRows implements BiffRecordHandler {
         if (row <= this.lastEmitted) throw this.orderError(row)
         let index = this.locate(row)
         if (index < 0) {
-            if (this.windowRows.length >= XLS_MAX_PENDING_ROWS) {
+            if (this.windowRows.length - this.windowStart >= XLS_MAX_PENDING_ROWS) {
                 this.flushLowest()
                 if (row <= this.lastEmitted) throw this.orderError(row)
                 index = this.locate(row)
@@ -326,22 +328,35 @@ export class XlsSheetRows implements BiffRecordHandler {
         if (delta === 0) return
         this.windowChars[index] += delta
         this.windowTotalChars += delta
-        while (this.windowTotalChars > MAX_ROW_TEXT_CHARS && this.windowRows.length > 1) this.flushLowest()
+        while (this.windowTotalChars > MAX_ROW_TEXT_CHARS && this.windowRows.length - this.windowStart > 1) this.flushLowest()
     }
 
     private flushLowest(): void {
-        const row = this.windowRows.shift() as number
-        const values = this.windowValues.shift() as CellValue[]
-        this.windowTotalChars -= this.windowChars.shift() as number
+        const first = this.windowStart
+        const row = this.windowRows[first]
+        const values = this.windowValues[first]
+        this.windowTotalChars -= this.windowChars[first]
+        this.windowValues[first] = FLUSHED
+        this.windowStart = first + 1
+        // One shift() for each row can move the whole array each time, so the flushed rows go away together.
+        if (this.windowStart === XLS_MAX_PENDING_ROWS) this.dropFlushed()
         this.emitRow(row, values)
+    }
+
+    private dropFlushed(): void {
+        this.windowRows.splice(0, this.windowStart)
+        this.windowValues.splice(0, this.windowStart)
+        this.windowChars.splice(0, this.windowStart)
+        this.windowStart = 0
     }
 
     private flushAll(): void {
         const count = this.windowRows.length
-        for (let index = 0; index < count; index++) this.emitRow(this.windowRows[index], this.windowValues[index])
+        for (let index = this.windowStart; index < count; index++) this.emitRow(this.windowRows[index], this.windowValues[index])
         this.windowRows.length = 0
         this.windowValues.length = 0
         this.windowChars.length = 0
+        this.windowStart = 0
         this.windowTotalChars = 0
     }
 

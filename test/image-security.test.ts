@@ -361,7 +361,8 @@ test('a named pipe is read in blocks and stops at maxImageBytes', { skip: proces
         await writer.addSheet('S')
         await assert.rejects(writer.addImage(pipeName, { cell: 'A1' }), (error: unknown) => error instanceof ImageError && error.code === 'IMAGE_TOO_LARGE')
         writer.abort()
-        await pause(300)
+        const latest = Date.now() + 30000
+        while (!/sent \d+\s/.test(output) && Date.now() < latest) await pause(10)
     } finally {
         child.kill()
     }

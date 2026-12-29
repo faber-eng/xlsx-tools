@@ -612,11 +612,13 @@ test('a password of 255 units and one of 1 unit open the file', async () => {
 
 test('the password is in no error, log, output or temporary file', async () => {
     const seen: string[] = []
+    const encrypted: Buffer[] = []
     const tempDir = newFolder()
     const output = new CollectingWritable()
     const writer = createXlsxWriter(output, { password: PASSWORD, tempDir, logger: message => seen.push(message), maxRows: 1500 })
     await writeNumbers(writer, 1000)
-    for (const file of filesUnder(tempDir)) seen.push(file.toString('latin1'), file.toString('utf16le'))
+    encrypted.push(...filesUnder(tempDir))
+    assert.ok(encrypted.length > 0)
     try {
         await writeNumbers(writer, 1000)
         assert.fail('the row limit did not stop the export')
@@ -627,15 +629,18 @@ test('the password is in no error, log, output or temporary file', async () => {
     const second = createXlsxWriter(success, { password: PASSWORD, logger: message => seen.push(message) })
     await writeNumbers(second, 1000)
     seen.push(inspect(await second.end()))
-    seen.push(success.bytes.toString('latin1'), success.bytes.toString('utf8'), success.bytes.toString('utf16le'), inspect(second, { depth: 3 }))
+    encrypted.push(success.bytes)
+    seen.push(inspect(second, { depth: 3 }))
     const template = await openTemplate(await simpleTemplate())
     const filler = template.createWriter(new CollectingWritable(), { password: PASSWORD })
     seen.push(inspect(filler, { showHidden: true, depth: 8 }))
     await filler.abort()
     await template.close()
-    for (const text of seen) {
-        assert.ok(!text.includes('Zq9'))
-        assert.ok(!text.includes(Buffer.from('Zq9', 'utf16le').toString('latin1')))
+    for (const text of seen) assert.ok(!text.includes('Zq9 u'), text)
+    // Encrypted bytes are random, so three letters can occur in them by chance. Ten cannot.
+    for (const bytes of encrypted) {
+        assert.ok(!bytes.includes(Buffer.from('Zq9 unique', 'utf8')))
+        assert.ok(!bytes.includes(Buffer.from('Zq9 unique', 'utf16le')))
     }
 })
 

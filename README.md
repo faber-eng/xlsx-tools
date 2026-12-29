@@ -629,7 +629,7 @@ await writer.writeObjects(
 | `list` | A dropdown list. |
 
 - Without `columns`, the columns are the keys of the first object, in order.
-- A value can be a string, a number, a boolean, a `Date`, `null` or `undefined`. A plain object or an array becomes JSON text. Other values become text with `String(value)`.
+- A value can be a string, a number, a boolean, a `Date`, `null` or `undefined`. A plain object or an array becomes JSON text. A `bigint` and an object of a class become text with `String(value)`. A function or a symbol is a `TypeError`.
 - Use `formula(text, result?)` for a formula and `link(url, text?)` for a link. Import both from `@faber-eng/xlsx-tools`.
 - A plain object such as `{ formula: 'SUM(A1:A9)' }` does not make a formula. It becomes JSON text. Thus data from your users cannot put a formula into the file.
 - After `addSheet`, the next `writeObjects` writes a new header.
@@ -1788,6 +1788,10 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 | `listFormula` | In a header cell: a formula for the items of the dropdown list, for example `'Units'!$A$2:$A$9`. The writer keeps it as it is. |
 | `listLastRow` | In a header cell with `list` or `listFormula`: the last row of the dropdown range. It has 1,048,576 at most. |
 | `image` | `{ source, width, height, alt }`. A picture over the cell. The cell keeps its value. |
+
+- A cell with `value: undefined` or without `value` is empty, as with `null`.
+- A plain object, an array, a `bigint` and an object of a class become text, as in [`writeObjects`](#write-objects).
+- These are a `TypeError`: a cell that is not an object, such as `'Name'` in place of `{ value: 'Name' }`, a cell without `value` that has a field with a wrong name, and a row without `cells`. Also a function, a symbol, `link()` or `image()` as the value. For a link or a picture, use the fields `link` and `image`.
 
 #### `html` and `escapeHtml(value)`
 

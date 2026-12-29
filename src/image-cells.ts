@@ -79,7 +79,7 @@ async function resolveCell(input: CellInput, image: CellImage, store: ImageStore
     if (media === undefined) {
         const note = input.value instanceof CommentValue ? input.value.note : undefined
         const value = input.value instanceof CommentValue ? input.value.value : input.value
-        if ((value === null || value === '') && image.alt) copy.value = note === undefined ? image.alt : new CommentValue(image.alt, note)
+        if ((value === null || value === undefined || value === '') && image.alt) copy.value = note === undefined ? image.alt : new CommentValue(image.alt, note)
         return copy
     }
     const size = requestedSize(store.widthOf(media), store.heightOf(media), width, height)
@@ -91,7 +91,7 @@ export async function resolveRowImages(row: RowInput, store: ImageStore, rowNumb
     let cells: CellInput[] | undefined
     for (let index = 0; index < row.cells.length; index++) {
         const input = row.cells[index]
-        const image = input.image
+        const image = input?.image
         if (image === undefined) continue
         if (cells === undefined) cells = row.cells.slice()
         cells[index] = await resolveCell(input, image, store, `Image in row ${rowNumber}, cell ${index + 1}`)
@@ -102,7 +102,7 @@ export async function resolveRowImages(row: RowInput, store: ImageStore, rowNumb
 export function rowHasImage(row: RowInput): boolean {
     const cells = row.cells
     for (let index = 0; index < cells.length; index++) {
-        if (cells[index].image !== undefined) return true
+        if (cells[index]?.image !== undefined) return true
     }
     return false
 }

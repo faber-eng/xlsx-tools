@@ -28,6 +28,7 @@ import { openOutput } from './open-output'
 import { TEMPLATE_WRITER_OPTIONS, assertOptions } from './option-names'
 import { checkOutputPassword, checkPassword } from './password-rules'
 import { XlsxSource } from './xlsx-reader'
+import { assertCellWithoutValue, assertRow } from './cell-input'
 import { objectCell } from './xlsx-writer'
 import { XlsxReadError } from './xlsx-read-error'
 import { XlsxTemplate as PublicTemplate } from './xlsx-template'
@@ -376,6 +377,8 @@ class AreaFill {
     }
 
     private prepare(row: RowInput): RowInput {
+        const rowIndex = this.layout.rowCount
+        assertRow(row, rowIndex + 1)
         if (row.header === true) {
             throw new TemplateError('UNSUPPORTED_FEATURE', 'A template has no header rows to write. The header is in the template. Remove the header row or th cells.')
         }
@@ -383,6 +386,7 @@ class AreaFill {
         let copy: CellInput[] | undefined
         for (let index = 0; index < cells.length; index++) {
             const cell = cells[index]
+            if (cell?.value === undefined) assertCellWithoutValue(cell, rowIndex, index)
             if (cell.image !== undefined || cell.value instanceof ImageValue) throw new TemplateError('UNSUPPORTED_FEATURE', 'Pictures in the rows of a template are not supported yet.')
             if (cell.value instanceof CommentValue) throw new TemplateError('UNSUPPORTED_FEATURE', 'Comments in the rows of a template are not supported yet.')
             const empty = cell.value === null || cell.value === undefined || cell.value === '' || (cell.value instanceof RichTextValue && cell.value.text === '')
@@ -881,6 +885,7 @@ class FillWriter implements TemplateWriter {
         const value = Object.prototype.hasOwnProperty.call(this.values, key) ? this.values[key] : undefined
         let captured: GridCell = { value: null }
         const layout = new TableLayout({ writeRow(cells) { captured = cells[0] }, skipRows() {}, addMerge() {} }, this.typing)
+        if (typeof value === 'function' || typeof value === 'symbol') throw new TypeError(`The value of the key "${key}" is a ${typeof value}. Use a text, a number, a boolean, a Date or null.`)
         if (value instanceof CommentValue) throw new TemplateError('UNSUPPORTED_FEATURE', 'Comments in the cells of a template are not supported yet.')
         const input: CellInput = value === null || value === undefined ? { value: null } : objectCell(value, { key })
         if (value instanceof ImageValue || input.image !== undefined) throw new TemplateError('UNSUPPORTED_FEATURE', 'Pictures in the cells of a template are not supported yet.')

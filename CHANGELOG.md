@@ -9,6 +9,22 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.39.0 (2026-12-30)
+
+### Fixed
+
+- A raw cell with `value: undefined` or without `value` is now empty, as with `null`. Before, the file got the text "undefined", also as the result of a formula and as the text of a link. With the type `number`, `date` or `boolean`, the writer stopped with an error that was not clear.
+- A `bigint` or an object in a raw cell with the type `number`, `date` or `boolean` no longer stops the export with "text.trim is not a function".
+- `writeObjects` writes an empty cell for an object whose `toJSON` gives `undefined`. Before, it wrote "undefined". An object without a prototype becomes JSON text and no longer stops the export.
+
+### Changed
+
+- **A raw cell that is not an object is now a `TypeError`.** Before, `writeRows([{ cells: ['Name', 5] }])` wrote "undefined" and lost the values. Use `{ value: 'Name' }`. A cell without `value` that has a field with a wrong name, such as `{ name: 'A' }`, and a row without `cells` are also a `TypeError`. The error names the row and the column.
+- **A plain object or an array as the value of a raw cell is now JSON text**, as in `writeObjects`. Before, it was "[object Object]" or "1,2". To keep the old text, use `String(value)`.
+- **A function, a symbol, `link()` or `image()` as the value of a raw cell is now a `TypeError`.** Before, the file got a useless text. For a link or a picture, use the fields `link` and `image` of the cell. `writeObjects` also refuses a function or a symbol.
+
+These rules apply to `writeRows` and `writeHeader`, and to `writeRows` of a template writer. There, a missing value keeps the cell of the template, as before.
+
 ## 0.38.2 (2026-12-29)
 
 ### Fixed

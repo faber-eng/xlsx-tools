@@ -11,7 +11,7 @@ await writer.writeRows([{ cells: [{ value: 'Name' }, { value: 5 }] }])
 ```
 
 - A cell must be an object with `value`. `'Name'`, `5` or `null` in place of a cell is a `TypeError`. Before, the text "undefined" was in the file, or the export stopped.
-- `{ value: undefined }` and `{}` are empty cells. If your code replaces `undefined` with `null`, you can remove that code.
+- `{ value: undefined }` and `{}` are empty cells in JavaScript. The TypeScript types did not change. They still ask for a value, so keep `value: row.name ?? null` there.
 - A field with a wrong name, such as `{ name: 'A' }`, is a `TypeError` when the cell has no `value`.
 - A plain object or an array as the value is JSON text, as in `writeObjects`. For a different text, make it yourself: `{ value: list.join(',') }`.
 - `link()` and `image()` are for `writeObjects`. In a raw cell, use the fields `link` and `image`.

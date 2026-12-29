@@ -1789,8 +1789,8 @@ These options work in `createXlsxWriter` for the first sheet, and in `addSheet` 
 | `listLastRow` | In a header cell with `list` or `listFormula`: the last row of the dropdown range. It has 1,048,576 at most. |
 | `image` | `{ source, width, height, alt }`. A picture over the cell. The cell keeps its value. |
 
-- A cell with `value: undefined` or without `value` is empty, as with `null`.
-- A plain object, an array, a `bigint` and an object of a class become text, as in [`writeObjects`](#write-objects).
+- A cell with `value: undefined` or without `value` is empty, as with `null`. TypeScript still asks for a value, so write `value: row.name ?? null` there.
+- A plain object, an array, a `bigint` and an object of a class become text, as in [`writeObjects`](#write-objects). In TypeScript, these values are type errors. Use a text there.
 - A cell that is not an object is a `TypeError`. Write `{ value: 'Name' }` and not `'Name'`.
 - A row without `cells` is a `TypeError`. A cell without `value` that has a field with a wrong name is also a `TypeError`.
 - A function, a symbol, `link()` or `image()` as the value is a `TypeError`. For a link or a picture, use the fields `link` and `image`.

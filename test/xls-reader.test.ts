@@ -317,6 +317,17 @@ test('the sort window keeps exactly the last 1,024 rows', async () => {
     await assert.rejects(rowsOf(xls([...records, cell.number(1976, 1, 7)])), /has a cell in row 1977 after row 1977\./)
 })
 
+test('the sort window starts again after a row block', async () => {
+    const records: Buffer[] = []
+    for (let row = 0; row < 1500; row++) records.push(cell.number(row, 0, row))
+    records.push(cell.dbcell())
+    for (let row = 1500; row < 3000; row++) records.push(cell.number(row, 0, row))
+    const rows = await rowsOf(xls([...records, cell.number(1976, 1, 7)]))
+    assert.equal(rows.length, 3000)
+    for (let row = 0; row < rows.length; row++) assert.deepEqual(rows[row], { number: row + 1, values: row === 1976 ? [row, 7] : [row] })
+    await assert.rejects(rowsOf(xls([...records, cell.number(1975, 1, 7)])), /has a cell in row 1976 after row 1976\./)
+})
+
 test('long texts make the sort window smaller, and short rows fill it again', async () => {
     const records: Buffer[] = []
     const columns = 40

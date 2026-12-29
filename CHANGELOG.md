@@ -21,6 +21,7 @@ Each version has these sections when they apply:
 
 - **A raw cell that is not an object is now a `TypeError`.** Before, `writeRows([{ cells: ['Name', 5] }])` wrote "undefined" and lost the values. Use `{ value: 'Name' }`. A cell without `value` that has a field with a wrong name, such as `{ name: 'A' }`, and a row without `cells` are also a `TypeError`. The error names the row and the column.
 - **A plain object or an array as the value of a raw cell is now JSON text**, as in `writeObjects`. Before, it was "[object Object]" or "1,2". To keep the old text, use `String(value)`.
+- With `detectNumbers`, an object of a class in a raw header cell stays text, as a string there. Before, a text such as "1.5" became a number.
 - **A function, a symbol, `link()` or `image()` as the value of a raw cell is now a `TypeError`.** Before, the file got a useless text. For a link or a picture, use the fields `link` and `image` of the cell. `writeObjects` also refuses a function or a symbol.
 
 These rules apply to `writeRows` and `writeHeader`, and to `writeRows` of a template writer. There, a missing value keeps the cell of the template, as before.

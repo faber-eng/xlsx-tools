@@ -77,6 +77,16 @@ function numberRows(count: number): Buffer[] {
     return records
 }
 
+/** The sort window drops its closed rows only after 1,024 of them, so a sheet with some hundred rows does not reach that code. */
+function movingWindow(count: number): Buffer[] {
+    const records: Buffer[] = []
+    for (let row = 0; row < count; row++) {
+        records.push(cell.number(row, 0, row))
+        if (row % 100 === 99) records.push(cell.label(row - Math.min(row, 1000), 1, 'late'))
+    }
+    return records
+}
+
 function buildSeeds(): Seed[] {
     const seeds: Seed[] = []
     for (const name of ['excel.xls', 'excel-1904.xls', 'excel-password.xls', 'sheetjs.xls']) {
@@ -117,6 +127,7 @@ function buildSeeds(): Seed[] {
         sheets: [{ name: 'Data', records: numberRows(300) }],
         sst: sstRecords(strings)
     }, { version: 4 }))
+    seeds.push(fromSpec('moving-window', { sheets: [{ name: 'Data', records: movingWindow(2500) }] }))
     return seeds
 }
 

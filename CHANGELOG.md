@@ -19,6 +19,7 @@ Each version has these sections when they apply:
 - When the writer cannot remove its temporary pictures, `end()` rejects before it replaces the old file. The output still gets the error, and the error names the folder.
 - `abort(error)` after a good `end()` no longer writes "Export stopped" to the `logger`.
 - When `abort()` runs already, a second `abort()` on an output path waits until the temporary file is gone. Before, it returned at once.
+- The reader of `.xls` files needs less processor time for a long sheet without row blocks. Before, it could move up to 1,024 rows in memory for each new row. A file from Excel has row blocks, so it is not affected. The rows and the errors stay the same.
 
 ### Changed
 

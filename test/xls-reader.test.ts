@@ -296,6 +296,43 @@ test('rows out of order inside the sort window come in order', async () => {
     assert.deepEqual(await rowsOf(file), [{ number: 2, values: [2, 22] }, { number: 4, values: [4] }, { number: 6, values: [6] }])
 })
 
+test('the sort window of 1,024 rows moves over a long sheet', async () => {
+    const count = 5000
+    const records: Buffer[] = []
+    for (let block = 0; block < count; block += 500) {
+        for (let row = block + 499; row >= block; row--) records.push(cell.number(row, 0, row))
+        for (let row = block - 500; row >= 0 && row < block; row++) records.push(cell.number(row, 1, -row))
+    }
+    for (let row = count - 500; row < count; row++) records.push(cell.number(row, 1, -row))
+    const rows = await rowsOf(xls(records))
+    assert.equal(rows.length, count)
+    for (let row = 0; row < count; row++) assert.deepEqual(rows[row], { number: row + 1, values: [row, -row] })
+})
+
+test('the sort window keeps exactly the last 1,024 rows', async () => {
+    const records: Buffer[] = []
+    for (let row = 0; row <= 3000; row++) records.push(cell.number(row, 0, row))
+    const rows = await rowsOf(xls([...records, cell.number(1977, 1, 7)]))
+    assert.deepEqual(rows[1977], { number: 1978, values: [1977, 7] })
+    await assert.rejects(rowsOf(xls([...records, cell.number(1976, 1, 7)])), /has a cell in row 1977 after row 1977\./)
+})
+
+test('long texts make the sort window smaller, and short rows fill it again', async () => {
+    const records: Buffer[] = []
+    const columns = 40
+    for (let row = 0; row < 1130; row++) {
+        for (let column = 0; column < columns; column++) records.push(cell.labelSst(row, column, 0))
+    }
+    for (let row = 1130; row < 2129; row++) records.push(cell.number(row, 0, row))
+    const spec = { sst: sstRecords(['x'.repeat(32767)]) }
+    const options = { maxTextChars: Infinity }
+    const rows = await rowsOf(xls([...records, cell.number(1105, columns, 7)], spec), options)
+    assert.equal(rows.length, 2129)
+    assert.equal(rows[1105].values[columns], 7)
+    for (let row = 0; row < rows.length; row++) assert.equal(rows[row].number, row + 1)
+    await assert.rejects(rowsOf(xls([...records, cell.number(1104, columns, 7)], spec), options), /has a cell in row 1105 after row 1105\./)
+})
+
 test('a second value for one cell replaces the first', async () => {
     assert.deepEqual(await valuesOf(xls([cell.number(0, 0, 1), cell.label(0, 0, 'second')])), [['second']])
 })

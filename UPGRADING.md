@@ -2,6 +2,21 @@
 
 This file tells you what to change when you upgrade. The newest version is first. The full list of changes is in [CHANGELOG.md](https://github.com/faber-eng/xlsx-tools/blob/main/CHANGELOG.md).
 
+## Upgrade from 0.38
+
+**The writer now checks raw cells.** This applies to `writeRows` and `writeHeader` with `{ cells: [...] }`. HTML input does not change.
+
+```js
+await writer.writeRows([{ cells: [{ value: 'Name' }, { value: 5 }] }])
+```
+
+- A cell must be an object with `value`. `'Name'`, `5` or `null` in place of a cell is a `TypeError`. Before, the text "undefined" was in the file, or the export stopped.
+- `{ value: undefined }` and `{}` are empty cells in JavaScript. The TypeScript types did not change. They still ask for a value, so keep `value: row.name ?? null` there.
+- A field with a wrong name, such as `{ name: 'A' }`, is a `TypeError` when the cell has no `value`.
+- A plain object or an array as the value is JSON text, as in `writeObjects`. For a different text, make it yourself: `{ value: list.join(',') }`.
+- `link()` and `image()` are for `writeObjects`. In a raw cell, use the fields `link` and `image`.
+- A function or a symbol as the value is a `TypeError`, also in `writeObjects`.
+
 ## Upgrade from 0.37
 
 **A duration is now a number of days, not a `Date`.** This applies to a cell with a format such as `[h]:mm`, `[mm]:ss` or `[h]:mm:ss`. 36 hours was the date 1900-01-01 12:00, and now it is `1.5`.

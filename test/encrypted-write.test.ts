@@ -615,10 +615,10 @@ test('the password is in no error, log, output or temporary file', async () => {
     const encrypted: Buffer[] = []
     const tempDir = newFolder()
     const output = new CollectingWritable()
-    const writer = createXlsxWriter(output, { password: PASSWORD, tempDir, logger: message => seen.push(message), maxRows: 1500 })
-    await writeNumbers(writer, 1000)
+    const writer = createXlsxWriter(output, { password: PASSWORD, tempDir, logger: message => seen.push(message), maxRows: 20500 })
+    await writeNumbers(writer)
     encrypted.push(...filesUnder(tempDir))
-    assert.ok(encrypted.length > 0)
+    assert.ok(encrypted.some(bytes => bytes.length > 0))
     try {
         await writeNumbers(writer, 1000)
         assert.fail('the row limit did not stop the export')

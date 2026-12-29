@@ -48,4 +48,5 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [Sheet protection](memory/2026-12-25-sheet-protection.md) — `protection` stops an accident and is not security. The writer keeps the last password hash. No new check for each cell of a plain sheet.
 - [Property tests](memory/2026-12-28-property-tests.md) — Random inputs with a fixed seed. Put a fault in the code to prove that a property can fail. The end of a read block must be inside the table.
 - [The end of a writer](memory/2026-12-28-writer-lifecycle.md) — A closed writer refuses each call. `abort()` ends each wait. An error listener stays until `close`. Pictures go before the old file is replaced.
+- [Values of raw cells](memory/2026-12-29-cell-values.md) — No value is an empty cell. A cell that is not an object is a `TypeError`. The checks are on the slow path.
 - [Row window of the .xls reader](memory/2026-12-29-xls-row-window.md) — An index and one `splice` for 1,024 rows. No `shift()` for each row on a long array.

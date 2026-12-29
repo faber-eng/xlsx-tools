@@ -1,4 +1,5 @@
 import { mentionLeftover, openFileOutput } from './file-output'
+import { assertRow } from './cell-input'
 import { FormulaValue, ImageValue, LinkValue, plainValue } from './object-values'
 import { CommentValue, MAX_COMMENT_SIDE, MIN_COMMENT_SIDE } from './comments'
 import { Writable } from 'stream'
@@ -532,6 +533,7 @@ class StreamingXlsxWriter implements XlsxWriter {
         let rowsSinceFlush = 0
         let cellsAtFlush = this.writer.emittedCells
         for (const row of rows) {
+            assertRow(row, this.writer.rowCount + 1)
             if (rowHasImage(row)) {
                 if (this.closed) throw new Error('The writer is closed')
                 await this.addPaced(await resolveRowImages(row, this.writer.imageStore, this.writer.rowCount + 1), budget)

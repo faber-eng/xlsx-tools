@@ -1,4 +1,5 @@
 import { CellType, CellTypingOptions, CellValue, ColumnFormat, toGridCell } from './cell-values'
+import { assertCellWithoutValue, headerValueType, otherCellValue } from './cell-input'
 import { ArrayAreas, ArrayBounds, parseArrayBounds } from './array-areas'
 import { isErrorResult, linkFormula, linkStyle, listFormula, normalizeArrayRange, normalizeFormula, safeLink } from './cell-features'
 import { ResolvedImageCell } from './image-cells'
@@ -16,6 +17,7 @@ export interface CellInput {
      * A `FormulaValue` from the reader or from `formula()` writes a live formula with its result. Use it without `formula`.
      * A value from `richText()` writes a text with parts that have their own format.
      * A value from `comment()` writes a value with a note.
+     * `null` and `undefined` make an empty cell. A plain object or an array becomes JSON text.
      */
     value: CellValue | FormulaValue | RichTextValue | CommentValue
     /** The type of the value. In a header row, the type applies to the column. */
@@ -172,6 +174,7 @@ export class TableLayout {
                 throw new Error(`Row ${rowIndex + 1} has more than ${EXCEL_MAX_COLUMNS} columns. Excel cannot show more columns.`)
             }
 
+            if (input?.value === undefined) assertCellWithoutValue(input, rowIndex, column)
             let columnSpan = 1
             const requestedColumns = Math.min(spanSize(input.colspan), EXCEL_MAX_COLUMNS - column)
             while (columnSpan < requestedColumns && cells[column + columnSpan] === undefined) columnSpan++
@@ -321,8 +324,8 @@ export class TableLayout {
             }
         }
         const style = numberFormat ? { ...input.style, numberFormat: undefined } : input.style
-        const type = typeof input.value === 'string' || input.value instanceof RichTextValue ? 'text' : undefined
-        const cell = this.withFeatures(toGridCell(input.value as CellValue, style, type, undefined, this.options), input, rowIndex)
+        const value = this.cellValue(input, rowIndex, column)
+        const cell = this.withFeatures(toGridCell(value, style, headerValueType(value), undefined, this.options), input, rowIndex)
         if (input.list !== undefined && input.listFormula !== undefined) {
             throw new Error(`The header cell in row ${rowIndex + 1}, column ${column + 1} has list and listFormula. Use one of them.`)
         }
@@ -346,8 +349,13 @@ export class TableLayout {
 
     private bodyCell(input: CellInput, rowIndex: number, column: number, formulaValue?: FormulaValue): GridCell {
         const type = formulaValue !== undefined && typeof formulaValue.result === 'string' ? 'text' : input.type
-        const cell = toGridCell(input.value as CellValue, input.style, type, this.columnFormats[column], this.options)
+        const cell = toGridCell(this.cellValue(input, rowIndex, column), input.style, type, this.columnFormats[column], this.options)
         return this.withFeatures(cell, input, rowIndex)
+    }
+
+    private cellValue(input: CellInput, rowIndex: number, column: number): CellValue | RichTextValue {
+        const value = input.value
+        return typeof value === 'string' || typeof value === 'number' ? value : otherCellValue(value, rowIndex, column)
     }
 
     private withFeatures(cell: GridCell, input: CellInput, rowIndex: number): GridCell {

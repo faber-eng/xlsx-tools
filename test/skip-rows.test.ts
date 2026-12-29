@@ -1,0 +1,69 @@
+import { test } from 'node:test'
+import * as assert from 'node:assert/strict'
+import { readRows, SheetRowLimitError } from '../index'
+import { CellInput, LayoutTarget, RowInput, TableLayout } from '../src/table-layout'
+import { written } from './support/properties'
+
+async function rowNumbers(rows: RowInput[], maxRows?: number): Promise<[number, unknown][]> {
+    const file = await written({ maxRows }, writer => writer.writeRows(rows))
+    const found: [number, unknown][] = []
+    for await (const row of readRows(file)) {
+        const texts = row.values.filter(value => value !== null)
+        if (texts.length > 0) found.push([row.number, texts])
+    }
+    return found
+}
+
+class Recorder implements LayoutTarget {
+    row = 1
+    readonly rows: number[] = []
+    readonly merges: number[][] = []
+
+    writeRow(): void {
+        this.rows.push(this.row++)
+    }
+
+    skipRows(count: number): void {
+        this.row += count
+    }
+
+    addMerge(...merge: number[]): void {
+        this.merges.push(merge)
+    }
+}
+
+test('skipRows skips all its rows when a rowspan ends before them', async () => {
+    for (const rowspan of [1, 2, 3, 6]) {
+        for (const skipRows of [0, 1, 2, 3, 5, 9]) {
+            const rows = [{ cells: [{ value: 'a', rowspan }] }, { skipRows, cells: [{ value: 'b' }] }, { cells: [{ value: 'c' }] }]
+            const next = 2 + skipRows
+            assert.deepEqual(await rowNumbers(rows), [[1, ['a']], [next, ['b']], [next + 1, ['c']]], `rowspan ${rowspan}, skipRows ${skipRows}`)
+        }
+    }
+})
+
+test('skipRows with rowspans of different heights gives the same rows with and without waits', async () => {
+    const first: CellInput[] = [{ value: 'a', rowspan: 4 }, { value: 'b', rowspan: 2, colspan: 2 }, { value: 'c' }]
+    for (let skipRows = 0; skipRows <= 8; skipRows++) {
+        const rows: RowInput[] = [{ cells: first }, { skipRows, cells: [{ value: 'd' }] }]
+        const direct = new Recorder()
+        const paced = new Recorder()
+        const directLayout = new TableLayout(direct)
+        const pacedLayout = new TableLayout(paced)
+        for (const row of rows) {
+            directLayout.addRow(row)
+            await pacedLayout.addRowPaced(row, () => Promise.resolve())
+        }
+        directLayout.finish()
+        pacedLayout.finish()
+        assert.equal(direct.row, skipRows + 3)
+        assert.equal(direct.rows[direct.rows.length - 1], skipRows + 2)
+        assert.deepEqual([paced.row, paced.rows, paced.merges], [direct.row, direct.rows, direct.merges])
+    }
+})
+
+test('the skipped rows after a rowspan count toward the row limit', async () => {
+    const rows = (skipRows: number): RowInput[] => [{ cells: [{ value: 'a', rowspan: 3 }] }, { skipRows, cells: [{ value: 'b' }] }]
+    assert.deepEqual(await rowNumbers(rows(98), 100), [[1, ['a']], [100, ['b']]])
+    await assert.rejects(rowNumbers(rows(99), 100), SheetRowLimitError)
+})

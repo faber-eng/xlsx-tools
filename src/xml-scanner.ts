@@ -130,6 +130,15 @@ function localName(name: string): string {
     return colon === -1 ? name : name.substring(colon + 1)
 }
 
+/** The tag is from `from` to `end`, without its `<`. A self-closing tag opens nothing. */
+function opensElement(buffer: string, from: number, end: number, localName: string): boolean {
+    if (buffer.charCodeAt(end - 2) === 47) return false
+    let nameEnd = from
+    while (nameEnd < end - 1 && !isSpace(buffer.charCodeAt(nameEnd))) nameEnd++
+    const name = buffer.substring(from, nameEnd)
+    return name.substring(name.indexOf(':') + 1) === localName
+}
+
 /**
  * A pull-fed XML scanner. The caller feeds decoded text blocks with `write`. The scanner keeps only
  * the part of a token that is not complete at the end of a block. A token over 1,048,576 characters
@@ -147,6 +156,8 @@ export class XmlScanner {
     private skipDepth = 0
     protected start = 0
     protected finish = 0
+    private skipNested = false
+    private nestedSkips = 0
     private markedDepth = -1
     private markedFinish = -1
     private readonly attributes = new XmlAttributes()
@@ -305,6 +316,14 @@ export class XmlScanner {
     skipToClose(localName: string): void {
         this.skipName = localName
         this.skipDepth = this.depth - 1
+        this.skipNested = false
+    }
+
+    /** As `skipToClose`, for an element that can contain elements with the same local name. */
+    skipElement(localName: string): void {
+        this.skipToClose(localName)
+        this.skipNested = true
+        this.nestedSkips = 0
     }
 
     fail(message: string): never {
@@ -438,6 +457,10 @@ export class XmlScanner {
                 while (nameEnd > nameStart && isSpace(buffer.charCodeAt(nameEnd - 1))) nameEnd--
                 position = end + 1
                 if (nameEnd - nameStart === target.length && buffer.startsWith(target, nameStart)) {
+                    if (this.skipNested && this.nestedSkips > 0) {
+                        this.nestedSkips--
+                        continue
+                    }
                     this.skipName = undefined
                     this.depth = this.skipDepth
                     this.start = this.pendingOffset + open
@@ -450,6 +473,7 @@ export class XmlScanner {
                 if (end === -1) return open
                 this.checkToken(end - open)
                 position = end
+                if (this.skipNested && opensElement(buffer, open + 1, end, target)) this.nestedSkips++
             }
         }
     }

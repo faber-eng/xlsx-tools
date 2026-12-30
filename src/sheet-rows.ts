@@ -182,6 +182,7 @@ export class SheetRowsHandler implements XmlHandler {
                 break
             case 'row': this.openRow(attributes); break
             case 'sheetData': this.scanner.markElement(); break
+            case 'extLst': this.scanner.skipElement('extLst'); break
             case 'is': this.inInline = true; this.inlineText = ''; this.earlierRuns = ''; this.hasValue = true; break
             case 't':
                 if (this.inInline && this.phoneticDepth === 0) {

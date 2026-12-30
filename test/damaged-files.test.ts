@@ -26,6 +26,12 @@ const SHEET_CASES: [string, string, unknown][] = [
     ['self-closing', '<sheetData/>', []],
     ['inside another element', `<w><sheetData>${ROW}</sheetData></w>`, [[1, [1]]]],
     ['nested', `<sheetData><sheetData>${ROW}</sheetData></sheetData>`, [[1, [1]]]],
+    ['extLst in a row', `<sheetData><row r="1"><c r="A1"><v>1</v></c><extLst><ext><q:row>7</q:row></ext></extLst></row>${SECOND}</sheetData>`, [[1, [1]], [2, [2]]]],
+    ['extLst in a cell', `<sheetData><row r="1"><c r="A1"><v>1</v><extLst><ext><q:v>7</q:v><q:c/></ext></extLst></c></row>${SECOND}</sheetData>`, [[1, [1]], [2, [2]]]],
+    ['self-closing extLst', `<sheetData><row r="1"><c r="A1"><v>1</v><extLst/></c><extLst /></row>${SECOND}</sheetData>`, [[1, [1]], [2, [2]]]],
+    ['extLst inside extLst', `<sheetData><row r="1"><c r="A1"><v>1</v></c><extLst><ext><q:extLst a="/>"><q:row/></q:extLst><q:extLst/><q:row>7</q:row></ext></extLst></row>${SECOND}</sheetData>`, [[1, [1]], [2, [2]]]],
+    ['long extLst with nested ones', `<sheetData><row r="1"><c r="A1"><v>1</v></c><extLst><ext>${'<q:extLst a="1"><q:row>7</q:row></q:extLst>'.repeat(30000)}</ext></extLst></row>${SECOND}</sheetData>`, [[1, [1]], [2, [2]]]],
+    ['extLst that does not close', `<sheetData><row r="1"><c r="A1"><v>1</v></c><extLst><ext></row>${SECOND}</sheetData>`, 'BAD_XML'],
     ['self-closing row', `<sheetData><row r="1"/>${SECOND}</sheetData>`, [[1, []], [2, [2]]]],
     ['fault directly after the data', `<sheetData>${ROW}</sheetData></x>`, [[1, [1]]]],
     ['fault far after the data', `<sheetData>${ROW}</sheetData>${FILLER}</x>`, [[1, [1]]]],
@@ -43,7 +49,7 @@ const SHEET_CASES: [string, string, unknown][] = [
 test('sheetData must close at the depth of its start', async () => {
     for (const [name, xml, expected] of SHEET_CASES) {
         assert.deepEqual(await outcome(buildXlsx(`<worksheet xmlns="${MAIN_NS}">${xml}</worksheet>`)), expected, name)
-        const prefixed = xml.replace(/<(\/?)/g, '<$1p:')
+        const prefixed = xml.replace(/<(\/?)(?!\/|q:)/g, '<$1p:')
         assert.deepEqual(await outcome(buildXlsx(`<p:worksheet xmlns:p="${MAIN_NS}">${prefixed}</p:worksheet>`)), expected, `${name}, with a prefix`)
     }
 })

@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
+import fc from 'fast-check'
 import { readRows, SheetRowLimitError } from '../index'
 import { CellInput, LayoutTarget, RowInput, TableLayout } from '../src/table-layout'
-import { written } from './support/properties'
+import { runs, written } from './support/properties'
 
 async function rowNumbers(rows: RowInput[], maxRows?: number): Promise<[number, unknown][]> {
     const file = await written({ maxRows }, writer => writer.writeRows(rows))
@@ -96,4 +97,20 @@ test('a header row after an empty row of the user starts new column formats', as
     ]))
     const found = await readRows(file).toArray()
     assert.equal(found[found.length - 1].values[0], '2026-01-02')
+})
+
+test('each row comes directly after the skipped rows, with all rowspans', async () => {
+    const cell = fc.record({ rowspan: fc.integer({ min: 1, max: 5 }), colspan: fc.integer({ min: 1, max: 2 }) })
+    const row = fc.record({ skipRows: fc.nat(7), spans: fc.array(cell, { minLength: 1, maxLength: 4 }) })
+    await fc.assert(fc.asyncProperty(fc.array(row, { minLength: 1, maxLength: 12 }), async rows => {
+        const expected: [number, unknown][] = []
+        let number = 0
+        const input: RowInput[] = []
+        for (const [index, { skipRows, spans }] of rows.entries()) {
+            number += skipRows + 1
+            expected.push([number, spans.map(() => `row ${index}`)])
+            input.push({ skipRows, cells: spans.map(span => ({ value: `row ${index}`, ...span })) })
+        }
+        assert.deepEqual(await rowNumbers(input), expected)
+    }), runs(200))
 })

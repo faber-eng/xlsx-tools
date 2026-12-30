@@ -411,6 +411,7 @@ class WorkbookReader implements RawWorkbook {
         }
         const handler = new SheetRowsHandler(conversion)
         const scanner = new XmlScanner(handler, part)
+        handler.scanner = scanner
         const decoder = new StringDecoder('utf8')
         const chunks = this.archive.chunks(entry, this.registry)
         try {

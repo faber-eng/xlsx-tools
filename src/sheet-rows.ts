@@ -9,7 +9,7 @@ import { decodeEscapes, parseIsoDate, serialToDate } from './read-values'
 import { SharedStringTable } from './shared-strings'
 import { XlsxReadError } from './xlsx-read-error'
 import { Budget, limitMessage } from './limits'
-import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
+import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { columnName } from './xml'
 
 export const MAX_SHEET_ROWS = 1048576
@@ -123,6 +123,7 @@ function columnOfReference(reference: string): number {
 export class SheetRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
+    scanner: XmlScanner | undefined
     private readonly blockTexts = new BlockTexts()
     readonly queue = new RowQueue<ReadCellValue>()
 
@@ -179,6 +180,7 @@ export class SheetRowsHandler implements XmlHandler {
                 this.wantsText = true
                 break
             case 'row': this.openRow(attributes); break
+            case 'sheetData': this.scanner?.markElement(); break
             case 'is': this.inInline = true; this.inlineText = ''; this.earlierRuns = ''; this.hasValue = true; break
             case 't':
                 if (this.inInline && this.phoneticDepth === 0) {
@@ -225,7 +227,10 @@ export class SheetRowsHandler implements XmlHandler {
                     this.updateWantsText()
                 }
                 break
-            case 'sheetData': this.finished = true; break
+            case 'sheetData':
+                this.scanner?.endMarkedElement()
+                this.finished = true
+                break
         }
     }
 

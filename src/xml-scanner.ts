@@ -147,6 +147,8 @@ export class XmlScanner {
     private skipDepth = 0
     protected start = 0
     protected finish = 0
+    private markedDepth = -1
+    private markedFinish = -1
     private readonly attributes = new XmlAttributes()
     private readonly rawDecoder: ((view: string) => string) | undefined
     private readonly strict: boolean
@@ -274,6 +276,21 @@ export class XmlScanner {
     /** Valid inside `open` and `close`: the offset after the `>` of the tag. */
     get tokenEnd(): number {
         return this.finish
+    }
+
+    /** A handler calls this for the start tag of an element whose end it checks with `endMarkedElement`. */
+    markElement(): void {
+        this.markedDepth = this.depth
+        this.markedFinish = this.finish
+    }
+
+    /**
+     * Fails when the end tag does not close the marked element. A start tag or an end tag is then missing before it, and a
+     * row can be lost. A self-closing element does not change the depth, and its start and its end are the same token.
+     */
+    endMarkedElement(): void {
+        const outside = this.finish === this.markedFinish ? this.markedDepth : this.markedDepth - 1
+        if (this.depth !== outside) this.fail('an end tag does not close its element')
     }
 
     get pendingStart(): number {

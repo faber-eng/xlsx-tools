@@ -8,7 +8,7 @@ import { RowQueue } from './row-queue'
 import { MAX_ROW_CELLS, MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
 import type { TimeStyles } from './spreadsheetml-index'
 import { XlsxReadError } from './xlsx-read-error'
-import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
+import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { columnName } from './xml'
 
 export interface SpreadsheetMlConversion {
@@ -38,6 +38,7 @@ function isIgnoredElement(name: string): boolean {
 export class SpreadsheetMlRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
+    scanner: XmlScanner | undefined
     private readonly blockTexts = new BlockTexts()
     readonly queue = new RowQueue<ReadCellValue>()
 
@@ -92,6 +93,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         }
         switch (name) {
             case 'Row': this.openRow(attributes); break
+            case 'Table': this.scanner?.markElement(); break
             case 'Cell': this.openCell(attributes); break
             case 'Data':
                 if (this.inCell) {
@@ -130,7 +132,10 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         switch (name) {
             case 'Cell': this.closeCell(); break
             case 'Row': this.closeRow(); break
-            case 'Table': this.finished = true; break
+            case 'Table':
+                this.scanner?.endMarkedElement()
+                this.finished = true
+                break
         }
     }
 

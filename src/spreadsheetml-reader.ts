@@ -95,6 +95,7 @@ export class SpreadsheetMlWorkbookReader implements RawWorkbook {
             rawDecoder: view => decodeLatin1View(view, eightBit(file)),
             baseOffset: this.index.starts[position]
         })
+        handler.scanner = scanner
         const chunks = rangeChunks(file.access, this.index.starts[position], this.index.ends[position], this.budget, this.registry)
         try {
             for await (const block of chunks) {

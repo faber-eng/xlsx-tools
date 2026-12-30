@@ -450,6 +450,14 @@ A cell without a style gets the default style. The default style has these value
 - Borders: thin.
 - Background: none. Excel shows its gridlines. Set `backgroundColor` to fill a cell. The values `none` and `transparent` also give no fill.
 
+A style object refuses a value that Excel does not know:
+
+- `textAlign` takes `left`, `center`, `right`, `justify`, `fill`, `general`, `centerContinuous` and `distributed`.
+- `borderStyle` takes `none`, `thin`, `medium`, `thick`, `hair`, `dotted`, `dashed`, `double`, `dashDot`, `dashDotDot`, `mediumDashed`, `mediumDashDot`, `mediumDashDotDot` and `slantDashDot`.
+- `fontSize` takes a number from 1 to 409.
+
+The TypeScript types name only the common values: `left`, `center` and `right` for the text, and `none`, `thin`, `medium` and `thick` for the borders.
+
 The library stores each different style one time. Many cells with the same style do not make the file larger.
 
 Do not make a new color for each row. A file has a limit of different styles. See [Limits](#limits).

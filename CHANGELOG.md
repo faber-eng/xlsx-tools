@@ -13,6 +13,7 @@ Each version has these sections when they apply:
 
 ### Fixed
 
+- **A wrong value in a style no longer damages the file.** `textAlign`, `borderStyle` and `fontSize` now give an `Error` for a value that Excel does not know. Before, the writer put the value into the file without a check. If your program takes these values from users, update now.
 - `skipRows` skips all its rows after a cell with a rowspan. Before, it stopped at the last row of the rowspan, so the next row could be too high in the sheet. Check your files if you use `skipRows` below a cell with a rowspan.
 - A header row after `skipRows` inside a rowspan keeps the column types and formats of the header.
 - **A damaged sheet no longer loses a row without an error.** When the start or the end tag of a row is missing or has a wrong name, the reader now gives `BAD_XML`. Before, it could drop the row or give it a wrong number. This applies to `.xlsx` and SpreadsheetML files.

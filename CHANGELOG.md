@@ -13,6 +13,7 @@ Each version has these sections when they apply:
 
 ### Fixed
 
+- **A date that Excel cannot store no longer becomes an empty cell.** A `Date` before 1900-03-01 or after 9999-12-31 is now text such as `1899-06-01`, as the README says. Before, the cell was empty and there was no error. If your data has such dates, for example dates of birth, check the files that you made.
 - **A wrong value in a style no longer damages the file.** `textAlign`, `borderStyle` and `fontSize` now give an `Error` for a value that Excel does not know. Before, the writer put the value into the file without a check. If your program takes these values from users, update now.
 - `skipRows` skips all its rows after a cell with a rowspan. Before, it stopped at the last row of the rowspan, so the next row could be too high in the sheet. Check your files if you use `skipRows` below a cell with a rowspan.
 - A header row after `skipRows` inside a rowspan keeps the column types and formats of the header.

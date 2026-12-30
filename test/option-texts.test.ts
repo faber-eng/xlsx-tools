@@ -1,13 +1,17 @@
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { unzipSync } from 'fflate'
-import { comment, createXlsxWriter, CellInput, csvToXlsx, formula, jsonToXlsx, link, openTemplate, richText, XlsxWriter, XlsxWriterOptions } from '../index'
+import { comment, createXlsxWriter, CellInput, csvToXlsx, formula, jsonToXlsx, link, openTemplate, richText, xlsToXlsx, XlsxWriter, XlsxWriterOptions } from '../index'
 import { CellStyle } from '../src/style-registry'
 import { XmlAttributes, XmlHandler, XmlScanner } from '../src/xml-scanner'
+import { buildOds, odsTable } from './support/build-ods'
+import { buildXls, cell as xlsCell } from './support/build-xls'
 import { written } from './support/properties'
 
 const TEXT = '"/><x a=" & < \' ]]>' as never
 const SHEET_NAME = 'a"><x a=" & \'<b'
+const HTML_TEXT = (TEXT as string).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+const ODS_ROW = `<table:table-row><table:table-cell office:value-type="string"><text:p>${HTML_TEXT.replace(/>/g, '&gt;')}</text:p></table:table-cell></table:table-row>`
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 
 class ForeignElements implements XmlHandler {
@@ -199,6 +203,9 @@ const CASES: [string, Outcome, () => Promise<Buffer>][] = [
     ['template formula', 'kept', () => filled({}, formula(TEXT))],
     ['template link', 'kept', () => filled({}, link(`https://example.com/${TEXT as string}`, TEXT))],
     ['template rich text', 'kept', () => filled({}, richText([{ text: TEXT, bold: true }]))],
+    ['HTML class and style', 'kept', withWriter(writer => writer.writeChunk(`<tr class="${HTML_TEXT}"><td class="${HTML_TEXT}" style="text-align:${HTML_TEXT};border-style:${HTML_TEXT}">1</td></tr>`))],
+    ['.xls cell', 'kept', () => converted(output => xlsToXlsx(buildXls({ sheets: [{ name: 'S', records: [xlsCell.label(0, 0, 'a'), xlsCell.label(1, 0, TEXT)] }] }), output as never))],
+    ['.ods cell', 'kept', () => converted(output => xlsToXlsx(buildOds(odsTable('S', ODS_ROW)), output as never))],
     ['CSV field', 'kept', () => converted(output => csvToXlsx(Buffer.from(`"${(TEXT as string).replace(/"/g, '""')}"\n`), output as never))],
     ['JSON key and value', 'kept', () => converted(output => jsonToXlsx(Buffer.from(JSON.stringify([{ [TEXT as string]: TEXT }])), output as never))]
 ]

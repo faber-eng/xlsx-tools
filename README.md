@@ -415,6 +415,8 @@ Rules:
 - **A header row** is a row from `writeHeader`, or a row with only `<th>` cells. Header cells keep their own text. A header row after body rows starts new column types, for example in the second table of one `convert` call.
 - **`1,234` is the number 1234.** A `,` is a group separator of three digits.
 - **Dates before 1 March 1900 stay text.** Excel shows these dates incorrectly. A date after 9999-12-31 23:59:59.999 stays text too. This is also the rule for a `Date`: the cell gets the text `1899-06-01`, or `1899-06-01 10:30:00` with a time, in the `dateTimeZone` of the writer. An invalid `Date` is an empty cell.
+- **The writer removes characters that XML cannot hold.** These are control characters other than tab, line feed and carriage return, U+FFFE, U+FFFF, and half of a surrogate pair. The rest of the text stays, and there is no error.
+- **An empty text is an empty cell.** The reader gives `null` for it.
 - **`NaN` and `Infinity` become the text `NaN` and `Infinity`.** Excel has no number for them. As the result of a formula, the writer leaves them out, but not in a cell of the type `text`.
 - **A `Z` or an offset gives the UTC time.** Excel has no time zones. A text that ends in `Z` or has an offset such as `+05:30` becomes the UTC date and time. The cell for `2026-12-05T14:30:00+02:00` holds 12:30. The time zone of the computer has no effect on this value. Text with no `Z` and no offset is the wall-clock time as you write it.
 - **Formats** are Excel number formats, for example `0.00%`, `#,##0`, `"Rp" #,##0`, `yyyy-mm-dd hh:mm`. In an attribute, write `"` as `&quot;`. A date without a format gets `yyyy-mm-dd`. A date and time without a format gets `yyyy-mm-dd hh:mm:ss`.
@@ -595,6 +597,7 @@ await writer.writeRows([{ cells: [{ value: 'Go to the summary', link: '#Summary!
 - A link is a `HYPERLINK` formula in its own cell. The writer keeps no link in memory.
 - A cell with a link is blue (`#0563C1`) and underlined. A `color` in the style, or `text-decoration: none`, replaces these defaults.
 - The writer accepts the schemes `http`, `https`, `mailto`, `ftp` and `file`, and `#` for a cell in the workbook. Other schemes, for example `javascript:`, make no link. The text stays.
+- A link with an empty text shows the address.
 - A link has a length limit. This is the Excel limit of `HYPERLINK`. See [Limits](#limits).
 - A cell cannot have `link` and `formula` together.
 
@@ -2170,7 +2173,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Rows in each sheet, with the header | 1,048,576 | `maxRows` (lower only) | `SheetRowLimitError` |
 | Columns in a row | 16,384 | fixed | A `colspan` stops at the last column. A cell after it causes an `Error`. |
 | Fields in a row of `createCsvWriter` | 16,384 | fixed | `ConvertError` `TOO_MANY_FIELDS` |
-| Text in a cell | 32,767 characters | fixed | The writer keeps the first 32,767 characters, also while it reads the HTML. |
+| Text in a cell | 32,767 characters | fixed | The writer keeps the first 32,767 characters, also while it reads the HTML. It removes half of a surrogate pair at the cut. |
 | Runs in a rich text cell | 1,024 | fixed | `richText` throws an `Error`. In HTML, the rest of the text has the format of the cell. |
 | Open format tags in an HTML rich text cell | 256 | fixed | The writer ignores the next tags. |
 | Font size of a run | 1 to 409 points | fixed | `richText` throws an `Error`. In HTML, the writer ignores the size. |

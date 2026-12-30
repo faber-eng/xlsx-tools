@@ -307,7 +307,7 @@ export class XmlScanner {
         this.skipDepth = this.depth - 1
     }
 
-    protected fail(message: string): never {
+    fail(message: string): never {
         throw new XlsxReadError('BAD_XML', `${this.partName} is not valid XML: ${message}`)
     }
 

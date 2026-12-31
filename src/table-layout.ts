@@ -262,21 +262,32 @@ export class TableLayout {
             this.addRow(row, budget)
             return
         }
-        for (let index = 0; index < count; index++) {
-            this.addRow({ cells: [] }, budget)
+        let left = count
+        while (left > 0 && this.hasOpenRowspans) {
+            this.addSkippedRow(budget)
+            left--
             const wait = pace()
             if (wait !== undefined) await wait
         }
-        this.addRow({ ...row, skipRows: undefined }, budget)
+        this.addRow({ ...row, skipRows: left }, budget)
+    }
+
+    /** A skipped row is no body row, so a header row after it keeps the column formats. */
+    private addSkippedRow(budget: Budget | undefined): void {
+        const bodyRowWritten = this.bodyRowWritten
+        this.addRow({ cells: [] }, budget)
+        this.bodyRowWritten = bodyRowWritten
     }
 
     private skipRows(count: number, budget: Budget | undefined): void {
-        if (this.hasOpenRowspans) {
-            for (let index = 0; index < count; index++) this.addRow({ cells: [] }, budget)
-            return
+        let left = count
+        while (left > 0 && this.hasOpenRowspans) {
+            this.addSkippedRow(budget)
+            left--
         }
-        this.target.skipRows(count)
-        this.nextRow += count
+        if (left === 0) return
+        this.target.skipRows(left)
+        this.nextRow += left
     }
 
     finish(): void {

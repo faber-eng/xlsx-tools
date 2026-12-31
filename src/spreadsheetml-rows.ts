@@ -8,7 +8,7 @@ import { RowQueue } from './row-queue'
 import { MAX_ROW_CELLS, MAX_ROW_TEXT_CHARS, MAX_SHEET_ROWS, TextBudget, textLimitError } from './sheet-rows'
 import type { TimeStyles } from './spreadsheetml-index'
 import { XlsxReadError } from './xlsx-read-error'
-import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
+import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { columnName } from './xml'
 
 export interface SpreadsheetMlConversion {
@@ -38,12 +38,14 @@ function isIgnoredElement(name: string): boolean {
 export class SpreadsheetMlRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
+    scanner!: XmlScanner
     private readonly blockTexts = new BlockTexts()
     readonly queue = new RowQueue<ReadCellValue>()
 
     private lastRow = 0
     private lastQueued = 0
     private rowNumber = 0
+    private rowOpen = false
     private rowSpan = 0
     private rowStyle: string | undefined
     private values: ReadCellValue[] = []
@@ -92,6 +94,7 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         }
         switch (name) {
             case 'Row': this.openRow(attributes); break
+            case 'Table': this.scanner.markElement(); break
             case 'Cell': this.openCell(attributes); break
             case 'Data':
                 if (this.inCell) {
@@ -130,11 +133,18 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
         switch (name) {
             case 'Cell': this.closeCell(); break
             case 'Row': this.closeRow(); break
-            case 'Table': this.finished = true; break
+            case 'Table':
+                this.scanner.endMarkedElement()
+                if (this.rowOpen) this.scanner.fail('the rows end inside a row')
+                this.finished = true
+                this.scanner.stop()
+                break
         }
     }
 
     private openRow(attributes: XmlAttributes): void {
+        if (this.rowOpen) this.scanner.fail('a row starts inside a row')
+        this.rowOpen = true
         const declared = integerAttribute(attributes.get('Index'))
         const number = declared > this.lastRow ? declared : this.lastRow + 1
         if (number > MAX_SHEET_ROWS) {
@@ -155,6 +165,8 @@ export class SpreadsheetMlRowsHandler implements XmlHandler {
     }
 
     private closeRow(): void {
+        if (!this.rowOpen) this.scanner.fail('a row has no start tag')
+        this.rowOpen = false
         const values = this.values
         let length = values.length
         while (length > 0 && values[length - 1] === null) length--

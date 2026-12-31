@@ -9,6 +9,18 @@ Each version has these sections when they apply:
 - **Changed**: changes that can make your output different. Each item tells you what to do.
 - **Removed**: features or dependencies that the version removes.
 
+## 0.39.1 (2027-01-01)
+
+### Fixed
+
+- **A date that Excel cannot store no longer becomes an empty cell.** A `Date` before 1900-03-01 or after 9999-12-31 is now text such as `1899-06-01`, as the README says. Before, the cell was empty and there was no error. If your data has such dates, for example dates of birth, check the files that you made.
+- **A wrong value in a style no longer damages the file.** `textAlign`, `borderStyle` and `fontSize` now give an `Error` for a value that Excel does not know. Before, the writer put the value into the file without a check. If your program takes these values from users, update now.
+- `skipRows` skips all its rows after a cell with a rowspan. Before, it stopped at the last row of the rowspan, so the next row could be too high in the sheet. Check your files if you use `skipRows` below a cell with a rowspan.
+- A header row after `skipRows` inside a rowspan keeps the column types and formats of the header.
+- **A damaged sheet no longer loses a row without an error.** When the start or the end tag of a row is missing or has a wrong name, the reader now gives `BAD_XML`. Before, it could drop the row or give it a wrong number. This applies to `.xlsx` and SpreadsheetML files.
+- An `.xlsx` row or cell with an extension list (`extLst`) keeps its values, also when the list has elements with the names of rows or cells.
+- A fault in the XML of a sheet after its last row no longer gives an error in a small sheet. A large sheet already gave none. The reader gives all rows in both cases. A wrong CRC-32 still gives `BAD_ZIP`.
+
 ## 0.39.0 (2026-12-30)
 
 ### Fixed

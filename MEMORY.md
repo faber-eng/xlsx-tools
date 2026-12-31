@@ -50,3 +50,7 @@ Decisions for this library, newest first. Read the entry before you change that 
 - [The end of a writer](memory/2026-12-28-writer-lifecycle.md) — A closed writer refuses each call. `abort()` ends each wait. An error listener stays until `close`. Pictures go before the old file is replaced.
 - [Values of raw cells](memory/2026-12-29-cell-values.md) — No value is an empty cell. A cell that is not an object is a `TypeError`. The checks are on the slow path.
 - [Row window of the .xls reader](memory/2026-12-29-xls-row-window.md) — An index and one `splice` for 1,024 rows. No `shift()` for each row on a long array.
+- [The insert row mark of a template table](memory/2026-12-30-template-table-mark.md) — A fill keeps it. Known limit until after 1.0.0.
+- [Dates that Excel cannot store](memory/2026-12-30-old-dates.md) — They are text, not an empty cell.
+- [Values of options in the XML](memory/2026-12-30-option-values.md) — One check for each new style. One test sends a text with markup to each option.
+- [Damaged files in the readers](memory/2026-12-30-damaged-files.md) — the depth and one row flag find a missing or extra tag. There is no check for each cell.

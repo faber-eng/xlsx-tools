@@ -414,7 +414,10 @@ Rules:
 - **`1.234,5` stays text.** The library reads only `.` as the decimal mark. Put the plain number in `data-value`.
 - **A header row** is a row from `writeHeader`, or a row with only `<th>` cells. Header cells keep their own text. A header row after body rows starts new column types, for example in the second table of one `convert` call.
 - **`1,234` is the number 1234.** A `,` is a group separator of three digits.
-- **Dates before 1 March 1900 stay text.** Excel shows these dates incorrectly.
+- **Dates before 1 March 1900 stay text.** Excel shows these dates incorrectly. A date after 9999-12-31 23:59:59.999 stays text too. This is also the rule for a `Date`: the cell gets the text `1899-06-01`, or `1899-06-01 10:30:00` with a time, in the `dateTimeZone` of the writer. An invalid `Date` is an empty cell.
+- **The writer removes characters that XML cannot hold.** These are control characters other than tab, line feed and carriage return, U+FFFE, U+FFFF, and half of a surrogate pair. The rest of the text stays, and there is no error.
+- **An empty text is an empty cell.** The reader gives `null` for it.
+- **`NaN` and `Infinity` become the text `NaN` and `Infinity`.** Excel has no number for them. As the result of a formula, the writer leaves them out, but not in a cell of the type `text`.
 - **A `Z` or an offset gives the UTC time.** Excel has no time zones. A text that ends in `Z` or has an offset such as `+05:30` becomes the UTC date and time. The cell for `2026-12-05T14:30:00+02:00` holds 12:30. The time zone of the computer has no effect on this value. Text with no `Z` and no offset is the wall-clock time as you write it.
 - **Formats** are Excel number formats, for example `0.00%`, `#,##0`, `"Rp" #,##0`, `yyyy-mm-dd hh:mm`. In an attribute, write `"` as `&quot;`. A date without a format gets `yyyy-mm-dd`. A date and time without a format gets `yyyy-mm-dd hh:mm:ss`.
 
@@ -449,6 +452,14 @@ A cell without a style gets the default style. The default style has these value
 - Text: centered, on more than one line when necessary.
 - Borders: thin.
 - Background: none. Excel shows its gridlines. Set `backgroundColor` to fill a cell. The values `none` and `transparent` also give no fill.
+
+A style object refuses a value that Excel does not know:
+
+- `textAlign` takes `left`, `center`, `right`, `justify`, `fill`, `general`, `centerContinuous` and `distributed`.
+- `borderStyle` takes `none`, `thin`, `medium`, `thick`, `hair`, `dotted`, `dashed`, `double`, `dashDot`, `dashDotDot`, `mediumDashed`, `mediumDashDot`, `mediumDashDotDot` and `slantDashDot`.
+- `fontSize` takes a number from 1 to 409.
+
+The TypeScript types name only the common values: `left`, `center` and `right` for the text, and `none`, `thin`, `medium` and `thick` for the borders.
 
 The library stores each different style one time. Many cells with the same style do not make the file larger.
 
@@ -586,6 +597,7 @@ await writer.writeRows([{ cells: [{ value: 'Go to the summary', link: '#Summary!
 - A link is a `HYPERLINK` formula in its own cell. The writer keeps no link in memory.
 - A cell with a link is blue (`#0563C1`) and underlined. A `color` in the style, or `text-decoration: none`, replaces these defaults.
 - The writer accepts the schemes `http`, `https`, `mailto`, `ftp` and `file`, and `#` for a cell in the workbook. Other schemes, for example `javascript:`, make no link. The text stays.
+- A link with an empty text shows the address.
 - A link has a length limit. This is the Excel limit of `HYPERLINK`. See [Limits](#limits).
 - A cell cannot have `link` and `formula` together.
 
@@ -2091,7 +2103,7 @@ A read can give some rows before an error. The number of these rows can be diffe
 | | `ENCRYPTED` | An `.ods` file with a password, or an encrypted zip entry. The reader cannot open it, with or without a password. | Remove the password in Excel or LibreOffice. |
 | | `WRONG_PASSWORD` | The password is wrong. | Give the right password. |
 | | `MISSING_PART` | A part that the format needs is not in the file. | Check the file. |
-| | `BAD_XML` | A bad XML or HTML file, a DOCTYPE, an entity declaration, a lone surrogate reference, or a NUL character in SpreadsheetML. Also a file that ends inside a comment, a declaration, a raw text element (`<script>`, `<style>`, `<textarea>`, `<title>`, `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>` or `<noscript>`), a `<plaintext>` element or a quoted attribute value. The HTML input of the writer fails in the same cases. | Check the file. |
+| | `BAD_XML` | A bad XML or HTML file. A sheet whose start and end tags do not agree at the end of its rows. A DOCTYPE, an entity declaration, a lone surrogate reference, or a NUL character in SpreadsheetML. Also a file that ends inside a comment, a declaration, a raw text element (`<script>`, `<style>`, `<textarea>`, `<title>`, `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>` or `<noscript>`), a `<plaintext>` element or a quoted attribute value. The HTML input of the writer fails in the same cases. | Check the file. |
 | | `BAD_VALUE` | A value that the format does not allow. Examples: a shared formula without a master before it, a bad `ref`, a bad array range. | Check the file. |
 | | `LIMIT` | A reader limit, or `maxOutputBytes` of `xlsxToCsv` and `xlsxToJson`. The message names the option and the value. See [Limits](#limits). | Set the limit higher, or reject the file. |
 | | `UNSUPPORTED` | The file is a flat `.fods` file, an OpenOffice.org 1.x file or an OpenDocument file that is not a spreadsheet. The file is an XML file that is not SpreadsheetML. The file is only the workbook part (`xl/workbook.xml`) of an `.xlsx` file. The file is an HTML page with no table. The file is the main page of an Excel web page with frames. The file has UTF-32 text, or an encoding that the reader does not read. The message lists the encodings that the reader reads. The file has comma-separated text. The file is Excel 5.0 or 95 (BIFF5), or Excel 2.x to 4.x. `rows()` of a chart sheet or a macro sheet. A cell for a row that the reader already gave from an `.xls` file. An encryption that the reader does not read, for example XOR obfuscation. An encrypted `.xlsx` file that holds an `.ods` file. | Open the file in Excel and save it as `.xlsx`. For CSV, use `csvToXlsx`. |
@@ -2161,7 +2173,7 @@ The command line has the exit codes 0 (done), 1 (conversion error) and 2 (usage 
 | Rows in each sheet, with the header | 1,048,576 | `maxRows` (lower only) | `SheetRowLimitError` |
 | Columns in a row | 16,384 | fixed | A `colspan` stops at the last column. A cell after it causes an `Error`. |
 | Fields in a row of `createCsvWriter` | 16,384 | fixed | `ConvertError` `TOO_MANY_FIELDS` |
-| Text in a cell | 32,767 characters | fixed | The writer keeps the first 32,767 characters, also while it reads the HTML. |
+| Text in a cell | 32,767 characters | fixed | The writer keeps the first 32,767 characters, also while it reads the HTML. It removes half of a surrogate pair at the cut. |
 | Runs in a rich text cell | 1,024 | fixed | `richText` throws an `Error`. In HTML, the rest of the text has the format of the cell. |
 | Open format tags in an HTML rich text cell | 256 | fixed | The writer ignores the next tags. |
 | Font size of a run | 1 to 409 points | fixed | `richText` throws an `Error`. In HTML, the writer ignores the size. |

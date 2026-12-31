@@ -1,5 +1,6 @@
 import { RichTextValue } from './rich-text'
 import { CellStyle } from './style-registry'
+import { dateText } from './value-text'
 import { GridCell } from './workbook-writer'
 
 export type CellType = 'text' | 'number' | 'date' | 'datetime' | 'boolean'
@@ -146,7 +147,7 @@ export function toGridCell(
     if (typeof value === 'object') {
         if (value instanceof Date) {
             const serial = dateToSerial(value, timeZone)
-            if (serial === undefined) return { value: '', style }
+            if (serial === undefined) return { value: dateText(value, timeZone), style }
             return dateCell(serial, style, effectiveType, columnFormat)
         }
         if (value instanceof RichTextValue) return richTextCell(value, style, type, column, options)

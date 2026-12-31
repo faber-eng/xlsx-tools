@@ -9,7 +9,7 @@ import { decodeEscapes, parseIsoDate, serialToDate } from './read-values'
 import { SharedStringTable } from './shared-strings'
 import { XlsxReadError } from './xlsx-read-error'
 import { Budget, limitMessage } from './limits'
-import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler } from './xml-scanner'
+import { MAX_XML_TOKEN_CHARS, XmlAttributes, XmlHandler, XmlScanner } from './xml-scanner'
 import { columnName } from './xml'
 
 export const MAX_SHEET_ROWS = 1048576
@@ -123,11 +123,13 @@ function columnOfReference(reference: string): number {
 export class SheetRowsHandler implements XmlHandler {
     wantsText = false
     finished = false
+    scanner!: XmlScanner
     private readonly blockTexts = new BlockTexts()
     readonly queue = new RowQueue<ReadCellValue>()
 
     private lastRow = 0
     private rowNumber = 0
+    private rowOpen = false
     private values: ReadCellValue[] = []
     private column = -1
     private cellColumn = 0
@@ -179,6 +181,8 @@ export class SheetRowsHandler implements XmlHandler {
                 this.wantsText = true
                 break
             case 'row': this.openRow(attributes); break
+            case 'sheetData': this.scanner.markElement(); break
+            case 'extLst': this.scanner.skipElement('extLst'); break
             case 'is': this.inInline = true; this.inlineText = ''; this.earlierRuns = ''; this.hasValue = true; break
             case 't':
                 if (this.inInline && this.phoneticDepth === 0) {
@@ -225,7 +229,12 @@ export class SheetRowsHandler implements XmlHandler {
                     this.updateWantsText()
                 }
                 break
-            case 'sheetData': this.finished = true; break
+            case 'sheetData':
+                this.scanner.endMarkedElement()
+                if (this.rowOpen) this.scanner.fail('the rows end inside a row')
+                this.finished = true
+                this.scanner.stop()
+                break
         }
     }
 
@@ -244,6 +253,8 @@ export class SheetRowsHandler implements XmlHandler {
     }
 
     private openRow(attributes: XmlAttributes): void {
+        if (this.rowOpen) this.scanner.fail('a row starts inside a row')
+        this.rowOpen = true
         const declared = parseRowNumber(attributes.get('r'))
         const number = declared > this.lastRow ? declared : this.lastRow + 1
         if (number > MAX_SHEET_ROWS) {
@@ -257,6 +268,8 @@ export class SheetRowsHandler implements XmlHandler {
     }
 
     private closeRow(): void {
+        if (!this.rowOpen) this.scanner.fail('a row has no start tag')
+        this.rowOpen = false
         const values = this.values
         let length = values.length
         while (length > 0 && values[length - 1] === null) length--

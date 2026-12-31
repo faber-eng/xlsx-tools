@@ -4,6 +4,13 @@ import { escapeExcelText, escapeXml } from './xml'
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'none'
 export type VerticalAlign = 'top' | 'center' | 'bottom'
 export const VERTICAL_ALIGNS: readonly string[] = ['top', 'center', 'bottom']
+const TEXT_ALIGNS: readonly string[] = ['left', 'center', 'right', 'justify', 'fill', 'general', 'centerContinuous', 'distributed']
+const BORDER_STYLES: readonly string[] = [
+    'none', 'thin', 'medium', 'thick', 'hair', 'dotted', 'dashed', 'double', 'dashDot', 'dashDotDot',
+    'mediumDashed', 'mediumDashDot', 'mediumDashDotDot', 'slantDashDot'
+]
+const MIN_FONT_SIZE = 1
+const MAX_FONT_SIZE = 409
 
 export interface CellStyle {
     /** The fill color, for example `#FFFF00`. With no value, `none` or `transparent`, the cell has no fill and Excel shows its gridlines. */
@@ -79,10 +86,32 @@ class InternedList {
     }
 }
 
+function isGiven<T>(value: T | undefined): value is T {
+    return value !== undefined && value !== null && (value as unknown) !== ''
+}
+
+function assertStyle(style: CellStyle): void {
+    if (style.verticalAlign !== undefined && !VERTICAL_ALIGNS.includes(style.verticalAlign)) {
+        throw new Error('Cell style: verticalAlign must be "top", "center" or "bottom"')
+    }
+    if (isGiven(style.textAlign) && !TEXT_ALIGNS.includes(style.textAlign)) {
+        throw new Error(`Cell style: textAlign must be one of ${TEXT_ALIGNS.join(', ')}`)
+    }
+    if (isGiven(style.borderStyle) && !BORDER_STYLES.includes(style.borderStyle)) {
+        throw new Error(`Cell style: borderStyle must be one of ${BORDER_STYLES.join(', ')}`)
+    }
+    if (isGiven(style.fontSize)) {
+        const size = Number(style.fontSize)
+        if (!(size >= MIN_FONT_SIZE && size <= MAX_FONT_SIZE)) {
+            throw new Error(`Cell style: fontSize must be a number from ${MIN_FONT_SIZE} to ${MAX_FONT_SIZE}`)
+        }
+    }
+}
+
 function fontXml(style: CellStyle | undefined): string {
     const bold = style?.fontWeight === 'bold' ? '<b/>' : ''
     const underline = style?.underline ? '<u/>' : ''
-    const size = style?.fontSize ?? DEFAULT_FONT_SIZE
+    const size = isGiven(style?.fontSize) ? Number(style.fontSize) : DEFAULT_FONT_SIZE
     const color = toArgb(style?.color)
     const colorXml = color ? `<color rgb="${color}"/>` : ''
     return `<font>${bold}${underline}<sz val="${size}"/>${colorXml}<name val="${DEFAULT_FONT_NAME}"/></font>`
@@ -97,7 +126,7 @@ function fillXml(style: CellStyle | undefined): string {
 
 function borderXml(style: CellStyle | undefined): string {
     if (style?.borderStyle === 'none') return emptyBorder
-    const lineStyle = style?.borderStyle ?? 'thin'
+    const lineStyle = style?.borderStyle || 'thin'
     const color = toArgb(style?.borderColor)
     const colorXml = color ? `<color rgb="${color}"/>` : ''
     const side = (name: string) => `<${name} style="${lineStyle}">${colorXml}</${name}>`
@@ -134,13 +163,11 @@ export class StyleRegistry {
         const cached = this.indexByStyleKey.get(key)
         if (cached !== undefined) return cached
 
-        if (style?.verticalAlign !== undefined && !VERTICAL_ALIGNS.includes(style.verticalAlign)) {
-            throw new Error('Cell style: verticalAlign must be "top", "center" or "bottom"')
-        }
+        if (style) assertStyle(style)
         const fontId = this.fonts.indexOf(fontXml(style))
         const fillId = this.fills.indexOf(fillXml(style))
         const borderId = this.borders.indexOf(borderXml(style))
-        const horizontal = escapeXml(style?.textAlign ?? 'center')
+        const horizontal = escapeXml(style?.textAlign || 'center')
         const vertical = escapeXml(style?.verticalAlign ?? 'center')
         const wrapText = style?.wrapText === false ? '0' : '1'
         const numberFormatId = this.numberFormatId(style?.numberFormat)

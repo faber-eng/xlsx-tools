@@ -8,8 +8,10 @@ import { unzipSync } from 'fflate'
 import { openTemplate, openWorkbook, richText, TemplateError, XlsxReadError } from '../index'
 import { buildPackage, collect, CT, fullTemplate, inline, MAIN_NS, rels, REL_NS, simpleTemplate, twoAreaTemplate } from './support/build-template'
 import { collectGarbage } from './support/runtime'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const ITERATIONS = Number(process.env.TEMPLATE_FUZZ_ITERATIONS ?? 2000)
+const SEED = Number(process.env.TEMPLATE_FUZZ_SEED ?? 0x7e3917a1)
 const MUTANT_TIME_LIMIT_MS = 2000
 const GC_INTERVAL = 10
 const HEAP_GROWTH_LIMIT = 32 * 1024 * 1024
@@ -573,7 +575,7 @@ function dumpMutant(label: string, bytes: Buffer): string | undefined {
     return file
 }
 
-test(`mutated templates end in XlsxReadError, TemplateError or a valid fill (${ITERATIONS} mutants)`, { timeout: 3 * 3600 * 1000 }, async () => {
+test(`mutated templates end in XlsxReadError, TemplateError or a valid fill (${ITERATIONS} mutants, seed ${SEED})`, { timeout: 3 * 3600 * 1000 }, async () => {
     const seeds = await buildSeeds()
     for (const seed of seeds) {
         const outcome = await exercise(buildZip(seed.entries), seed, `seed ${seed.name}`)
@@ -581,7 +583,7 @@ test(`mutated templates end in XlsxReadError, TemplateError or a valid fill (${I
     }
     collectGarbage()
     const baseline = process.memoryUsage().heapUsed
-    const rng = new Prng(0x7e3917a1)
+    const rng = new Prng(SEED)
     let peak = 0
     let filledCount = 0
     const errors = new Map<string, number>()
@@ -589,9 +591,9 @@ test(`mutated templates end in XlsxReadError, TemplateError or a valid fill (${I
     for (let iteration = 0; iteration < ITERATIONS; iteration++) {
         const seed = rng.pick(seeds)
         const mutant = mutate(seed, rng)
-        const label = `mutant-${iteration}-${seed.name}-${mutant.kinds.join('+')}`
+        const label = `mutant-${SEED}-${iteration}-${seed.name}-${mutant.kinds.join('+')}`
         for (const kind of mutant.kinds) kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1)
-        const started = Date.now()
+        const clock = startClock()
         let outcome: Outcome
         try {
             outcome = await exercise(mutant.bytes, seed, label)
@@ -600,9 +602,9 @@ test(`mutated templates end in XlsxReadError, TemplateError or a valid fill (${I
             console.error(`${label} saved to ${file}`)
             throw error
         }
-        const elapsed = Date.now() - started
-        if (elapsed >= MUTANT_TIME_LIMIT_MS) dumpMutant(label, mutant.bytes)
-        assert.ok(elapsed < MUTANT_TIME_LIMIT_MS, `${label}: took ${elapsed} ms`)
+        const elapsed = clock()
+        if (elapsed.milliseconds >= MUTANT_TIME_LIMIT_MS) dumpMutant(label, mutant.bytes)
+        assertWithin(elapsed, MUTANT_TIME_LIMIT_MS, label)
         if (outcome.filled) filledCount++
         else if (outcome.expectedError !== undefined) errors.set(outcome.expectedError, (errors.get(outcome.expectedError) ?? 0) + 1)
         if (iteration % GC_INTERVAL !== GC_INTERVAL - 1) continue

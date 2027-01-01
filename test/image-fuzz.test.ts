@@ -2,8 +2,10 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { ImageHeaderError, ImageHeaderParser, readImageHeader } from '../src/image-header'
 import { buildGif, buildJpeg, buildPng, jpegSegment } from './support/build-image'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const ITERATIONS = Number(process.env.IMAGE_FUZZ_ITERATIONS ?? 50000)
+const SEED = Number(process.env.IMAGE_FUZZ_SEED ?? 0x1ace)
 
 class Prng {
     constructor(private state: number) {}
@@ -75,9 +77,9 @@ function mutate(seed: Uint8Array, random: Prng): Uint8Array {
     return bytes
 }
 
-test(`image header fuzz: ${ITERATIONS} mutants give one verdict for every chunk split`, () => {
+test(`image header fuzz: ${ITERATIONS} mutants (seed ${SEED}) give one verdict for every chunk split`, () => {
     const seeds = [buildPng(5, 4), buildPng(300, 200), buildJpeg(640, 480), buildJpeg(8, 8, 0xc2), buildGif(10, 20), buildGif(3, 3, '87a')]
-    const random = new Prng(0x1ace)
+    const random = new Prng(SEED)
     const counts = new Map<string, number>()
     const started = Date.now()
     for (let iteration = 0; iteration < ITERATIONS; iteration++) {
@@ -107,11 +109,10 @@ test('image header: 16 MiB of JPEG APPn segments parse in linear time', () => {
     }
     bytes.set(frame, offset)
     const filled = bytes.subarray(0, offset + frame.length)
-    const started = process.hrtime.bigint()
+    const clock = startClock()
     assert.deepEqual(readImageHeader(filled), { type: 'jpeg', width: 20, height: 10 })
     const parser = new ImageHeaderParser()
     for (let position = 0; position < filled.length; position += 4096) parser.push(filled.subarray(position, position + 4096))
     assert.equal(parser.finish().width, 20)
-    const elapsed = Number(process.hrtime.bigint() - started) / 1e6
-    assert.ok(elapsed < 1000, `took ${elapsed} ms`)
+    assertWithin(clock(), 1000)
 })

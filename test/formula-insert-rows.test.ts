@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict'
 import * as fs from 'fs'
 import * as path from 'path'
 import { compileFormula, insertRows, MAX_FORMULA_CHARS, InsertPoint, RowInsertPlan, shiftFormula } from '../src/formula-references'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const MAX_ROW = 1048576
 const TARGET = 'Sheet1'
@@ -102,9 +103,9 @@ test('external references do not change', () => {
 
 test('the search for a colon in a quoted name stops at the exclamation mark', () => {
     const long = "'a'!A6+".repeat(30000)
-    const started = Date.now()
+    const clock = startClock()
     insertRows(compileFormula(long, true), new RowInsertPlan(area, TARGET), true)
-    assert.ok(Date.now() - started < 2000)
+    assertWithin(clock(), 2000)
 })
 
 test('a 3-D reference is reported and not changed', () => {

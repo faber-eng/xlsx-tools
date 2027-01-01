@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
 import { readRows } from '../index'
 import './support/late-code'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const FAST_MS = 1000
 
@@ -24,24 +25,24 @@ for (const [name, source, rows] of [
     ['empty cells under covered columns', coveredThenEmptyRows(2000), 2001]
 ] as [string, Buffer, number][]) {
     test(`${name} read fast, with maxCells set`, async () => {
-        const started = Date.now()
+        const clock = startClock()
         const result = await readAll(source, { maxCells: 1000000 })
         assert.equal(result.length, rows)
-        assert.ok(Date.now() - started < FAST_MS)
+        assertWithin(clock(), FAST_MS)
     })
 }
 
 test('the 539 KB file of empty cells ends fast, and each row without a cell counts as one slot', async () => {
-    const started = Date.now()
+    const clock = startClock()
     assert.equal((await readAll(emptyWideCells(2000), { maxCells: 2000 })).length, 2000)
     await assert.rejects(readAll(emptyWideCells(2000), { maxCells: 1999 }), { code: 'LIMIT', message: /maxCells/ })
-    assert.ok(Date.now() - started < FAST_MS)
+    assertWithin(clock(), FAST_MS)
 })
 
 test('covered columns then empty rows stop fast at maxCells', async () => {
-    const started = Date.now()
+    const clock = startClock()
     await assert.rejects(readAll(coveredThenEmptyRows(20000), { maxCells: 1000 }), { code: 'LIMIT', message: /maxCells/ })
-    assert.ok(Date.now() - started < FAST_MS)
+    assertWithin(clock(), FAST_MS)
 })
 
 test('maxCells fires when a non-empty cell hands out real slots', async () => {

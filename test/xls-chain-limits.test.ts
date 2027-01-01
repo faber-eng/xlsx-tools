@@ -9,6 +9,7 @@ import { CompoundFile } from '../src/cfb-reader'
 import { BufferRandomAccess, FileRandomAccess, RandomAccess } from '../src/random-access'
 import { StreamRegistry } from '../src/zip-reader'
 import { buildCfb, buildXls, cell } from './support/build-xls'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const TIME_LIMIT_MS = 1000
 
@@ -57,12 +58,11 @@ for (const residentFatBytes of [undefined, 0]) {
     test(`a mini stream at the end of a long, jumping root chain reads in linear time (${label})`, { timeout: 60000 }, async () => {
         const image = miniAttack(1000)
         const access = new CountingAccess(new BufferRandomAccess(image))
-        const started = Date.now()
+        const clock = startClock()
         const file = await CompoundFile.open(access, residentFatBytes)
         assert.equal(file.workbook.mini, true)
         for (let pass = 0; pass < 5; pass++) assert.equal(await readAll(file), 4000)
-        const elapsed = Date.now() - started
-        assert.ok(elapsed < TIME_LIMIT_MS, `took ${elapsed} ms`)
+        assertWithin(clock(), TIME_LIMIT_MS)
         const limit = sectorsOf(image) * 3
         assert.ok(access.reads < limit, `${access.reads} reads for ${sectorsOf(image)} sectors (limit ${limit})`)
     })
@@ -71,15 +71,14 @@ for (const residentFatBytes of [undefined, 0]) {
         const data = patternOf(2 * 1024 * 1024)
         const image = buildCfb([{ name: 'Workbook', data }], { interleaveSectors: true })
         const access = new CountingAccess(new BufferRandomAccess(image))
-        const started = Date.now()
+        const clock = startClock()
         const file = await CompoundFile.open(access, residentFatBytes)
         const calls = 3000
         for (let call = 0; call < calls; call++) {
             const offset = data.length - (1 + (call % 16)) * 512
             assert.equal(await readAll(file, offset), data.length - offset)
         }
-        const elapsed = Date.now() - started
-        assert.ok(elapsed < TIME_LIMIT_MS * 3, `took ${elapsed} ms`)
+        assertWithin(clock(), TIME_LIMIT_MS * 3)
         const limit = sectorsOf(image) * 4 + calls * 16
         assert.ok(access.reads < limit, `${access.reads} reads for ${sectorsOf(image)} sectors (limit ${limit})`)
     })
@@ -96,7 +95,7 @@ test('4,096 sheets at the end of a workbook stream open and read in linear time'
         return original.apply(this, args)
     }
     try {
-        const started = Date.now()
+        const clock = startClock()
         const workbook = await openWorkbook(image)
         try {
             assert.equal(workbook.sheets.length, 4096)
@@ -108,8 +107,7 @@ test('4,096 sheets at the end of a workbook stream open and read in linear time'
         } finally {
             await workbook.close()
         }
-        const elapsed = Date.now() - started
-        assert.ok(elapsed < TIME_LIMIT_MS * 3, `took ${elapsed} ms`)
+        assertWithin(clock(), TIME_LIMIT_MS * 3)
         assert.ok(reads < sectorsOf(image) * 2, `${reads} reads for ${sectorsOf(image)} sectors`)
     } finally {
         BufferRandomAccess.prototype.readInto = original
@@ -123,12 +121,11 @@ test('a file source reads each chain of a hostile file in linear time', async ()
     fs.writeFileSync(target, image)
     try {
         const access = new CountingAccess(await FileRandomAccess.open(target, image.length))
-        const started = Date.now()
+        const clock = startClock()
         const file = await CompoundFile.open(access)
         await readAll(file)
         await access.close()
-        const elapsed = Date.now() - started
-        assert.ok(elapsed < TIME_LIMIT_MS, `took ${elapsed} ms`)
+        assertWithin(clock(), TIME_LIMIT_MS)
         assert.ok(access.reads < sectorsOf(image) * 3, `${access.reads} reads`)
     } finally {
         fs.rmSync(directory, { recursive: true, force: true })

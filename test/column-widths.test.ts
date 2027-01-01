@@ -8,6 +8,7 @@ import { unzipSync } from 'fflate'
 import { CellInput, RowInput, createXlsxWriter, csvToXlsx } from '../index'
 import { readXlsx } from './support/read-xlsx'
 import { cellValueWidth } from '../src/column-width'
+import { assertWithin, startClock } from './support/cpu-time'
 
 function temporaryPath(name: string): string {
     return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-widths-')), name)
@@ -338,9 +339,9 @@ test('a number format that ends with a backslash, an underscore or an asterisk g
 
 test('a number format of more than 255 characters uses the General width and costs no parse time', () => {
     const long = '[$' + 'x'.repeat(200_000)
-    const started = Date.now()
+    const clock = startClock()
     assert.equal(cellValueWidth(12345, long, undefined), 5)
-    assert.ok(Date.now() - started < 100)
+    assertWithin(clock(), 100)
 })
 
 test('random number formats never throw and give a finite width', () => {

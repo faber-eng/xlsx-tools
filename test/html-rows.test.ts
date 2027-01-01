@@ -5,6 +5,7 @@ import { parseHtmlTables } from '../src/html-rows'
 import { TableLayout } from '../src/table-layout'
 import { createXlsxWriter } from '../src/xlsx-writer'
 import { WorkbookLimitError } from '../src/workbook-limits'
+import { assertWithin, startClock } from './support/cpu-time'
 
 function values(html: string): unknown[][] {
     return parseHtmlTables(html).rows.map(row => row.cells.map(cell => cell.value))
@@ -104,7 +105,7 @@ test('a row of 16,384 cells works and 16,385 cells give the column error', () =>
 test('a row that passes 16,384 columns stops the parser without more cells', async () => {
     const html = '<table><tr>' + '<td>'.repeat(2_000_000)
     const before = process.memoryUsage()
-    const started = Date.now()
+    const clock = startClock()
     const emitted: number[] = []
     assert.throws(() => parseHtmlTables(html, row => {
         emitted.push(row.cells.length)
@@ -112,7 +113,7 @@ test('a row that passes 16,384 columns stops the parser without more cells', asy
     }), /Row 1 has more than 16384 columns/)
     const after = process.memoryUsage()
     assert.deepEqual(emitted, [16385])
-    assert.ok(Date.now() - started < 2000)
+    assertWithin(clock(), 2000)
     assert.ok(after.heapUsed - before.heapUsed < 32 * 1024 * 1024, `heap grew ${after.heapUsed - before.heapUsed}`)
 })
 
@@ -121,10 +122,10 @@ test('the writer fails fast and small for a row of 5,000,000 cells', async () =>
     const writer = createXlsxWriter(sink)
     const html = '<table><tr>' + '<td>'.repeat(5_000_000)
     const before = process.memoryUsage()
-    const started = Date.now()
+    const clock = startClock()
     await assert.rejects(writer.writeChunk(html), /Row 1 has more than 16384 columns\. Excel cannot show more columns\./)
     const after = process.memoryUsage()
     const grew = after.heapUsed - before.heapUsed + after.arrayBuffers - before.arrayBuffers
-    assert.ok(Date.now() - started < 2000)
+    assertWithin(clock(), 2000)
     assert.ok(grew < 150 * 1024 * 1024, `memory grew ${grew}`)
 })

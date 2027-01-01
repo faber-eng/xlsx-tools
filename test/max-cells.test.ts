@@ -6,6 +6,7 @@ import { CollectingWritable } from './support/convert-helpers'
 import { buildXlsx, sheetXml } from './support/build-xlsx'
 import { buildXls, cell } from './support/build-xls'
 import { cellData, spreadsheetMl, worksheet } from './support/text-helpers'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const FAST_MS = 3000
 const LIMIT = 100000
@@ -56,13 +57,13 @@ const hostile: [string, () => Buffer, number][] = [
 for (const [name, build] of hostile) {
     test(`maxCells stops a hostile ${name} file quickly`, async () => {
         const source = build()
-        const started = Date.now()
+        const clock = startClock()
         await assert.rejects(slotsOf(source, { maxCells: LIMIT }), (error: Error & { code?: string }) => {
             assert.equal(error.code, 'LIMIT')
             assert.match(error.message, /maxCells/)
             return true
         })
-        assert.ok(Date.now() - started < FAST_MS)
+        assertWithin(clock(), FAST_MS)
     })
 }
 

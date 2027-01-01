@@ -8,6 +8,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import { WorkbookLimitError, createStreamProcessor, createXlsxWriter } from '../index'
 import { RowInput } from '../src/table-layout'
 import { MAX_MERGES_PER_SHEET, MergeList } from '../src/merge-list'
+import { assertWithin, startClock } from './support/cpu-time'
 
 function temporaryPath(name: string): string {
     return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xlsx-tools-safety-')), name)
@@ -147,9 +148,9 @@ test('the stream processor can stop and delete its output file', async () => {
 
 test('many unclosed comments are a fast error and do not slow down the table check', async () => {
     const writer = createXlsxWriter(temporaryPath('comments.xlsx'))
-    const started = Date.now()
+    const clock = startClock()
     await assert.rejects(writer.writeChunk('<!--'.repeat(50000) + '<tr><td>1</td></tr>'), /ends inside a comment/)
-    assert.ok(Date.now() - started < 2000)
+    assertWithin(clock(), 2000)
 })
 
 test('merged cells keep their references at the last row and column, and stop with an error at the limit', () => {

@@ -7,6 +7,7 @@ import * as path from 'path'
 import { createXlsxWriter, openWorkbook, readObjects, readRows, ReadRow, ReadObject, XlsxReadError } from '../index'
 import './support/late-code'
 import { buildXlsx, sheetXml } from './support/build-xlsx'
+import { assertWithin, startClock } from './support/cpu-time'
 
 function numberRows(count: number): string {
     let rows = ''
@@ -123,9 +124,9 @@ test('toArray closes a stream source on success, and on LIMIT', async () => {
 
 test('toArray stops reading at the limit and does not read the rest of the file', async () => {
     const file = buildXlsx(sheetXml(numberRows(50000)))
-    const started = Date.now()
+    const clock = startClock()
     await assert.rejects(readRows(file).toArray({ maxRows: 10 }), { code: 'LIMIT' })
-    assert.ok(Date.now() - started < 3000)
+    assertWithin(clock(), 3000)
 })
 
 const repositoryRoot = path.join(__dirname, '..')

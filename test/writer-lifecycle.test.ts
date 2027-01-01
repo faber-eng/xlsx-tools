@@ -99,6 +99,12 @@ test('abort ends a write that waits on a stream that closed without an event', a
     assert.equal((await next).message, 'The writer is closed')
 })
 
+/** The writer has nothing more to do: it ended the stream, or it waits until the stream takes more data. */
+async function untilHeld(output: Writable): Promise<void> {
+    for (let turn = 0; turn < 3000 && !output.writableEnded && !output.writableNeedDrain; turn++) await pause(10)
+    assert.ok(output.writableEnded || output.writableNeedDrain, 'the writer did not get to the end of its work')
+}
+
 test('abort ends an end call that waits on a stream that closed without an event', async () => {
     const template = await openTemplate(await simpleTemplate())
     for (const make of [createXlsxWriter, createCsvWriter, (output: Writable) => template.createWriter(output)]) {
@@ -107,7 +113,7 @@ test('abort ends an end call that waits on a stream that closed without an event
             const writer = make(output)
             let settled = false
             const waiting = errorOf(writer.end().finally(() => { settled = true }))
-            await pause(50)
+            await untilHeld(output)
             output.destroy()
             await pause(20)
             assert.equal(settled, false)

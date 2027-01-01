@@ -9,6 +9,7 @@ import './support/late-code'
 import { isDateFormatCode, serialToDate } from '../src/read-values'
 import { SharedStringTable } from '../src/shared-strings'
 import { buildXlsx, sharedStringsXml, sheetXml } from './support/build-xlsx'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const fixtures = path.join(__dirname, 'fixtures', 'read')
 
@@ -348,7 +349,7 @@ test('readObjects: many equal header names get suffixes in linear time', async (
     const header = '<td>a_3</td>' + '<td>a</td>'.repeat(16383)
     const data = '<td>1</td>'.repeat(16384)
     const html = Buffer.from(`<table><tr>${header}</tr><tr>${data}</tr></table>`)
-    const started = Date.now()
+    const clock = startClock()
     const workbook = await openWorkbook(html)
     try {
         let keys: string[] = []
@@ -359,7 +360,7 @@ test('readObjects: many equal header names get suffixes in linear time', async (
     } finally {
         await workbook.close()
     }
-    assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`)
+    assertWithin(clock(), 2000)
 })
 
 test('tags after the sheet data do not make rows', async () => {

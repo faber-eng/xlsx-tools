@@ -12,6 +12,7 @@ import { XlsxReadError } from '../src/xlsx-read-error'
 import { openTemplate } from '../index'
 import './support/late-code'
 import { simpleTemplate } from './support/build-template'
+import { assertWithin, startClock } from './support/cpu-time'
 
 interface RawSpec {
     name: string
@@ -297,11 +298,10 @@ test('a template with 20,000 entries opens and validates from a file within 2 se
     const file = path.join(directory, 'many.zip')
     fs.writeFileSync(file, buildZip(specs))
     try {
-        const started = Date.now()
+        const clock = startClock()
         const archive = await ZipArchive.open(await FileByteSource.open(file))
         await archive.validateForRawCopy()
-        const elapsed = Date.now() - started
-        assert.ok(elapsed < 2000, `took ${elapsed} ms`)
+        assertWithin(clock(), 2000)
         const entry = archive.find('xl/p19999.xml')!
         assert.equal(entry.dataStart! > 0, true)
         const chunks: Buffer[] = []

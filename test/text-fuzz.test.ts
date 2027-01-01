@@ -5,9 +5,11 @@ import * as path from 'path'
 import { Writable } from 'stream'
 import { openWorkbook, xlsToXlsx, XlsxReadError } from '../index'
 import { collectGarbage } from './support/runtime'
+import { assertWithin, startClock, type Elapsed } from './support/cpu-time'
 
 const fixtures = path.join(__dirname, 'fixtures', 'read', 'text')
 const ITERATIONS = Number(process.env.TEXT_FUZZ_ITERATIONS ?? 1500)
+const SEED = Number(process.env.TEXT_FUZZ_SEED ?? 0x7e57f022)
 const MUTANT_TIME_LIMIT_MS = 2000
 const HEAP_GROWTH_LIMIT = 64 * 1024 * 1024
 
@@ -141,12 +143,12 @@ function expectOnlyReadError(error: unknown, label: string): void {
 }
 
 interface ExerciseTimes {
-    read: number
-    conversion: number
+    read: Elapsed
+    conversion: Elapsed
 }
 
 async function exercise(bytes: Buffer, label: string): Promise<ExerciseTimes> {
-    const started = Date.now()
+    const clock = startClock()
     try {
         const workbook = await openWorkbook(bytes)
         try {
@@ -173,29 +175,30 @@ async function exercise(bytes: Buffer, label: string): Promise<ExerciseTimes> {
     } catch (error) {
         expectOnlyReadError(error, label)
     }
-    const converting = Date.now()
+    const read = clock()
+    const converting = startClock()
     try {
         await xlsToXlsx(bytes, new DiscardingWritable(), { sheet: 0 })
     } catch (error) {
         expectOnlyReadError(error, label)
     }
-    return { read: converting - started, conversion: Date.now() - converting }
+    return { read, conversion: converting() }
 }
 
 function dumpMutant(iteration: number, bytes: Buffer): void {
     const directory = process.env.TEXT_FUZZ_DUMP
     if (!directory) return
     fs.mkdirSync(directory, { recursive: true })
-    fs.writeFileSync(path.join(directory, `mutant-${iteration}.bin`), bytes)
+    fs.writeFileSync(path.join(directory, `mutant-${SEED}-${iteration}.bin`), bytes)
 }
 
-test(`mutated HTML, SpreadsheetML and tab-separated files end in XlsxReadError or a clean read (${ITERATIONS} mutants)`, { timeout: 7200000 }, async () => {
+test(`mutated HTML, SpreadsheetML and tab-separated files end in XlsxReadError or a clean read (${ITERATIONS} mutants, seed ${SEED})`, { timeout: 7200000 }, async () => {
     const seeds = buildSeeds()
     assert.ok(seeds.length >= 14)
     for (const seed of seeds) await exercise(seed.bytes, `seed ${seed.name}`)
     collectGarbage()
     const baseline = process.memoryUsage().heapUsed
-    const rng = new Prng(0x7e57f022)
+    const rng = new Prng(SEED)
     let peak = 0
     for (let iteration = 0; iteration < ITERATIONS; iteration++) {
         const seed = rng.pick(seeds)
@@ -208,9 +211,9 @@ test(`mutated HTML, SpreadsheetML and tab-separated files end in XlsxReadError o
             dumpMutant(iteration, mutant.bytes)
             throw error
         }
-        if (times.read >= MUTANT_TIME_LIMIT_MS || times.conversion >= MUTANT_TIME_LIMIT_MS) dumpMutant(iteration, mutant.bytes)
-        assert.ok(times.read < MUTANT_TIME_LIMIT_MS, `${label}: the read took ${times.read} ms`)
-        assert.ok(times.conversion < MUTANT_TIME_LIMIT_MS, `${label}: the conversion took ${times.conversion} ms`)
+        if (times.read.milliseconds >= MUTANT_TIME_LIMIT_MS || times.conversion.milliseconds >= MUTANT_TIME_LIMIT_MS) dumpMutant(iteration, mutant.bytes)
+        assertWithin(times.read, MUTANT_TIME_LIMIT_MS, `${label}: the read`)
+        assertWithin(times.conversion, MUTANT_TIME_LIMIT_MS, `${label}: the conversion`)
         if (iteration % 100 === 99) collectGarbage()
         let growth = process.memoryUsage().heapUsed - baseline
         if (growth >= HEAP_GROWTH_LIMIT) {

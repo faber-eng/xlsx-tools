@@ -4,6 +4,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { openWorkbook, XlsxReadError } from '../../index'
+import { assertWithin, startClock, type Elapsed } from './cpu-time'
 import { collectGarbage } from './runtime'
 
 export const iterations = Number(process.env.FORMULA_FUZZ_ITERATIONS ?? 20000)
@@ -172,8 +173,8 @@ function mutateSpreadsheet(random: () => number, text: string): string {
     return text
 }
 
-async function exerciseReader(bytes: Buffer, label: string, outcomes: Map<string, number>): Promise<number> {
-    const started = Date.now()
+async function exerciseReader(bytes: Buffer, label: string, outcomes: Map<string, number>): Promise<Elapsed> {
+    const clock = startClock()
     const accept = (error: unknown): void => {
         assert.ok(error instanceof XlsxReadError, `${label}: expected XlsxReadError, got ${(error as Error)?.stack ?? error}`)
         outcomes.set(error.code, (outcomes.get(error.code) ?? 0) + 1)
@@ -204,7 +205,7 @@ async function exerciseReader(bytes: Buffer, label: string, outcomes: Map<string
     } catch (error) {
         accept(error)
     }
-    return Date.now() - started
+    return clock()
 }
 
 // Each part makes all mutants, because one random stream makes them, and reads only its own.
@@ -254,12 +255,12 @@ export function formulaFuzzPart(part: number): void {
             const elapsed = await exerciseReader(bytes, label, outcomes)
             reads++
             if (process.env.FORMULA_FUZZ_PROGRESS && reads % 1000 === 0) console.error(`formula fuzz part ${part}: ${iteration} of ${iterations}`)
-            slowest = Math.max(slowest, elapsed)
-            if (elapsed >= READER_TIME_LIMIT_MS && process.env.FORMULA_FUZZ_DUMP) {
+            slowest = Math.max(slowest, elapsed.milliseconds)
+            if (elapsed.milliseconds >= READER_TIME_LIMIT_MS && process.env.FORMULA_FUZZ_DUMP) {
                 fs.mkdirSync(process.env.FORMULA_FUZZ_DUMP, { recursive: true })
                 fs.writeFileSync(path.join(process.env.FORMULA_FUZZ_DUMP, `mutant-${iteration}.bin`), bytes)
             }
-            assert.ok(elapsed < READER_TIME_LIMIT_MS, `${label}: the read took ${elapsed} ms`)
+            assertWithin(elapsed, READER_TIME_LIMIT_MS, `${label}: the read`)
             let collected = reads % 200 === 0
             if (collected) collectGarbage()
             let growth = process.memoryUsage().heapUsed - baseline

@@ -7,6 +7,7 @@ import { CollectingWritable, rowValues } from './support/convert-helpers'
 import { buildXls, cell } from './support/build-xls'
 import { readXlsx } from './support/read-xlsx'
 import { unzipSync } from 'fflate'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const fixtures = path.join(__dirname, 'fixtures', 'read')
 
@@ -90,9 +91,9 @@ test('xlsToXlsx stops on a damaged file and does not write the destination', asy
 
 test('xlsToXlsx writes no XML for missing rows and empty cells, so the size follows the cells that exist', async () => {
     const records = [cell.label(0, 0, 'h'), cell.number(0, 99, 1), cell.number(19999, 99, 2), cell.number(30000, 0, 3), cell.label(30001, 50, 'end')]
-    const started = Date.now()
+    const clock = startClock()
     const { result, bytes } = await convert(records)
-    assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`)
+    assertWithin(clock(), 1000)
     assert.deepEqual(result, { rows: 30002, sheets: [{ name: 'Source', rows: 30002 }] })
     const xml = Buffer.from(unzipSync(bytes)['xl/worksheets/sheet1.xml']).toString('utf8')
     assert.ok(xml.length < 10000, `the sheet XML has ${xml.length} bytes`)

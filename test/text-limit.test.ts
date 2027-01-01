@@ -5,6 +5,7 @@ import './support/late-code'
 import { CollectingWritable } from './support/convert-helpers'
 import { buildXls, cell, sstRecords } from './support/build-xls'
 import { buildXlsx, sharedStringsXml, sheetXml } from './support/build-xlsx'
+import { assertWithin, startClock } from './support/cpu-time'
 
 const LONG_TEXT = 'a'.repeat(32767)
 const HOSTILE_CELLS = 64000
@@ -32,13 +33,13 @@ async function drain(source: Buffer, options: { maxTextChars?: number }): Promis
 for (const [name, build] of [['.xls', hostileXls], ['.xlsx', hostileXlsx]] as const) {
     test(`maxTextChars stops a hostile ${name} file quickly`, async () => {
         const source = build()
-        const started = Date.now()
+        const clock = startClock()
         await assert.rejects(drain(source, { maxTextChars: LIMIT }), (error: Error & { code?: string }) => {
             assert.equal(error.code, 'LIMIT')
             assert.match(error.message, new RegExp(`more than ${LIMIT} characters.*maxTextChars`))
             return true
         })
-        assert.ok(Date.now() - started < FAST_MS)
+        assertWithin(clock(), FAST_MS)
         await assert.rejects(drain(source, {}), { code: 'LIMIT', message: /This is the default of maxTextChars/ })
         assert.equal(await drain(source, { maxTextChars: Infinity }), HOSTILE_CELLS)
     })
